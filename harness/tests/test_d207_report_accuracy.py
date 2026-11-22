@@ -128,6 +128,8 @@ def test_the_earlier_attempts_cause_from_its_own_records(tmp_path, monkeypatch):
     assert campreport.archives_of(STATE) == {"1": ARCH}
 
     def fake(args, profile=None, timeout=0):
+        if args[1] == "ls":          # D-216: no load records in this archive
+            raise RuntimeError("no such prefix")
         src, dst = args[2], args[3]
         rel = src[len(ARCH):]
         if rel not in FILES:

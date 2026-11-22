@@ -112,6 +112,12 @@ function axisTicks(lo, hi, x0, x1, ticks, y0, y1, label, ref) {
   return s.join("");
 }
 const xLab = (t) => `${+t.toFixed(2)}${TIMES}`;
+// D-220: how the sensitivity figure was made: the queries added back and what each failed execution counted as
+function sensText(x) {
+  const v = Object.entries(x.values || {}).map(([q, l]) => `${esc(q)}: ${esc((l || []).join("; ").replace(/^OS [^:]*round (\d+): /, "round $1: "))}`);
+  return `How: ${(x.added || []).length ? `${esc(x.added.join(", "))} added back, each failed TC-SER-01 execution counted at the value named (the over-limit probe\u2019s median, TC-SER-06, for a query that timed out every time; the 60 s limit for one that failed some executions)${v.length ? ": " + v.join("; ") : ""}.` : ""}`
+    + `${(x.other_gate || []).length ? ` Not added: ${esc(x.other_gate.join(", "))} (the answer check left it out too).` : ""}`;
+}
 // "11-21 23:49:30" from an ISO UTC time
 const hm = (s) => String(s || "?").slice(5, 19).replace("T", " ");
 // D-201: the tail a query's timed executions support: the p99 from 100, the p90 from 10, else the largest of the n
@@ -139,7 +145,7 @@ function prep(t) {
   const lvOrder = levels.map((c) => c.key);
   const labels = Object.fromEntries(cats.map((c) => [c.key, c.label]));
   const rows = (t.queries || []).map((q) => ({
-    id: q.id, title: q.title || "", level: q.level, common: q.common, view: q.view || [],
+    id: q.id, title: q.title || "", level: q.level, common: q.common, view: q.view || [], unscored: q.unscored || null,
     f: runs.map((_, i) => {
       const p = q.per_run[i] || {}, d = (q.detail || [])[i] || {};
       return { os: p.os_ms, ch: p.ch_ms, ratio: p.ratio, ...d };
@@ -187,18 +193,21 @@ function cards(t, P) {
     const ex = r.excluded || [];
     return `<div class="card fcard fc${r.colour}"><div class="b ttl">${key(r)} ${esc(r.label)}</div>`
       + `<div class="mut sm">${esc(idn.os_version || r.flavour.os_version)}${idn.version_source ? ` (${esc(idn.version_source)})` : ""} \u00b7 ${esc(r.flavour.region)}, ${esc(r.flavour.external ? (idn.az_text || "our stack: " + r.flavour.az_ids.join("/") + " (domain AZ not known)") : r.flavour.az_ids.join("/"))}`
-      + ` \u00b7 ${esc(idn.data_nodes || "data nodes n/a")}, ${mgr}${r.flavour.external ? `, external domain (topology ${esc(idn.topology_source || "declared by the domain owner, not verified")})` : ""}</div>`
+      + ` \u00b7 ${esc(idn.data_nodes || "data nodes n/a")}, ${mgr}${r.flavour.external ? `, external domain (${esc(idn.topology_source || "topology declared by the domain owner, not verified")})` : ""}</div>`
       + `<div class="hrow"><span class="big">${fx(c.geomean)}</span><span class="sm mut">OpenSearch time / ${esc(P.csName)} time<br>${ci}${c.n} common queries</span></div>${bar}`
       + `<table class="sm kvt"><tr><td>Own scored set</td><td class="r b">${fx(r.own.geomean)}</td><td class="mut">${r.own.n} queries</td></tr>`
       + `<tr><td>First run (common set)</td><td class="r b">${fx(r.first_run.common.geomean)}</td><td class="mut">TC-SER-02</td></tr>`
       + `<tr><td>OS load rate</td><td class="r b">${fint(r.load.os)}</td><td class="mut">rows/s (${esc(P.cs)} ${fint(r.load.ch)})</td></tr>`
       + `<tr><td>With failed queries added back</td><td class="r b">${sens.length ? sens.map((x) => fx(x.geomean)).join(" / ") : DASH}</td>`
       + `<td class="mut">${sens.length ? `${sens.map((x) => x.n).join(" / ")} queries (sensitivity)` : "not in this report"}</td></tr>`
+      + sens.filter((x) => (x.added || []).length || (x.other_gate || []).length).map((x) => `<tr class="sens"><td colspan="3" class="xs mut">${sensText(x)}</td></tr>`).join("")
       + `<tr><td>Queries left out</td><td class="r b">${ex.length}</td><td class="mut">${esc(ex.map((x) => x.qid).join(", ")) || "none"}</td></tr>`
-      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate${cost.some((x) => x.scored_attempt_only) ? ", the scored attempt only" : ""}, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}` : "not in this report"}</td></tr>`
+      + ((r.unscored || []).length ? `<tr><td>Not scored by design</td><td class="r b">${r.unscored.length}</td><td class="mut">${r.unscored.map((q) => `${esc(q)}: ${esc((t.unscored || {})[q] || "")}`).join("; ")} (D-180)</td></tr>` : "")
+      + (isNum(r.accounted) ? `<tr><td colspan="3" class="xs mut">${r.own.n} scored + ${ex.length} left out${(r.unscored || []).length ? ` + ${r.unscored.length} not scored by design` : ""} = ${r.accounted} queries timed</td></tr>` : "")
+      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate${cost.some((x) => x.scored_attempt_only) ? ", the scored attempt only" : ""}, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}; instance hours only (no storage, no stack time outside the units; prices: infra/deploy/topologies.yaml)` : "not in this report"}</td></tr>`
       + (ext.length ? `<tr><td>External OpenSearch, not ours</td><td class="r">$${extUsd.toFixed(0)}</td><td class="mut">the domain owner\u2019s, at list price (${ext.map((x) => "$" + f2(x.external_os_usd_per_h) + "/h").join(", ")}) for the topology the owner declared</td></tr>` : "")
       + cost.flatMap((x) => x.earlier_attempts || []).map((e) => `<tr><td>Attempt ${esc(e.attempt)}, not in the round cost</td><td class="r">$${f2((e.running_usd || 0) + (e.halted_usd || 0), 0)}</td><td class="mut">list-price estimate: ${f2(e.running_h, 1)} h running ($${f2(e.running_usd, 0)}) and ${f2(e.halted_h, 1)} h halted until the next attempt ($${f2(e.halted_usd, 0)}) at $${f2(e.usd_per_h)}/h</td></tr>`).join("")
-      + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)} (${esc(hm(e.start))}${DASH}${esc(hm(e.end))} UTC): ${esc(e.cause || e.outcome || "n/a")}; ${esc(e.ended_by || "")}`).join("; ")}${a.start ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.start))} UTC` : ""}</td></tr>`).join("")
+      + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)} (${esc(hm(e.start))}${DASH}${esc(hm(e.end))} UTC): ${esc(e.cause || e.outcome || "n/a")}; ${esc(e.ended_by || "")}`).join("; ")}${a.first_event ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.first_event))} UTC (its run\u2019s first event)` : a.start ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.start))} UTC (the engine\u2019s record)` : ""}</td></tr>`).join("")
       + (ing.os ? "" : "") + "</table></div>";
   }).join("");
 }
@@ -544,7 +553,7 @@ function ladderRows(P, LR) {
     }
     const why = whyOf(P, r);
     out.push(`<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="nw b c-id">${esc(r.id)}</td><td class="c-t">${esc(r.title)}`
-      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
+      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.unscored ? ` <span class="badge mutb" title="${esc(r.unscored)} (D-180)">not scored by design</span>` : r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
       + `</td><td class="c-lad">${ladderSvg(P, r, LR)}</td>`
       + P.pairs.map((p) => ratioCell(r.view[p.k], p.slash)).join("")
       + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}${nNote(P, r.f[i].os_n)}</td>`).join("")
@@ -595,7 +604,7 @@ function matrixParts(t, P) {
       });
     }
     const why = whyOf(P, r);
-    return `<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="b nw c-id">${esc(r.id)}</td><td class="c-t ell" title="${esc(r.title)}">${esc(r.title)}</td>${tds.join("")}<td class="sm bad ell w170" title="${esc(why)}">${esc(why)}</td></tr>`;
+    return `<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="b nw c-id">${esc(r.id)}</td><td class="c-t ell" title="${esc(r.title)}">${esc(r.title)}</td>${tds.join("")}<td class="sm bad w170" title="${esc(why || (r.unscored ? "not scored by design: " + r.unscored : ""))}">${esc(why || (r.unscored ? "not scored by design (D-180)" : ""))}</td></tr>`;
   }).join("");
   const sm = `<tr class="lv"><td class="c-id">Geo mean (${t.common.n})</td><td class="c-t"></td>`
     + P.runs.map((r) => `<td class="r b">${fmtMs(r.common.os_ms)}</td>`).join("") + `<td class="r">${fmtMs(gm(P.runs.map((r) => r.common.ch_ms)))}</td>`
@@ -616,8 +625,9 @@ function contextBlock(t, P) {
     const g = (r.ingest || [])[0] || {};
     const o = g.os || {}, c = g.ch || {};
     const tq = (s, k) => ["logs", "spans"].map((x) => ((s.targets || {})[x] || {})[k]);
-    const q = tq(o, "queryable_s"), st = tq(o, "settled_s"), nt = tq(o, "note");
-    const sv = (i) => (isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]) : DASH);
+    const q = tq(o, "queryable_s"), st = tq(o, "settled_s"), nt = tq(o, "note"), wm = tq(o, "watch_max_s");
+    // D-221: "not settled after N s" counts from the target's last acknowledged write; the watch has a limit of its own
+    const sv = (i) => (isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]).replace(/^not settled after (\d+) s$/, (m0, n) => `not settled ${n} s after its last write${isNum(wm[i]) ? ` (watch ended at its ${wm[i].toFixed(0)} s limit)` : ""}`) : DASH);
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td><svg width="166" height="10" aria-hidden="true"><rect width="${n1((r.load.os || 0) / mx * 160)}" height="8" y="1" fill="var(--f${r.colour})"/></svg></td>`
       + `<td class="r b">${fint(r.load.os)}</td><td class="r">${fint(r.load.ch)}</td><td class="r">${fmin(o.seconds)}</td><td class="r">${fmin(c.seconds)}</td>`
       + `<td class="r">${fsec(q[0])} / ${fsec(q[1])}</td><td class="r">${esc(sv(0))} / ${esc(sv(1))}</td></tr>`;
@@ -636,8 +646,8 @@ function contextBlock(t, P) {
     const who = `${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}`;
     const items = [
       ["OpenSearch version", d.os_version, d.version_source || "not recorded"],
-      ["Data nodes", d.data_nodes, d.topology_source],
-      ["Cluster managers", d.masters || "none", d.topology_source],
+      ["Data nodes", d.data_nodes, d.data_source || d.topology_source],
+      ["Cluster managers", d.masters || "none", d.managers_source || d.topology_source],
       ["Storage", d.storage, d.storage_source],
       ...(d.nodes_read ? [["Nodes the domain reported", d.nodes_read.text, `read from the domain at ${d.nodes_read.read_at} (GET _cat/nodes)`]] : []),
       ["Region / AZ ID", `${d.region || "n/a"}; ${d.az_text || d.az_id || "n/a"}`, d.az_source],
@@ -659,7 +669,7 @@ function contextBlock(t, P) {
     + `<p class="xs mut">Each checked query is run on both systems with each of its literal sets and the answers compared; one outcome per query, and the four outcomes add up to the queries checked. match: every set answered exactly the same. approx: every set the same or within the query\u2019s tolerance, at least one only within it. error: at least one set returned an error on a system, and no set answered differently. mismatch: at least one set answered differently (with or without errors). scored: the queries the answer gate kept (match or approx, within the result limits).</p></div>`
     + `<div class="card"><h3>Failed executions in timed units (left out of the score)</h3>${fl ? hs(`<table class="sm"><tr><th></th><th>Query</th><th>Test</th><th class="r">Failed</th><th>HTTP</th><th>First error</th></tr>${fl}</table>`) : '<p class="sm mut">No failed executions.</p>'}</div>`
     + `<div class="card span2 setup"><h3>Setup and where each value comes from</h3>${hs(`<table class="sm"><tr><th></th><th>Item</th><th>Value</th><th class="dsk">Where it comes from</th></tr>${idt}</table>`)}`
-    + `<p class="xs mut">An external domain belongs to its owner: its topology and storage are as the owner declared them, not verified by the benchmark; its version is what the domain answered; the AZ shown is our stack\u2019s, not the domain\u2019s.</p>`
+    + `<p class="xs mut">An external domain belongs to its owner: its instance types and storage are as the owner declared them, not verified by the benchmark; its node count and roles are confirmed where the run\u2019s own cluster-health reads give them; its version is what the domain answered; the AZ shown is our stack\u2019s, not the domain\u2019s.</p>`
     + `<p class="xs mut">${esc(P.csName)}: ClickHouse ${esc(chv.join(", ") || "n/a")}${hwCh.length ? `, ${esc(hwCh.join(" / "))} per stack` : ""} on each campaign\u2019s own stack.${hwCl.length ? ` Clients: ${esc(hwCl.join(" / "))}.` : ""} ${esc(P.csName)} medians differ by at most ${isNum(t.ch_spread_max) ? ((t.ch_spread_max - 1) * 100).toFixed(0) : DASH}% between the stacks (geometric mean ${isNum(t.ch_spread_geomean) ? ((t.ch_spread_geomean - 1) * 100).toFixed(1) : DASH}%).</p></div>`
     + "</div>";
 }
@@ -795,6 +805,7 @@ export function queryPanel(model, ti, qid) {
     if (x.left_out || x.why) outs.push(`<li><b>${key(run)} ${esc(run.short)}:</b> ${esc(x.left_out || x.why)}</li>`);
   });
   const missing = P.runs.filter((_, i) => !r.f[i].os_exec && !r.f[i].ch_exec);
+  if (r.unscored) outs.push(`<li><b>every campaign:</b> not scored by design: ${esc(r.unscored)} (D-180)</li>`);
   h += `</table></div>${outs.length ? `<p class="sm b">Left out of the score</p><ul class="sm bad outs">${outs.join("")}</ul>` : ""}<p class="sm mut">All times in ms. OS p50 and tail: TC-SER-01, the timed executions after warm-up; the tail is the p99 from 100 executions, the p90 from 10, else the largest of the n (D-201). 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
     + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short tick the tail, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
   if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p class="xs mut">Per query, without an interval; the intervals of the common set are in Result.</p><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
