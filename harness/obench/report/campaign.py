@@ -152,7 +152,8 @@ def gate_view(m, recorded: dict | None = None) -> dict:
         """TC-VAL-01's reason per round; strict: only the rounds where the gate left the query out (D-208)."""
         w = []
         for r in rounds:
-            p = ((m.validation(r) or {}).get("summary") or {}).get(q)
+            vd = m.validation(r) or {}
+            p = (vd.get("summary") or {}).get(q)
             if p is None:
                 if not strict:
                     w.append("TC-VAL-01: not checked")
@@ -160,6 +161,10 @@ def gate_view(m, recorded: dict | None = None) -> dict:
                 bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
                 if not bad and p.get("g13") == "fail":     # the answers agree; the result size gate left it out
                     w.append("TC-VAL-01 G-13 failed: result size or join limit (D-33, D-35)")
+                    continue
+                t = val_text(p, [e for e in vd.get("entries") or [] if isinstance(e, dict) and e.get("qid") == q])
+                if t:                                       # D-229: each kind of set with its count and HTTP status
+                    w.append(t)
                     continue
                 kinds = {}
                 for o in p.get("outcomes") or []:
@@ -198,6 +203,51 @@ def gate_view(m, recorded: dict | None = None) -> dict:
 
 
 ALSO = "; also "         # D-208: joins an answer-gate reason and a D-184 reason of one query
+SYS_NAME = {"os": "OpenSearch", "ch": "ClickHouse", "cs": "ClickHouse"}
+
+
+def _err_reason(text) -> str | None:
+    """The engine's own reason from a recorded execution error ("HTTP 400: {json}"), without the engine prefix."""
+    import re
+    m = re.match(r"HTTP \d+: (.*)$", str(text or ""), re.S)
+    try:
+        j = json.loads(m.group(1)) if m else None
+    except ValueError:
+        j = None
+    r = ((j or {}).get("error") or {}).get("reason") if isinstance(j, dict) and isinstance(j.get("error"), dict) else None
+    if not r:
+        return None
+    return re.sub(r"^Error occurred in OpenSearch engine: ", "", str(r)).strip()[:200]
+
+
+def val_text(p: dict, entries: list) -> str | None:
+    """D-229: a TC-VAL-01 exclusion from its literal sets' own entries: the sets that answered differently and the
+    sets that failed, each with its count, and for a failure the system, the HTTP status it answered and the engine's
+    reason. "TC-VAL-01 not passed in 3 of 3 literal sets: answers differ in 1 (row 0 differs); OpenSearch HTTP 429 in
+    2 of 3 (<reason>)", "TC-VAL-01 error in 3 of 3 literal sets: OpenSearch HTTP 400 in 3 of 3 (<reason>)". None
+    without entries that say so (the caller words it as before)."""
+    n = p.get("sets") or len(entries)
+    mis = [e for e in entries if e.get("outcome") == "mismatch"]
+    errs = {}
+    for e in entries:
+        if e.get("outcome") != "error":
+            continue
+        for s in ("os", "ch"):
+            x = e.get(s)
+            if isinstance(x, dict) and (x.get("error") or x.get("status") not in (None, "ok")):
+                k = (s, x.get("http_status"))
+                errs.setdefault(k, {"n": 0, "reason": _err_reason(x.get("error"))})
+                errs[k]["n"] += 1
+    if not errs:
+        return None
+    parts = ["%s HTTP %s in %d of %d%s" % (SYS_NAME.get(s, s), h if h is not None else "n/a", v["n"], n,
+                                          (" (%s)" % v["reason"]) if v["reason"] else "")
+             for (s, h), v in sorted(errs.items(), key=lambda kv: (-kv[1]["n"], kv[0][0]))]
+    bad = len(mis) + sum(1 for e in entries if e.get("outcome") == "error")
+    if mis:
+        return "TC-VAL-01 not passed in %d of %d literal sets: answers differ in %d (%s); %s" % (
+            bad, n, len(mis), mis[0].get("reason") or "rows differ", "; ".join(parts))
+    return "TC-VAL-01 error in %d of %d literal sets: %s" % (bad, n, "; ".join(parts))
 
 
 def kept(run: dict) -> set:
@@ -643,7 +693,11 @@ def earlier_attempt_cost(runs: list, cost: dict) -> None:
             s, e, n = _t(a.get("start")), _t(a.get("end")), _t(nxt.get("start"))
             run_h = (e - s) / 3600 if s is not None and e is not None else None
             halt_h = (n - e) / 3600 if n is not None and e is not None else None
+            hh = a.get("halted_hosts") if isinstance(a.get("halted_hosts"), dict) else None
             out.append({"attempt": a.get("attempt"), "start": a.get("start"), "end": a.get("end"),
+                        # D-231: the stack's host telemetry while halted (hostmon), else the hours are an assumption
+                        "halted_up": ("the stack's %d hosts wrote host telemetry every 10 s throughout (hostmon, "
+                                      "largest gap %d s)" % (hh["hosts"], hh["max_gap_s"])) if hh else None,
                         "next_start": nxt.get("start"), "running_h": round(run_h, 4) if run_h is not None else None,
                         "halted_h": round(halt_h, 4) if halt_h is not None else None, "usd_per_h": rate,
                         "running_usd": round(run_h * rate, 4) if run_h is not None and rate is not None else None,
@@ -663,7 +717,9 @@ def earlier_cost_html(cost: dict) -> str:
                                                     escape(str(a["start"])), escape(str(a["end"])),
                                                     _f(a["running_usd"], 0), _f(a["halted_h"]),
                                                     escape(str(a["next_start"])), _f(a["halted_usd"], 0),
-                                                    _f(a["usd_per_h"])))
+                                                    _f(a["usd_per_h"])) + (
+                "; while halted %s" % escape(a["halted_up"]) if a.get("halted_up") else
+                "; that the stack was up while halted is assumed (no host telemetry in the window)"))
     return ('<p class="note">Earlier attempts (D-213): %s.</p>' % "; ".join(rows)) if rows else ""
 
 
@@ -1242,7 +1298,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
     doc["ch_system"] = ch_system()
-    doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}), key=_qkey))  # D-189, D-211
+    doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |
+                                        {e["qid"] for e in exr}, key=_qkey))      # D-189, D-211, D-228
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
