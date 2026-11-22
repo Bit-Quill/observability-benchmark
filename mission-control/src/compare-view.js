@@ -644,7 +644,8 @@ function contextBlock(t, P) {
       ["Domain ARN", d.arn || "not known", d.arn_source || "not recorded"],
       ["ClickHouse version", (d.ch_versions || []).join(", ") || "n/a", "read from every node (G-01)"],
     ].filter(([, v]) => v !== null && v !== undefined);
-    return items.map(([k, v, s], j) => `<tr${j === 0 ? ' class="grp"' : ""}><td class="nw">${j === 0 ? who : ""}</td><td class="nw">${esc(k)}</td><td class="${k === "Domain ARN" ? "sm brk" : ""}">${esc(v)}</td><td class="sm mut">${esc(s || "")}</td></tr>`);
+    // the source in its own column; on a phone under the value (the column is hidden there)
+    return items.map(([k, v, s], j) => `<tr${j === 0 ? ' class="grp"' : ""}><td class="nw">${j === 0 ? who : ""}</td><td class="it">${esc(k)}</td><td class="brk${k === "Domain ARN" ? " sm" : ""}">${esc(v)}<div class="xs mut mob">${esc(s || "")}</div></td><td class="sm mut dsk">${esc(s || "")}</td></tr>`);
   })).join("");
   const chv = [...new Set(P.runs.flatMap((r) => (r.identity || []).flatMap((d) => d.ch_versions || [])))];
   const hs = (x) => `<div class="hs">${x}</div>`;
@@ -657,7 +658,7 @@ function contextBlock(t, P) {
     + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">scored</th></tr>${vrows}</table>`)}${vmis.length ? `<p class="sm">Mismatched: ${vmis.join("; ")}.</p>` : ""}`
     + `<p class="xs mut">Each checked query is run on both systems with each of its literal sets and the answers compared; one outcome per query, and the four outcomes add up to the queries checked. match: every set answered exactly the same. approx: every set the same or within the query\u2019s tolerance, at least one only within it. error: at least one set returned an error on a system, and no set answered differently. mismatch: at least one set answered differently (with or without errors). scored: the queries the answer gate kept (match or approx, within the result limits).</p></div>`
     + `<div class="card"><h3>Failed executions in timed units (left out of the score)</h3>${fl ? hs(`<table class="sm"><tr><th></th><th>Query</th><th>Test</th><th class="r">Failed</th><th>HTTP</th><th>First error</th></tr>${fl}</table>`) : '<p class="sm mut">No failed executions.</p>'}</div>`
-    + `<div class="card span2 setup"><h3>Setup and where each value comes from</h3>${hs(`<table class="sm"><tr><th></th><th>Item</th><th>Value</th><th>Where it comes from</th></tr>${idt}</table>`)}`
+    + `<div class="card span2 setup"><h3>Setup and where each value comes from</h3>${hs(`<table class="sm"><tr><th></th><th>Item</th><th>Value</th><th class="dsk">Where it comes from</th></tr>${idt}</table>`)}`
     + `<p class="xs mut">An external domain belongs to its owner: its topology and storage are as the owner declared them, not verified by the benchmark; its version is what the domain answered; the AZ shown is our stack\u2019s, not the domain\u2019s.</p>`
     + `<p class="xs mut">${esc(P.csName)}: ClickHouse ${esc(chv.join(", ") || "n/a")}${hwCh.length ? `, ${esc(hwCh.join(" / "))} per stack` : ""} on each campaign\u2019s own stack.${hwCl.length ? ` Clients: ${esc(hwCl.join(" / "))}.` : ""} ${esc(P.csName)} medians differ by at most ${isNum(t.ch_spread_max) ? ((t.ch_spread_max - 1) * 100).toFixed(0) : DASH}% between the stacks (geometric mean ${isNum(t.ch_spread_geomean) ? ((t.ch_spread_geomean - 1) * 100).toFixed(1) : DASH}%).</p></div>`
     + "</div>";
