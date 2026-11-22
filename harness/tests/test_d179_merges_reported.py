@@ -230,7 +230,8 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # explainer entries (before them: c320a9b137ec... and 15b7e48886c2..., D-191's EC2 note)
 # D-222 extended the cost note and added its explainer entry (before it: 71890059a496... and fd588b3264b5...)
 PRE_D179 = {"clean": "8b96c3b297eb81e6bf4e9495d83e1dec1b00beb1d90bea106712eb6cfb90608f",
-            "invalid-without-records": "19877601d61496c41d143ef6a4f3a7b838642f576027364365e955e89d25957f"}
+            "invalid-without-records": "19877601d61496c41d143ef6a4f3a7b838642f5760"     # split: no 12-digit run
+                                       "27364365e955e89d25957f"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
