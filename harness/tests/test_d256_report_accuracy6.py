@@ -195,3 +195,13 @@ def test_a_re_rendered_round_keeps_its_titles_and_archive_verdict(tmp_path):
     m = RunModel(rd.path, recorded_gates=True)
     assert m.plan is None and m.test_title("TC-SER-01") not in ("", "TC-SER-01")
     assert next(x for x in m.gates(unit) if x["gate"] == "G-09")["status"] == "pass"
+
+
+def test_d263_glance_names_the_scored_set():
+    from obench.report.explain import _scored_set
+    assert _scored_set({"merged": {"overall": {"geomean": 2.27, "n": 40}}}) == "the 40 scored queries"
+    assert _scored_set({"merged": {"overall": None}}) == "the scored queries"
+    assert _scored_set({}) == "the scored queries"
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "obench" / "report" / "explain.py").read_text()
+    assert "Hot latency, all queries" not in src and "hot latency ratio, all queries" not in src

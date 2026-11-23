@@ -346,6 +346,12 @@ def _t(head, rows, num=()) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- the explainer
+
+def _scored_set(doc) -> str:
+    """D-263: the query set of merged.overall (the headline's scored queries), named by its count."""
+    n = ((((doc or {}).get("merged") or {}).get("overall")) or {}).get("n")
+    return "the %d scored queries" % n if isinstance(n, int) else "the scored queries"
+
 class Explainer:
     def __init__(self, root: str, doc: dict, ctx: dict | None = None, wa: dict | None = None,
                  round_report: bool = False):
@@ -1062,7 +1068,7 @@ class Explainer:
                              self.v(b % "ch", uk, unit=True) if has["ch"] else "-",
                              self.better(b % "os", b % "ch", uk) if all(has.values()) and k != "spread" else ""])
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+            rows.append(["OS-OPT/CH hot latency ratio, %s%s" % (_scored_set(self.doc), self._merges_note()),
                          self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         if not rows:
             return ""
@@ -1099,7 +1105,7 @@ class Explainer:
             return ""
         b = None
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+            rows.append(["OS-OPT/CH hot latency ratio, %s%s" % (_scored_set(self.doc), self._merges_note()),
                          self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         elif tid == "TC-ING-01" and pt.get(tid):
             b = "tests|per_test|TC-ING-01|%s|mean_rows_per_s"
@@ -1415,10 +1421,10 @@ class Explainer:
         cards = []
         ov = mg.get("overall") or {}
         if _isnum(ov.get("geomean")):
-            cards.append(('<div class="gc"><div class="gl">Hot latency, all queries</div><div class="gv">%s</div>'
-                          '<div class="gd">OS-OPT/CH ratio of the per-query hot medians, geomean over %d rounds '
-                          '(per round %s); above 1: CH lower latency. %s%s</div></div>') % (
-                self.better("merged|overall|geomean", None, "p50_ms"), nr,
+            cards.append(('<div class="gc"><div class="gl">Hot latency, the scored queries</div><div class="gv">%s</div>'
+                          '<div class="gd">OS-OPT/CH ratio of the per-query hot medians over %s, geomean over %d '
+                          'round%s (per round %s); above 1: CH lower latency. %s%s</div></div>') % (
+                self.better("merged|overall|geomean", None, "p50_ms"), _scored_set(self.doc), nr, "" if nr == 1 else "s",
                 ", ".join(self.v("merged|overall|per_stack|%d" % i) for i in range(len(ov.get("per_stack") or []))),
                 self.trig("TC-SER-01"), self._merges_note()))
         from . import readings_html as RH
