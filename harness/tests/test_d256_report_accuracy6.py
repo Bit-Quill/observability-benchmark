@@ -179,14 +179,16 @@ def test_a_round_page_is_re_rendered_when_only_its_texts_differ():
 def test_a_re_rendered_round_keeps_its_titles_and_archive_verdict(tmp_path):
     from obench.report.model import RunModel
     rd = _run(tmp_path, "t7", queries="Q7,Q11")
+    rj = json.load(open(rd.p("run.json")))
+    rj["plan"] = "/elsewhere/plans/p0-quick.yaml"                         # the plan file of another host
+    json.dump(rj, open(rd.p("run.json"), "w"))
+    unit = "r1-TC-SER-01-os"
+    m0 = RunModel(rd.path, recorded_gates=True)
+    step = m0.units[unit]["manifest"].get("step", unit)
     st = json.load(open(rd.p("state.json")))
-    st["plan"] = "/elsewhere/plans/p0-quick.yaml"                         # the plan file of another host
-    unit = next(u for u in sorted(rd.units()) if "TC-SER-01" in u)
-    step = json.load(open(rd.p(unit, "manifest.json"))).get("step", unit)
-    st["archive"] = {step: {"ok": True, "detail": "checked"}}
+    st["archive"], st["archive_enabled"] = {step: {"ok": True, "detail": "checked"}}, True
     json.dump(st, open(rd.p("state.json"), "w"))
-    ad = RunModel(rd.path, recorded_gates=True).units[unit]["dir"]
-    gp = __import__("os").path.join(ad, "gates.json")
+    gp = __import__("os").path.join(m0.units[unit]["dir"], "gates.json")
     gs = [x for x in json.load(open(gp)) if x.get("gate") != "G-09"] + [
         {"gate": "G-09", "status": "n/a", "detail": "not archived yet"}]
     json.dump(gs, open(gp, "w"))
