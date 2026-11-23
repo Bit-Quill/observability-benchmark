@@ -150,7 +150,7 @@ test("D-225..D-231: counts, load readings, health counts, untimed rows, answer-c
   assert.deepEqual(r0.untimed, ["Q25", "Q36"]);
   assert.equal(r0.timed_n, r0.checked - r0.untimed.length);
   assert.ok(h.includes("45 queries checked (TC-VAL-01) = 39 scored + 5 left out + 1 not scored by design; 43 of them timed (TC-SER-01), Q25, Q36 run in the answer check only"));
-  assert.ok(h.includes("before the watch began (watch began") && h.includes("after the last write (upper bound)"));
+  assert.ok(h.includes("before the watch began (it began at the load unit\u2019s end, ") && h.includes("after the last write (upper bound)"));
   assert.ok(!h.includes("node count and roles") && h.includes("6 nodes, 3 data, 3 not data") && h.includes("3 nodes, all data"));
   for (const q of ["Q25", "Q36"]) {
     const row = M.queries.find((x: any) => x.id === q);

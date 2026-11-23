@@ -25133,7 +25133,7 @@
         {
          "attempt": 1,
          "auto": false,
-         "cause": "r1-TC-ING-01-os: the load stopped: between 2026-11-21T22:28:50Z and 2026-11-21T22:29:26Z, bulk requests of client cli-a (logs) answered HTTP 200 with 36,330 items inside them at status 500 (12,019 translog_upload_failed_exception, 24,311 i_o_exception) in 30 of its 101 logs files; the client then stopped its other 71 files: 42 partly loaded and 29 never sent, with 472,662,340 logs rows acknowledged across 72 files; client cli-b's loader (spans, 100 files) finished at 2026-11-21T23:23:15Z; the unit ended failed at 2026-11-21T23:25:23Z; then G-03 failed (load-check.json missing); the conductor halted at 2026-11-21T23:49:30Z: row identity (G-03) failed after the load",
+         "cause": "r1-TC-ING-01-os: the load stopped: between 2026-11-21T22:28:50Z and 2026-11-21T22:29:26Z, bulk requests of client cli-a (logs) answered HTTP 200 with 36,330 items inside them at status 500 (12,019 translog_upload_failed_exception, 24,311 i_o_exception) in 30 of its 101 logs files; the client then stopped its other 71 files: 42 partly loaded and 29 never sent, with 472,626,010 logs rows acknowledged across 72 files; client cli-b's loader (spans, 100 files) finished at 2026-11-21T23:23:15Z; the unit ended failed at 2026-11-21T23:25:23Z; then G-03 failed (load-check.json missing); the conductor halted at 2026-11-21T23:49:30Z: row identity (G-03) failed after the load",
          "end": "2026-11-21T23:49:30Z",
          "ended_by": "restart by restart-flv1-os39-nomgr-m@r1122a at 2026-11-22T02:13:30Z",
          "outcome": "halted: blocked_answers; row identity (G-03) failed after the load",
