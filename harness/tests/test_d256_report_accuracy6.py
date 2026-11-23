@@ -158,3 +158,19 @@ def test_a_value_not_recorded_says_so():
 def test_ch_is_defined_with_its_schema():
     assert concise._ch_schema({"ch_system": "cs"}) == "ClickStack schema"
     assert concise._ch_schema({"ch_system": "ch"}) == "OpenTelemetry exporter schema"
+
+
+# ------------------------------------------------------------------ D-262
+def test_a_round_page_is_re_rendered_when_only_its_texts_differ():
+    from obench.report.campaign_tests import same_values
+    old = {"overall": {"geomean": 2.38, "n": 38}, "excluded": {"failed": ["Q9", "Q23"]},
+           "sensitivity": {"label": "2.48 over 42", "values": {"Q9": ["no failed TC-SER-01 execution"]}}}
+    new = json.loads(json.dumps(old))
+    new["sensitivity"]["values"]["Q9"] = ["no failed timed TC-SER-01 execution"]
+    new["sensitivity"]["label"] = "2.48 over 42 (reworded)"
+    new["ch_layout"] = {"previous": False}                   # a key later code adds
+    assert same_values(old, new)
+    for k, v in ((("overall", "n"), 39), (("excluded", "failed"), ["Q9"]), (("excluded", "failed"), ["Q9", "Q20"])):
+        bad = json.loads(json.dumps(new))
+        bad[k[0]][k[1]] = v
+        assert not same_values(old, bad), k
