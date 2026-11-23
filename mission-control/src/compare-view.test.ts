@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compare } from "./compare.ts";
+import { compare, takeaway } from "./compare.ts";
 import { queryPanel, renderCompare, tailOf } from "./compare-view.js";
 
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
@@ -205,7 +205,7 @@ test("D-241..D-247: the AZ note, the common set, timed executions, kept, the att
   assert.ok(h.includes("how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the probe&#x27;s pick"));   // D-242
   assert.ok(!h.includes("subnet, the probe"));
   assert.ok(h.includes(`between the stacks over the ${M.common.n} common queries (geometric mean 4.9%)`) && h.includes(`between the stacks over the ${S.common.n} common queries (geometric mean 4.5%)`));   // D-243
-  assert.ok(M.takeaway.endsWith("; timed executions in TC-SER-01 and TC-SER-02 failed on every campaign (HTTP 429, HTTP 503, timeouts)"));   // D-244
+  assert.ok(M.takeaway.includes("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on "));   // D-244, D-259
   assert.ok(h.includes("Timed executions, on this card and in the tier\u2019s title: those a serial latency test times, TC-SER-01\u2019s after its warm-ups, TC-SER-02\u2019s first run on the loaded data"));
   assert.ok(h.includes("Warm-up executions (TC-SER-01, before its timed ones; not timed executions) are recorded but not scored"));
   assert.ok(h.includes('<th class="r">kept</th>') && !h.includes('<th class="r">scored</th>') && h.includes("kept: the queries the answer check kept"));   // D-245
@@ -214,4 +214,18 @@ test("D-241..D-247: the AZ note, the common set, timed executions, kept, the att
   // the synthetic fixture carries an end record too (the parity test covers the field)
   const syn = renderCompare(compare(docs, NAMES));
   assert.ok(syn.includes("the conductor&#x27;s halt record"));
+});
+
+test("D-259: the title names, per test, the campaigns with a failed timed execution in it", () => {
+  const rd = ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-M`);
+  const m = compare(rd.map((n) => fx(`real/${n}`)), rd);
+  const [M] = m.tiers;
+  assert.ok(M.takeaway.endsWith("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 and OS 3.9, dedicated managers (HTTP 429, HTTP 503, timeouts)"), M.takeaway);
+  assert.ok(!M.takeaway.includes("TC-SER-02 failed on every campaign"));
+  const h = renderCompare(m);
+  assert.ok(h.includes(M.takeaway.replace(/'/g, "&#x27;")));
+  const t = (f: any[][]) => takeaway({ tier: "M", ch_name: "ClickStack", pairs: [], view_pairs: [], runs: f.map((x, i) => ({ label: "ABC"[i], failures: x })) });
+  const s1 = { test: "TC-SER-01", http: [503] }, s2 = { test: "TC-SER-02", http: [429] };
+  assert.ok(t([[s1], [s2], [{ http: [503] }]]).endsWith("; timed executions failed in TC-SER-01 on A, in TC-SER-02 on B and on C (HTTP 429, HTTP 503)"));
+  assert.ok(t([[s1], [], []]).endsWith("; timed executions failed in TC-SER-01 on A (HTTP 503)"));
 });

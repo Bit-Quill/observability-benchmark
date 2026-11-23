@@ -329,7 +329,8 @@ class Report:
         if overall:
             lv_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
         # D-258: the scored count, the headline's queries (the kept ones less the failed and the unscored ones)
-        nsc = " Scored: %d queries." % len(sc_ids) if scored is not None and (sfail or unscored) else ""
+        nsc = (" Scored: %d %s." % (len(sc_ids), "query" if len(sc_ids) == 1 else "queries")
+               if scored is not None and (sfail or unscored) else "")
         note = ('<p class="note">%s%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
                 '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
                 'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
