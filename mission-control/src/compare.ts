@@ -211,6 +211,8 @@ function floors(doc: Doc): Doc {
 // D-207: where each value of a run's setup comes from (as compare.py provenance)
 const SRC_VERSION = "read from the domain (GET /)";
 const SRC_DECLARED = "declared by the domain owner, not verified";
+// D-242: as compare.py AZ_NOTE: the AZ choice is the deploy configuration's note, not a measurement
+const AZ_NOTE = "how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): ";
 function ebsText(e: any): string | null {
   return isObj(e) && e.gb ? `${pyStr(e.gb)} GiB / ${pyStr(e.iops)} IOPS / ${pyStr(e.throughput)} MiB/s per node` : null;
 }
@@ -237,7 +239,7 @@ function provenance(e: Doc, h: Doc): Doc {
     storage: st || (ext ? "not declared by the domain owner" : null),
     storage_source: ext && st ? SRC_DECLARED : st ? "deployed by the stack" : null,
     az_text: ext ? `our stack: ${pyStr(e.az_id)} (domain AZ not known)` : e.az_id ?? null,
-    az_source: ext ? `the AZ ID of our stack's subnet${e.az_choice ? ", " + e.az_choice : ""}; the domain owner declared ${dec.az || "no AZ"}`
+    az_source: ext ? `the AZ ID of our stack's subnet${e.az_choice ? "; " + AZ_NOTE + e.az_choice : ""}; the domain owner declared ${dec.az || "no AZ"}`
       : "deployed by the stack (its subnet and the domain)",
     declared_az: dec.az ?? null,
   };
@@ -360,7 +362,7 @@ function cost(doc: Doc, external = false): Doc[] {
       os_external: ext, external_os_usd_per_h: ext ? osp : null,
       external_os_usd: ext ? (h !== null && osp !== null ? h * osp : null) : null,
       scored_attempt_only: !!v.scored_attempt_only,   // D-213
-      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd", "halted_up", "restart_start", "restart_states", "restart_h", "restart_usd"].map((q) => [q, x[q] ?? null]))),
+      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd", "halted_up", "restart_start", "restart_states", "restart_h", "restart_usd", "end_record"].map((q) => [q, x[q] ?? null]))),
     };
   });
 }
@@ -631,7 +633,10 @@ export function takeaway(t: Doc): string {
     const kinds = sortStr([...new Set(fl.flatMap((r) => r.failures.flatMap((f: Doc) => (f.http || []).map((h: any) => pyStr(h)))))] as string[])
       .concat(fl.some((r) => r.failures.some((f: Doc) => !(f.http || []).length)) ? ["timeouts"] : []);
     const who = fl.length === runs.length ? "every campaign" : fl.length === 1 ? fl[0].label : fl.slice(0, -1).map((r) => r.label).join(", ") + " and " + fl[fl.length - 1].label;
-    s += `; timed executions failed on ${who} (${kinds.map((k) => (/^[0-9]+$/.test(k) ? "HTTP " + k : k)).join(", ")})`;
+    // D-244: "timed executions" as the failed-executions card defines it, with the tests they failed in
+    const tests = sortStr([...new Set(fl.flatMap((r) => r.failures.filter((f: Doc) => f.test).map((f: Doc) => pyStr(f.test))))] as string[]);
+    const inT = tests.length ? " in " + (tests.length > 1 ? tests.slice(0, -1).join(", ") + " and " + tests[tests.length - 1] : tests[0]) : "";
+    s += `; timed executions${inT} failed on ${who} (${kinds.map((k) => (/^[0-9]+$/.test(k) ? "HTTP " + k : k)).join(", ")})`;
   }
   return s;
 }
