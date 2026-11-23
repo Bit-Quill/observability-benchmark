@@ -154,8 +154,8 @@ def test_the_earlier_attempts_cause_from_its_own_records(tmp_path, monkeypatch):
     att = campreport.attempts_of(STATE)
     att[0]["cause"] = c
     t = campaign.attempt_text({"attempts": att})
-    assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z): r1-TC-ING-01-os "
-                        "failed at 2026-01-01T23:25:23Z")
+    assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z, the conductor's "
+                        "halt record): r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z")      # D-246
     assert t.endswith("ended by restart by restart-c-m@t1 at 2026-01-02T02:13:30Z; attempt 2 started "
                       "2026-01-02T02:32:35Z (the engine's record)")      # D-217
     m = C.attempts({"runs": [{"run_id": "x", "rounds": [1], "attempts": att}]})

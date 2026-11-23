@@ -368,10 +368,13 @@ def serial_failures_html(doc: dict) -> str:
             'D-185) times each query that timed out again with a 300 s limit.</p>' + serfail_table(rows, table)
             + ('<p class="sm"><b>Sensitivity reading</b> (not the headline): %s over %d queries against the headline '
                '%s, every query left out for failed executions added back (%s), each failed TC-SER-01 execution '
-               'counted at the time limit or at the probe\'s median; values used: %s.</p>' % (
+               'counted at the time limit or at the probe\'s median; values used: %s.%s</p>' % (
                    _x(sv.get("geomean")), sv.get("n") or 0, _x(sv.get("headline")), ", ".join(sv.get("added") or []) or
                    "none", escape("; ".join("%s %s" % (q, " | ".join(v)) for q, v in sorted((sv.get("values") or {}).items())))
-                   or "-") if sv else ""))
+                   or "-",
+                   # D-241: as the full report, the queries another gate (the answer check) left out as well
+                   escape(" Not added, left out by another gate in some round as well: %s." % ", ".join(sv["other_gate"]))
+                   if sv.get("other_gate") else "") if sv else ""))
 
 
 def failed_html(units: list) -> str:

@@ -12690,7 +12690,7 @@
        "arn_source": "derived from the domain's cluster name",
        "az_choice": "the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2",
        "az_id": "euw1-az3",
-       "az_source": "the AZ ID of our stack's subnet, the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2; the domain owner declared single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
+       "az_source": "the AZ ID of our stack's subnet; how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2; the domain owner declared single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "az_text": "our stack: euw1-az3 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
@@ -25185,6 +25185,7 @@
         {
          "attempt": 1,
          "end": "2026-11-21T23:49:30Z",
+         "end_record": "the conductor's halt record",
          "halted_h": 2.7181,
          "halted_up": "the stack's 5 hosts wrote host telemetry every 10 s throughout (hostmon, largest gap 10 s)",
          "halted_usd": 15.3426,
@@ -25844,7 +25845,7 @@
        "arn_source": "derived from the domain's cluster name",
        "az_choice": "the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2",
        "az_id": "euw1-az3",
-       "az_source": "the AZ ID of our stack's subnet, the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2; the domain owner declared single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
+       "az_source": "the AZ ID of our stack's subnet; how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2; the domain owner declared single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "az_text": "our stack: euw1-az3 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
@@ -26251,7 +26252,7 @@
      "p99": 241.5977804322853
     }
    ],
-   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions failed on every campaign (HTTP 429, HTTP 503, timeouts)",
+   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions in TC-SER-01 and TC-SER-02 failed on every campaign (HTTP 429, HTTP 503, timeouts)",
    "tier": "M",
    "unscored": {
     "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"

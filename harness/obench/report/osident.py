@@ -41,6 +41,11 @@ NOTE = ('<p class="note">The systems this round measured, as the run recorded th
         'stack. No credentials are recorded or shown.</p>')
 
 
+# D-242: how the stack's AZ was chosen is a note written into the deploy configuration (the campaign spec's
+# pins.az_choice, copied to env.json os.az_choice); the run records no probe reading behind it
+AZ_NOTE = "how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): "
+
+
 def _rj(p):
     try:
         with open(p, encoding="utf-8") as f:
@@ -239,7 +244,8 @@ def rows(ident: dict) -> list:
               if i.get("health") else []),
             ["region / AZ ID of the stack", "%s / %s; %s" % (
                 escape(str(i.get("region") or "n/a")), escape(str(i.get("az_id") or "n/a")),
-                escape(str(i.get("az_choice") or "how it was chosen is not recorded in this run")))],
+                # D-242: the choice is the deploy configuration's note (env.json os.az_choice), no measurement of the run
+                escape(AZ_NOTE + str(i["az_choice"]) if i.get("az_choice") else "how it was chosen is not recorded in this run"))],
             ["ClickHouse version", "%s%s" % (escape(", ".join(i.get("ch_versions") or ["n/a"])), (
                 " (git %s)" % escape(", ".join(h[:12] for h in i["ch_git_hashes"]))) if i.get("ch_git_hashes") else "")]]
 
