@@ -151,3 +151,45 @@ def test_a_unit_rerun_checks_the_indexes_first(tmp_path, monkeypatch):
     monkeypatch.setattr(conductor.Conductor, "reuse_problem", lambda self, st, by, rounds=None: "sort differs")
     with pytest.raises(RuntimeError, match="sort differs"):
         conductor.rerun(runs, "rr", "r1-TC-SER-01-os", env=fake.fake_env())
+
+
+# ------------------------------------------------------------------ reports of runs created from the earlier file
+# the live settings of an index created from the body before D-248 and D-251 (both sorts ascending, both caches off)
+OLD_LOGS = {"index": dict(OTHER_LOGS["index"], queries={"cache": {"enabled": "false"}},
+                          requests={"cache": {"enable": "false"}},
+                          sort={"field": ["service_name", "@timestamp"], "order": ["asc", "asc"]})}
+
+
+def _lock(h):
+    return {"schema_files": {"opensearch/obench-logs-index.json": h}}
+
+
+def test_a_report_says_an_index_came_from_another_version_of_its_file(tmp_path):
+    import hashlib
+    from obench.report import concise, envinfo, schemas
+    here = hashlib.sha256((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_bytes()).hexdigest()
+    live = {"settings": OLD_LOGS["index"], "mapping": {}}
+    old = envinfo.template_diff("obench-logs-r1", live, str(REPO), "typed", _lock("ab" * 32))
+    assert old["other_version"] == "ab" * 32
+    assert "other_version" not in envinfo.template_diff("obench-logs-r1", live, str(REPO), "typed", _lock(here))
+    rows, _ = envinfo._live_index_rows({"indices": {"obench-logs-r1": live}, "layout": "typed"}, str(REPO),
+                                       lock=_lock("ab" * 32))
+    assert "created from another version of obench-logs-index.json (sha256 abababababab recorded)" in rows[0][-1]
+    assert schemas.other_os_files(_lock("ab" * 32), str(REPO)) == ["opensearch/obench-logs-index.json"]
+    assert schemas.other_os_files(_lock(here), str(REPO)) == []
+    run = tmp_path / "run"
+    (run / "r1-TC-ING-01-os" / "a1").mkdir(parents=True)
+    (run / "versions.lock.json").write_text(json.dumps(_lock("ab" * 32)))
+    (run / "r1-TC-ING-01-os" / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": "done"}],
+                                                                        "current": 1}))
+    (run / "r1-TC-ING-01-os" / "a1" / "os-indices.json").write_text(json.dumps(
+        {"domain": {}, "indices": {"obench-logs-r1": {"settings": OLD_LOGS["index"]}}}))
+    osj = (REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text()
+    ld = concise.loaded_from_other_file([str(run)], "logs", "obench-logs-index.json", osj)
+    assert ld and ld["recorded"] == "ab" * 32 and ld["run"] == "run"
+    assert {x["setting"] for x in ld["diff"]} == {"index.sort.order", "index.queries.cache.enabled",
+                                                 "index.requests.cache.enable"}
+    html = concise._loaded_html({"os": "obench-logs", "loaded": ld})
+    assert '<code>sort.order</code> [&quot;asc&quot;, &quot;asc&quot;] (this file: ' in html
+    (run / "versions.lock.json").write_text(json.dumps(_lock(here)))
+    assert concise.loaded_from_other_file([str(run)], "logs", "obench-logs-index.json", osj) is None
