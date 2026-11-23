@@ -489,7 +489,6 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     ds = dataset(env, tier)
     env["_dataset_manifest"] = ds["manifest"]
     loader = backends.make_loader(env, ctx.system)
-    per, checks = {}, {}
     dropped = []
     drop = getattr(loader, "drop", None)
     if drop and env.get("kind") != "fake":
@@ -507,6 +506,22 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
             write_json(os.path.join(ctx.ad, PRELOAD_CHECK), {"ok": False, "error": str(e)})
             raise
         write_json(os.path.join(ctx.ad, PRELOAD_CHECK), pre)
+    sampler = None
+    place = getattr(loader, "place_shards", None)
+    if place and env.get("kind") != "fake":
+        # D-274: the round's OS-OPT indexes are created here and their shard placement checked (evened when uneven,
+        # the unit failed when it stays uneven) before the first bulk; then sampled every 60 s until the load ends
+        sampler = place(env, ds["manifest"], targets, [_os_index(env, t) for t in targets], ctx.ad)
+    try:
+        per, groups = _load_all(ctx, env, ds, loader, targets, scored, ls)
+    finally:
+        if sampler is not None:
+            sampler.stop()
+    return _after_load(ctx, env, ds, loader, targets, tier, per, groups, dropped)
+
+
+def _load_all(ctx, env, ds, loader, targets, scored, ls) -> tuple:
+    per = {}
     if getattr(ctx, "live", None) is not None:
         from ..context import files_for as _ff
         from ..loaders.multi import rows_by_file
@@ -523,10 +538,6 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
             gw = gp.pop("_wall_s")
             per.update(gp)
             groups.append({"targets": list(g), "wall_s": gw, "scored": flag})
-    wall = None
-    if groups:
-        sc = [g for g in groups if g["scored"]]
-        wall = sc[0]["wall_s"] if sc else sum(g["wall_s"] for g in groups)
     for t in targets:
         if t in per:
             st = per[t]
@@ -539,6 +550,15 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
             if env.get("kind") != "fake" and ctx.system in ("ch", "cs") and "time_to_queryable_s" not in st:
                 st.update(queryable(env, ctx.system, ds, {t: st["last_ack_wall"]}).get(t) or {})
             per[t] = st
+    return per, groups
+
+
+def _after_load(ctx, env, ds, loader, targets, tier, per, groups, dropped) -> dict:
+    checks = {}
+    wall = None
+    if groups:
+        sc = [g for g in groups if g["scored"]]
+        wall = sc[0]["wall_s"] if sc else sum(g["wall_s"] for g in groups)
     # G-03: the row check of every target against the dataset (obench.rowcheck)
     from .. import rowcheck
     exp = rowcheck.expected(ds, sorted({SIGNAL[t] for t in targets}))

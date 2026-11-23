@@ -21,7 +21,7 @@ OTHER_LOGS = {"index": {"codec": "best_compression", "composite": {"primary_data
                                                                    "secondary_data_formats": ["lucene"]},
                         "number_of_replicas": "0", "number_of_shards": "6",
                         "pluggable": {"dataformat": "composite", "dataformat.enabled": "true"},
-                        "sort": {"field": ["@timestamp", "service_name"], "order": ["asc", "asc"]},
+                        "sort": {"field": ["service_name", "@timestamp"], "order": ["asc", "desc"]},   # D-248
                         "remote_store": {"enabled": "true"}, "replication": {"type": "SEGMENT"},
                         "creation_date": "1795300000000", "uuid": "u", "provided_name": "obench-logs-r1"}}
 
@@ -45,8 +45,8 @@ def test_an_index_of_the_current_body_has_no_difference():
 
 def test_an_index_of_another_logs_body_differs_on_its_sort():
     d = {x["setting"]: x for x in os_bulk.settings_diff(_body("logs"), OTHER_LOGS)}
-    assert d["index.sort.field"]["live"] == ["@timestamp", "service_name"]
-    assert d["index.sort.field"]["want"] == ["service_name", "@timestamp"]
+    assert d["index.sort.field"]["live"] == ["service_name", "@timestamp"]
+    assert d["index.sort.field"]["want"] == ["@timestamp", "service_name"]          # D-273
     assert "index.number_of_shards" not in d and "index.codec" not in d
 
 
@@ -119,8 +119,8 @@ def test_a_reuse_load_run_checks_the_indexes_it_reads_and_a_fresh_run_does_not(t
     def check(env, indices, http=None):
         seen.append(dict(indices))
         return {"ok": False, "indices": {indices["logs"]: {"target": "logs", "status": "differs", "diff": [
-            {"setting": "index.sort.field", "want": ["service_name", "@timestamp"],
-             "live": ["@timestamp", "service_name"]}]}}}
+            {"setting": "index.sort.field", "want": ["@timestamp", "service_name"],
+             "live": ["service_name", "@timestamp"]}]}}}
     monkeypatch.setattr(os_bulk, "settings_check", check)
     why = c.reuse_problem(st, by)
     assert why and "index.sort.field" in why and seen and set(seen[0]) == {"logs", "spans"}
@@ -187,9 +187,10 @@ def test_a_report_says_an_index_came_from_another_version_of_its_file(tmp_path):
     osj = (REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text()
     ld = concise.loaded_from_other_file([str(run)], "logs", "obench-logs-index.json", osj)
     assert ld and ld["recorded"] == "ab" * 32 and ld["run"] == "run"
-    assert {x["setting"] for x in ld["diff"]} == {"index.sort.order", "index.queries.cache.enabled",
+    # D-273: the file's sort is time first, so the earlier ascending sort differs in its fields, not its orders
+    assert {x["setting"] for x in ld["diff"]} == {"index.sort.field", "index.queries.cache.enabled",
                                                  "index.requests.cache.enable"}
     html = concise._loaded_html({"os": "obench-logs", "loaded": ld})
-    assert '<code>sort.order</code> [&quot;asc&quot;, &quot;asc&quot;] (this file: ' in html
+    assert '<code>sort.field</code> [&quot;service_name&quot;, &quot;@timestamp&quot;] (this file: ' in html
     (run / "versions.lock.json").write_text(json.dumps(_lock(here)))
     assert concise.loaded_from_other_file([str(run)], "logs", "obench-logs-index.json", osj) is None

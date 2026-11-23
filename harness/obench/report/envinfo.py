@@ -22,7 +22,7 @@ import os
 import re
 from html import escape
 
-from . import clustersettings, osident
+from . import clustersettings, osident, shardplacement
 from .html import fmt, status_span, table
 
 SUMMARY = "dataset-summary.json"
@@ -721,12 +721,17 @@ def _live_raw(rec, diffs):
     out = []
     for ix, d in sorted((rec.get("indices") or {}).items()):
         added = (diffs.get(ix) or {}).get("settings_added") or []
+        # D-274: the placement check's own setting, set only on an index whose shards were uneven at creation
+        mine = [k for k in added if k.endswith("routing.allocation.total_shards_per_node")]
+        added = [k for k in added if k not in mine]
         madd = (diffs.get(ix) or {}).get("mapping_added") or []
         who = ("not in this tree's file (the index was created from another version of it)"
                if (diffs.get(ix) or {}).get("other_version") else "the service added")
-        out.append("<h4>%s</h4><p class=\"note\">Settings %s: %s. Mapping parameters %s: %s.</p><pre>%s</pre>"
+        out.append("<h4>%s</h4><p class=\"note\">Settings %s: %s.%s Mapping parameters %s: %s.</p><pre>%s</pre>"
                    "<pre>%s</pre>" % (
-            escape(ix), who, escape(", ".join(added) or "none"), who, escape(", ".join(madd) or "none"),
+            escape(ix), who, escape(", ".join(added) or "none"),
+            (" Set by the shard placement check (D-274): %s." % escape(", ".join(mine))) if mine else "", who,
+            escape(", ".join(madd) or "none"),
             escape("settings = " + json.dumps(d.get("settings") or {}, indent=1, sort_keys=True)),
             escape("mapping = " + json.dumps(d.get("mapping") or {}, indent=1, sort_keys=True))))
     return ("<details><summary><b>Live index settings and mappings</b> (as the domain returned them)</summary>"
@@ -798,7 +803,8 @@ def collect(run_path) -> dict:
     return {"path": run_path, "id": os.path.basename(run_path.rstrip("/")), "env": env, "lock": lock,
             "versions": v, "audits": audits(run_path), "datasets": datasets(run_path, env, lock),
             "identity": osident.identity(run_path, env, v),                       # D-188
-            "cluster_settings": clustersettings.run_record(run_path)}             # D-271
+            "cluster_settings": clustersettings.run_record(run_path),             # D-271
+            "shard_placement": shardplacement.run_record(run_path)}              # D-274
 
 
 def versions_rows(info) -> list:
@@ -881,5 +887,6 @@ def campaign_section(run_paths, repo_root) -> tuple:
                                                                 "ami", "client_spec")} for i in infos},
            "os_live": {i["id"]: os_live(i["path"]) for i in infos},
            "ec2_hosts": hosts, "os_identity": {i["id"]: i["identity"] for i in infos},
-           "os_cluster_settings": {i["id"]: i["cluster_settings"] for i in infos}}               # D-271
+           "os_cluster_settings": {i["id"]: i["cluster_settings"] for i in infos},              # D-271
+           "os_shard_placement": {i["id"]: i["shard_placement"] for i in infos}}                # D-274
     return html, doc

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 # T0 uses the service defaults on OS-OPT: the service refuses `analytics.shard_bucket_oversampling_factor` and
@@ -150,6 +151,11 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
            # derived from its cluster name `<account>:<domain name>`)
            "os_identity": {"cluster_name": (root or {}).get("cluster_name") if isinstance(root, dict) else None,
                            "arn": ds.get("ARN")}}
+    if not env["os"].get("external"):
+        from .osinfo import domain_config
+        # D-275: the configuration describe-domain gives, read at every G-01 of our own domain
+        rec["os_identity"]["config"] = dict(domain_config(ds), read_at=time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                                                      time.gmtime()))
     if env["os"].get("external"):
         rec["os_identity"]["nodes"] = domain_nodes(os_http(env))      # D-205: the topology the domain reports
         rec["note"] = ("external OpenSearch domain (D-171): versions from GET / against pins.os_version; no "

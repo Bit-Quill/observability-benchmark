@@ -850,6 +850,7 @@ TYPE_TEXT = {
         "Loads %s on OS-OPT and %s on ClickHouse (ClickStack schema), from the tier's canonical Parquet files, one "
         "system at a time (`exclusive`), all targets of the system at once from both clients, at the loader setting "
         "frozen by the sweep (D-50, D-70). An OS-OPT load starts after the pre-load check of the attribute keys and "
+        "the shard placement check of the created indexes (G-23, D-274), samples the placement every 60 s, and "
         "ends with G-21 and G-22. Leftover targets of the same name are dropped first." % (
             ", ".join(p["targets"]["os"]), ", ".join(p["targets"].get("cs") or [])),
         "OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests of up to 10 MB, "

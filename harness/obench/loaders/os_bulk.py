@@ -665,6 +665,18 @@ class OsLoader:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
         return {"index": idx, "created": True}
 
+    def place_shards(self, env: dict, dataset_manifest: dict, targets: list, indexes: list, ad: str):
+        """D-274: create the round's indexes, check their shard placement before any bulk (obench.shardplace.check,
+        raises when an index stays uneven) and start the load's placement sampler; -> the sampler (stop it after
+        the load)."""
+        from .. import shardplace
+        lay = layout(env, dataset_manifest)
+        for t in targets:
+            self.ensure_index(env, t, layout_=lay)
+        o = os_http(env)
+        shardplace.check(o, indexes, ad)
+        return shardplace.Sampler(o, indexes, ad).start()
+
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
         key, shape, _ = TARGETS[target]
         lay = layout(env, dataset_manifest)        # D-164: the dataset's layout

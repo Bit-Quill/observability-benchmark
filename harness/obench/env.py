@@ -668,6 +668,11 @@ def s3_json(aws: Aws, bucket: str, key: str):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _domain_config(ds: dict) -> dict:
+    from .qualify.osinfo import domain_config
+    return domain_config(ds)
+
+
 def status(env: dict, aws: Aws) -> dict:
     o = env["os"]
     out = {"run_id": env["run_id"], "topology": env["topology"], "ttl": env["ttl"], "now": _iso(_now())}
@@ -681,7 +686,8 @@ def status(env: dict, aws: Aws) -> dict:
                          "deleted": ds.get("Deleted"), "endpoint": (ds.get("Endpoints") or {}).get("vpc"),
                          "engine_version": ds.get("EngineVersion"),
                          "service_software": ds.get("ServiceSoftwareOptions", {}),
-                         "domain_processing_status": ds.get("DomainProcessingStatus")}
+                         "domain_processing_status": ds.get("DomainProcessingStatus"),
+                         "config": _domain_config(ds)}                       # D-275
     else:
         out["domain"] = None
     ids = env["resources"]["instances"]
@@ -742,6 +748,8 @@ def wait_ready(env_path, aws: Aws, timeout_s=3600) -> dict:
         if dom_ok and not env["os"].get("endpoint"):
             env["os"]["endpoint"] = "https://" + dom["endpoint"]
             env["os"]["service_software"] = dom["service_software"]
+            # D-275: the domain's configuration as describe-domain gives it once the domain is ready
+            env["os"]["domain_config"] = dict(dom.get("config") or {}, recorded_at=_iso(_now()))
             save_env(env, env_path)
             tmp = Path(tempfile.mkdtemp(prefix="obench-env-"))
             (tmp / "env.json").write_text(json.dumps(env, indent=1, sort_keys=True))
