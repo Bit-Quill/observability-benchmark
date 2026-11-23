@@ -22,7 +22,7 @@ import os
 import re
 from html import escape
 
-from . import osident
+from . import clustersettings, osident
 from .html import fmt, status_span, table
 
 SUMMARY = "dataset-summary.json"
@@ -797,7 +797,8 @@ def collect(run_path) -> dict:
     v = versions(run_path)
     return {"path": run_path, "id": os.path.basename(run_path.rstrip("/")), "env": env, "lock": lock,
             "versions": v, "audits": audits(run_path), "datasets": datasets(run_path, env, lock),
-            "identity": osident.identity(run_path, env, v)}                       # D-188
+            "identity": osident.identity(run_path, env, v),                       # D-188
+            "cluster_settings": clustersettings.run_record(run_path)}             # D-271
 
 
 def versions_rows(info) -> list:
@@ -879,5 +880,6 @@ def campaign_section(run_paths, repo_root) -> tuple:
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
                                                                 "ami", "client_spec")} for i in infos},
            "os_live": {i["id"]: os_live(i["path"]) for i in infos},
-           "ec2_hosts": hosts, "os_identity": {i["id"]: i["identity"] for i in infos}}
+           "ec2_hosts": hosts, "os_identity": {i["id"]: i["identity"] for i in infos},
+           "os_cluster_settings": {i["id"]: i["cluster_settings"] for i in infos}}               # D-271
     return html, doc

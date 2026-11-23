@@ -51,6 +51,10 @@ def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
     return _w(out_dir, "g14", {"gate": "G-14", "pass": ok, "expected": exp, "got": got})
 
 
+# D-271: the build identity GET / answers, recorded by G-01 for every OS-OPT system
+OS_BUILD_FIELDS = (("os_build_hash", "build_hash"), ("os_build_date", "build_date"), ("os_lucene_version", "lucene_version"))
+
+
 def external_version(env: dict, root: dict, code: int) -> tuple:
     """D-171, G-01 of an external domain (not in this account, so no describe-domain): `GET /` gives version.number
     and the build hash, compared with the pin `os.version_pin` (the spec's pins.os_version, e.g. 3.9 or 3.9.0: the
@@ -59,7 +63,9 @@ def external_version(env: dict, root: dict, code: int) -> tuple:
     v = (root.get("version") or {}) if isinstance(root, dict) else {}
     cur = {"os_engine_version": "OpenSearch_%s" % v.get("number") if v.get("number") else None,
            "os_service_software": None, "os_version_number": v.get("number"),
-           "os_build_hash": v.get("build_hash"), "os_distribution": v.get("distribution")}
+           "os_build_hash": v.get("build_hash"), "os_distribution": v.get("distribution"),
+           # D-271: the build's date and Lucene version, as GET / answers them, for the reports' identity rows
+           "os_build_date": v.get("build_date"), "os_lucene_version": v.get("lucene_version")}
     pin = str(env["os"].get("version_pin") or "")
     problems = []
     if code != 200 or not v.get("number"):
@@ -118,6 +124,7 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
         ch[host] = {"version": r["rows"][0][0], "git_hash": r["rows"][0][1]}
     cur = {"os_engine_version": ds.get("EngineVersion"), "os_service_software": sso.get("CurrentVersion"),
            "os_version_number": (root.get("version") or {}).get("number"),
+           **({k: (root.get("version") or {}).get(f) for k, f in OS_BUILD_FIELDS} if isinstance(root, dict) else {}),
            "ch_versions": sorted({v["version"] for v in ch.values()}),
            "ch_git_hashes": sorted({v["git_hash"] for v in ch.values()})}
     problems = []

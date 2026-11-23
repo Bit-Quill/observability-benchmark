@@ -313,6 +313,53 @@
     "topology": "headline-v2-extos"
    }
   },
+  "os_cluster_settings": {
+   "stk1-flv-s-os39-nomgr-a": {
+    "absent_entries": [
+     "search.concurrent_segment_search.",
+     "dsl.query_executor.",
+     "plugins.calcite."
+    ],
+    "changed": [],
+    "first_unit": "r1-COMPAT-os",
+    "recorded_by": "D-271",
+    "settings": {
+     "analytics.query.distributed.qtf.min_saved_bytes": {
+      "source": "default",
+      "value": "1048576"
+     },
+     "analytics.query.distributed_engine": {
+      "source": "persistent",
+      "value": "true"
+     },
+     "analytics.shard_bucket_oversampling_factor": {
+      "source": "default",
+      "value": "1.5"
+     },
+     "cluster.ignore_dot_indexes": {
+      "source": "persistent",
+      "value": "true"
+     },
+     "plugins.intelligence.enabled": {
+      "source": "default",
+      "value": "false"
+     },
+     "plugins.ppl.join.subsearch_maxout": {
+      "source": "default",
+      "value": "50000"
+     },
+     "plugins.query.size_limit": {
+      "source": "default",
+      "value": "10000"
+     },
+     "search.concurrent.max_slice_count": {
+      "source": "persistent",
+      "value": "8"
+     }
+    },
+    "units": 9
+   }
+  },
   "os_identity": {
    "stk1-flv-s-os39-nomgr-a": {
     "arn": "arn:aws:es:eu-west-1:<account>:domain/bench-dom",
@@ -327,7 +374,10 @@
     "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
     "external": true,
     "masters": "none: the data nodes are cluster-manager eligible",
+    "os_build": "unknown",
+    "os_build_date": "2026-01-01T00:00:00Z",
     "os_engine_version": "OpenSearch_3.9.0",
+    "os_lucene_version": "10.5.1",
     "os_version": "3.9.0",
     "region": "eu-west-1",
     "system": "OS 3.9 (external)",

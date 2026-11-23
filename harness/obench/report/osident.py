@@ -152,6 +152,8 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
             "domain_name": name, "arn": arn, "arn_source": src,
             "os_version": vers.get("os_version_number"), "os_build": vers.get("os_build_hash"),
             "os_engine_version": vers.get("os_engine_version"),
+            # D-271: the build GET / answered (G-01 records the date and Lucene version from D-271 on)
+            "os_build_date": vers.get("os_build_date"), "os_lucene_version": vers.get("os_lucene_version"),
             "data_nodes": data, "masters": masters,
             "topology_source": "declared by the domain owner, not verified" if ext else "deployed by the stack",
             "az_id": (env or {}).get("az_id"), "az_choice": o.get("az_choice") or (env or {}).get("az_choice"),
@@ -224,6 +226,14 @@ def nodes_read(rec) -> dict | None:
             "version": ver, "text": text}
 
 
+def build_text(i: dict) -> str:
+    """D-271: "build date 2026-11-19T00:50:06Z, build hash unknown, Lucene 10.5.1"; a value G-01 did not record (a run
+    before D-271 has no build date or Lucene version) reads "not recorded"."""
+    nr = "not recorded"
+    return "build date %s, build hash %s, Lucene %s" % (i.get("os_build_date") or nr, i.get("os_build") or nr,
+                                                         i.get("os_lucene_version") or nr)
+
+
 def rows(ident: dict) -> list:
     i = ident or {}
     arn = ("<code>%s</code>" % escape(i["arn"]) if i.get("arn") else NOT_KNOWN)
@@ -234,6 +244,7 @@ def rows(ident: dict) -> list:
             ["OpenSearch version", "%s (GET / version.number)%s" % (
                 escape(str(i.get("os_version") or "n/a")),
                 ", build %s" % escape(str(i["os_build"])[:12]) if i.get("os_build") else "")],
+            ["OpenSearch build (GET /)", escape(build_text(i))],
             ["OpenSearch topology", "%s data nodes; %s (%s)" % (escape(str(i.get("data_nodes"))),
                                                                escape(str(i.get("masters"))),
                                                                escape(str(i.get("topology_source"))))],

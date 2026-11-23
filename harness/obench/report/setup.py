@@ -679,15 +679,23 @@ def block_html(doc: dict) -> str:
     return "".join(out)
 
 
-def section_html(docs: list) -> str:
-    return NOTE + "".join(block_html(d) for d in docs)
+def section_html(docs: list, cluster: dict | None = None) -> str:
+    """The appendix; `cluster` ({run: clustersettings.run_record}) adds the OpenSearch cluster settings block (D-271)
+    before the per-run blocks: the tracked settings per round, as G-14 read them before every unit and as the setup
+    readings took them at the start and end of the timed pass."""
+    from . import clustersettings
+    cs = clustersettings.html(cluster, title='<h3 id="setup-cluster-settings">OpenSearch cluster settings</h3>') \
+        if cluster else ""
+    return NOTE + cs + "".join(block_html(d) for d in docs)
 
 
 def run_section(run_path, repo_root) -> tuple:
+    from . import clustersettings
     d = collect(run_path, repo_root)
-    return section_html([d]), d
+    return section_html([d], {d["run"]: clustersettings.run_record(run_path)}), d
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
+    from . import clustersettings
     docs = [collect(p, repo_root) for p in run_paths]
-    return section_html(docs), docs
+    return section_html(docs, {d["run"]: clustersettings.run_record(p) for d, p in zip(docs, run_paths)}), docs

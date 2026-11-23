@@ -567,9 +567,17 @@ def systems_html(doc: dict) -> str:
                                          "Every round ran the same versions and the same hardware." if all(
                                              len(x) <= 1 for x in lines.values()) else
                                          "Every round ran the same versions; the hardware differs, see below."))
-    from . import osident
+    from . import clustersettings, osident
     return (head + '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % r for r in rows)
-            + osident.html(sysd.get("os_identity") or {}, "<h3>Identity</h3>"))          # D-188
+            + osident.html(sysd.get("os_identity") or {}, "<h3>Identity</h3>")           # D-188
+            + clustersettings.html(_cs_recs(doc), concise=True))                          # D-271
+
+
+def _cs_recs(doc: dict) -> dict:
+    """D-271: {round run: its cluster settings record} of the merged document, every round named (None for a round
+    the document holds no record of: a report built before D-271)."""
+    rec = (doc.get("systems") or {}).get("os_cluster_settings") or {}
+    return {r.get("run_id"): rec.get(r.get("run_id")) for r in doc.get("runs") or [] if r.get("run_id")}
 
 
 def _day(ns) -> str:

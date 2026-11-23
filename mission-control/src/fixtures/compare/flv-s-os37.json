@@ -407,6 +407,58 @@
     "topology": "headline-v2"
    }
   },
+  "os_cluster_settings": {
+   "stk1-flv-s-os37-a": {
+    "absent_entries": [],
+    "changed": [],
+    "first_unit": "r1-COMPAT-os",
+    "recorded_by": "before D-271",
+    "settings": {
+     "analytics.shard_bucket_oversampling_factor": {
+      "source": "default",
+      "value": "1.5"
+     },
+     "plugins.ppl.join.subsearch_maxout": {
+      "source": "default",
+      "value": "50000"
+     },
+     "plugins.query.size_limit": {
+      "source": "default",
+      "value": "10000"
+     },
+     "search.concurrent.max_slice_count": {
+      "source": "persistent",
+      "value": "8"
+     }
+    },
+    "units": 9
+   },
+   "stk2-flv-s-os37-b": {
+    "absent_entries": [],
+    "changed": [],
+    "first_unit": "r1-COMPAT-os",
+    "recorded_by": "before D-271",
+    "settings": {
+     "analytics.shard_bucket_oversampling_factor": {
+      "source": "default",
+      "value": "1.5"
+     },
+     "plugins.ppl.join.subsearch_maxout": {
+      "source": "default",
+      "value": "50000"
+     },
+     "plugins.query.size_limit": {
+      "source": "default",
+      "value": "10000"
+     },
+     "search.concurrent.max_slice_count": {
+      "source": "persistent",
+      "value": "8"
+     }
+    },
+    "units": 9
+   }
+  },
   "os_identity": {
    "stk1-flv-s-os37-a": {
     "arn": "arn:aws:es:us-west-2:<account>:domain/bench-dom",
