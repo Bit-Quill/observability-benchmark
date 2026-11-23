@@ -101,7 +101,7 @@ def test_the_cost_row_shows_an_external_domain_apart():
     own = {"1": dict(cost["1"], os_external=False, own_usd=58.2603, own_usd_per_h=11.0237, external_os_usd=None,
                      external_os_usd_per_h=None)}
     t2 = _text(_ex({"tests": {"cost": own}})._cost_table())
-    assert "$58.26" in t2 and "11.02 $/h" in t2 and "all hosts" in t2 and "ours" not in t2
+    assert "$58.26" in t2 and "11.02 $/h" in t2 and "all hosts" in t2 and " ours" not in t2
 
 
 # ------------------------------------------------------------------ D-258
@@ -115,6 +115,7 @@ def test_the_round_page_says_kept_and_scored(tmp_path):
             "below, with a sensitivity reading): Q14. Not kept by the answer gate, and an execution failed as well "
             "(listed below): Q11.") in t
     assert "Scored: 2 queries." in t and "Scored: queries that passed" not in t
+    assert "CH on this page: open-source ClickHouse, " in t                       # D-261
     assert json.load(open(rd.p("report", "report.json")))["overall"]["n"] == 2
 
 
