@@ -3414,7 +3414,7 @@
        "ch_n": 20,
        "ch_p90": 404.8125,
        "ch_p99": 409.4656,
-       "left_out": "The two systems return different answers (TC-VAL-01).",
+       "left_out": "The two systems return different answers in 3 of 3 literal sets (TC-VAL-01).",
        "os_errors": 0,
        "os_exec": [
         [
@@ -3446,7 +3446,7 @@
        "os_p90": 919.0580000000003,
        "os_p99": 930.1027,
        "timed": true,
-       "why": "answers differ"
+       "why": "answers differ in 3 of 3 sets"
       },
       {
        "ch_errors": 0,
@@ -5814,7 +5814,7 @@
        "ch_n": 20,
        "ch_p90": 32.822900000000004,
        "ch_p99": 32.9174,
-       "left_out": "The two systems return different answers (TC-VAL-01).",
+       "left_out": "The two systems return different answers in 1 of 3 literal sets, the other 2 approx (TC-VAL-01).",
        "os_errors": 0,
        "os_exec": [
         [
@@ -5846,7 +5846,7 @@
        "os_p90": 91.42530000000002,
        "os_p99": 92.69890000000001,
        "timed": true,
-       "why": "answers differ"
+       "why": "answers differ in 1 of 3 sets, the other 2 approx"
       },
       {
        "ch_errors": 0,
@@ -6054,7 +6054,7 @@
        "ch_n": 20,
        "ch_p90": 31.984799999999996,
        "ch_p99": 32.9412,
-       "left_out": "The two systems return different answers (TC-VAL-01).",
+       "left_out": "The two systems return different answers in 1 of 3 literal sets, the other 2 approx (TC-VAL-01).",
        "os_errors": 0,
        "os_exec": [
         [
@@ -6086,7 +6086,7 @@
        "os_p90": 187.66789999999995,
        "os_p99": 188.58110000000008,
        "timed": true,
-       "why": "answers differ"
+       "why": "answers differ in 1 of 3 sets, the other 2 approx"
       },
       {
        "ch_errors": 0,
@@ -11780,15 +11780,15 @@
      "excluded": [
       {
        "qid": "Q9",
-       "reason": "The two systems return different answers (TC-VAL-01)."
+       "reason": "The two systems return different answers in 3 of 3 literal sets (TC-VAL-01)."
       },
       {
        "qid": "Q19",
-       "reason": "The two systems return different answers (TC-VAL-01)."
+       "reason": "The two systems return different answers in 1 of 3 literal sets, the other 2 approx (TC-VAL-01)."
       },
       {
        "qid": "Q20",
-       "reason": "The two systems return different answers (TC-VAL-01)."
+       "reason": "The two systems return different answers in 1 of 3 literal sets, the other 2 approx (TC-VAL-01)."
       },
       {
        "qid": "Q25",
@@ -12147,7 +12147,8 @@
        "round": 1,
        "scored": 40
       }
-     ]
+     ],
+     "warmups": []
     },
     {
      "accounted": 45,
@@ -12287,7 +12288,7 @@
         "reads": 20,
         "units": 10
        },
-       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
+       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the data nodes are cluster-manager eligible is the domain owner's declaration, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -12569,7 +12570,8 @@
        "round": 1,
        "scored": 43
       }
-     ]
+     ],
+     "warmups": []
     },
     {
      "accounted": 45,
@@ -12991,7 +12993,8 @@
        "round": 1,
        "scored": 43
       }
-     ]
+     ],
+     "warmups": []
     }
    ],
    "spread_note": "Run-to-run spread is not measured (one round each): every interval covers the sampling within a round only.",
@@ -18809,7 +18812,7 @@
        "ch_n": 20,
        "ch_p90": 66.48240000000003,
        "ch_p99": 85.54640000000003,
-       "left_out": "The two systems return different answers (TC-VAL-01).",
+       "left_out": "The two systems return different answers in 2 of 3 literal sets, the other 1 approx (TC-VAL-01).",
        "os_errors": 0,
        "os_exec": [
         [
@@ -18841,7 +18844,7 @@
        "os_p90": 299.8005000000001,
        "os_p99": 302.29669999999993,
        "timed": true,
-       "why": "answers differ"
+       "why": "answers differ in 2 of 3 sets, the other 1 approx"
       },
       {
        "ch_errors": 0,
@@ -24668,7 +24671,7 @@
       },
       {
        "qid": "Q19",
-       "reason": "The two systems return different answers (TC-VAL-01)."
+       "reason": "The two systems return different answers in 2 of 3 literal sets, the other 1 approx (TC-VAL-01)."
       },
       {
        "qid": "Q25",
@@ -25093,6 +25096,32 @@
        "round": 1,
        "scored": 41
       }
+     ],
+     "warmups": [
+      {
+       "failed": 3,
+       "http": [
+        429
+       ],
+       "kinds": {
+        "rejected": 3
+       },
+       "qid": "Q9",
+       "round": 1,
+       "system": "os",
+       "total": 10
+      },
+      {
+       "failed": 10,
+       "http": [],
+       "kinds": {
+        "timeout": 10
+       },
+       "qid": "Q38",
+       "round": 1,
+       "system": "os",
+       "total": 10
+      }
      ]
     },
     {
@@ -25160,6 +25189,15 @@
          "halted_up": "the stack's 5 hosts wrote host telemetry every 10 s throughout (hostmon, largest gap 10 s)",
          "halted_usd": 15.3426,
          "next_start": "2026-11-22T02:32:35Z",
+         "restart_h": 0.3175,
+         "restart_start": "2026-11-22T02:13:32Z",
+         "restart_states": [
+          "aborting",
+          "checking",
+          "preparing",
+          "ready"
+         ],
+         "restart_usd": 1.7922,
          "running_h": 2.4992,
          "running_usd": 14.107,
          "start": "2026-11-21T21:19:33Z",
@@ -25289,7 +25327,7 @@
         "reads": 20,
         "units": 10
        },
-       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
+       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the data nodes are cluster-manager eligible is the domain owner's declaration, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -25598,6 +25636,21 @@
        "mismatch_ids": [],
        "round": 1,
        "scored": 43
+      }
+     ],
+     "warmups": [
+      {
+       "failed": 2,
+       "http": [
+        503
+       ],
+       "kinds": {
+        "engine_error": 2
+       },
+       "qid": "Q23",
+       "round": 1,
+       "system": "os",
+       "total": 10
       }
      ]
     },
@@ -25937,7 +25990,7 @@
          "OS 3.9 (external, dedicated managers) round 1: 5 of 5 at probe median 82,602 ms"
         ],
         "Q9": [
-         "no failed TC-SER-01 execution: its TC-SER-01 samples as timed"
+         "no failed timed TC-SER-01 execution: its TC-SER-01 samples as timed"
         ]
        }
       }
@@ -26142,6 +26195,32 @@
        "round": 1,
        "scored": 43
       }
+     ],
+     "warmups": [
+      {
+       "failed": 2,
+       "http": [
+        503
+       ],
+       "kinds": {
+        "engine_error": 2
+       },
+       "qid": "Q9",
+       "round": 1,
+       "system": "os",
+       "total": 10
+      },
+      {
+       "failed": 10,
+       "http": [],
+       "kinds": {
+        "timeout": 10
+       },
+       "qid": "Q38",
+       "round": 1,
+       "system": "os",
+       "total": 10
+      }
      ]
     }
    ],
@@ -26172,7 +26251,7 @@
      "p99": 241.5977804322853
     }
    ],
-   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers; timed executions failed on every campaign (HTTP 429, HTTP 503, timeouts)",
+   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions failed on every campaign (HTTP 429, HTTP 503, timeouts)",
    "tier": "M",
    "unscored": {
     "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"

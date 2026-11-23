@@ -169,6 +169,10 @@ def _plain(reason: str):
         e = re.search(r"execution failed: (os|ch) (?:error|rejected)", r)
         return "The two systems return different answers in %s of %s literal sets, and %s returns an error in %s " \
                "(TC-VAL-01)." % (m.group(3), m.group(1), NAME[e.group(1)] if e else "a system", m.group(2))
+    m = re.search(r"mismatch in (\d+) of (\d+) literal sets(?! \(\d+ error)(?: \(the other ([^)]*)\))?", r)
+    if m:                       # D-232: how many sets answered differently, and the others
+        return "The two systems return different answers in %s of %s literal sets%s (TC-VAL-01)." % (
+            m.group(1), m.group(2), (", the other " + m.group(3)) if m.group(3) else "")
     if "mismatch" in r:
         return "The two systems return different answers (TC-VAL-01)."
     if "G-13" in r:
@@ -308,7 +312,9 @@ def provenance(e: dict, h: dict) -> dict:
                             if conf and ext else topo),
             "managers_source": ((("%s; that the %d non-data nodes are dedicated cluster managers, and their instance "
                                   "type, are the domain owner's declaration, not verified" % (hs, n[0] - dn[0]))
-                                 if n[0] > dn[0] else ("no dedicated cluster managers: %s" % hs))
+                                 if n[0] > dn[0] else ("no dedicated cluster managers: %s; that the data nodes are "
+                                                       "cluster-manager eligible is the domain owner's declaration, "
+                                                       "not verified" % hs))
                                 if conf and ext else topo),
             "storage": st or ("not declared by the domain owner" if ext else None),
             "storage_source": (SRC_DECLARED if ext and st else "deployed by the stack" if st else None),
@@ -371,7 +377,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "identity": identities(doc),
         "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
-        "failures": failures(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
+        "failures": failures(doc), "warmups": warmups(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
         "timed": timed(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
@@ -442,7 +448,8 @@ def cost(doc, external=False) -> list:
              "scored_attempt_only": bool(v.get("scored_attempt_only")),
              "earlier_attempts": [{k: x.get(k) for k in ("attempt", "start", "end", "next_start", "running_h",
                                                           "halted_h", "usd_per_h", "running_usd", "halted_usd",
-                                                          "halted_up")}
+                                                          "halted_up", "restart_start", "restart_states",
+                                                          "restart_h", "restart_usd")}
                                   for x in v.get("earlier_attempts") or [] if isinstance(x, dict)]}
         out.append(e)
     return out
@@ -545,6 +552,16 @@ def failures(doc) -> list:
              "reason": (s.get("reasons") or [None])[0]} for s in doc.get("serial_failures") or []]
 
 
+def warmups(doc):
+    """D-233: the failed warm-up executions of the campaign's TC-SER-01 units (recorded, not scored): query, system,
+    round, failed of total, HTTP codes and kinds; None for a report built before (it did not record them)."""
+    if not isinstance(doc.get("warmup_failures"), list):
+        return None
+    return [{"qid": s.get("query"), "system": s.get("system"), "round": s.get("round"), "failed": s.get("failed"),
+             "total": s.get("total"), "http": [h for h in s.get("http") or []],
+             "kinds": dict(_dict(s.get("kinds")))} for s in doc["warmup_failures"] if isinstance(s, dict)]
+
+
 def timed(doc) -> list:
     """D-225: the queries the campaign timed (TC-SER-01, any system)."""
     return sorted(_pt(doc, "TC-SER-01"), key=qkey)
@@ -633,6 +650,9 @@ def short_reasons(reason_text: str | None) -> list:
     if m:                       # D-229: each kind of set with its count
         hit.append((m.start(), "answers differ in %s of %s sets; %s HTTP %s in %s of %s (TC-VAL-01)" % (
             m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(2))))
+    m = re.search(r"different answers in (\d+) of (\d+) literal sets(, the other [^(]*)? \(TC-VAL-01\)", reason_text)
+    if m:                       # D-232
+        hit.append((m.start(), "answers differ in %s of %s sets%s" % (m.group(1), m.group(2), m.group(3) or "")))
     for m in re.finditer(r"(\w+) answered HTTP (\S+) in (\d+) of (\d+) literal sets \(TC-VAL-01\)(?:: ([^.]*(?:\.\w[^.]*)*))?\.",
                          reason_text):
         hit.append((m.start(), "%s HTTP %s in %s of %s (TC-VAL-01)%s" % (m.group(1), m.group(2), m.group(3),
@@ -721,10 +741,11 @@ def _rel(p):
     return "about as fast as" if pct < 1 else "%d%% %s than" % (pct, "faster" if p < 1 else "slower")
 
 
-def _pair_text(p: dict):
+def _pair_text(p: dict, ch_name: str = "ClickStack"):
     """D-199: ('X% slower than', tail) only when the pair's 95% interval excludes 1; else ('the same within
     measurement spread as', ' (95% CI a-b)'); with no interval (a report built before D-199) the ratio as before and
-    a tail that says so. None without a ratio."""
+    a tail that says so. D-240: a direct difference whose normalised interval includes 1 says so in the tail. None
+    without a ratio."""
     rel = _rel((p or {}).get("os"))
     if not rel:
         return None
@@ -733,6 +754,9 @@ def _pair_text(p: dict):
         return rel, " (no interval: a report built before D-199)"
     if lo <= 1 <= hi:
         return "the same within measurement spread as", " (95%% CI %.3f-%.3f)" % (lo, hi)     # D-215
+    nlo, nhi = p.get("normalised_lo"), p.get("normalised_hi")
+    if nlo is not None and nhi is not None and nlo <= 1 <= nhi:
+        return rel, " (direct; normalised by %s the same within spread)" % ch_name
     return rel, ""
 
 
@@ -746,7 +770,7 @@ def takeaway(t: dict) -> str:
     pp = {(p["x"], p["y"]): p for p in t["pairs"]}
     parts = []
     for x, y in t["view_pairs"]:
-        rel = _pair_text(pp.get((x, y)) or {})
+        rel = _pair_text(pp.get((x, y)) or {}, t["ch_name"])
         if rel:
             parts.append("%s is %s %s%s" % (runs[x]["label"], rel[0], runs[y]["label"], rel[1]))
     s = "On tier %s, %s" % (t["tier"], "; ".join(parts) or "the campaigns have no common query")

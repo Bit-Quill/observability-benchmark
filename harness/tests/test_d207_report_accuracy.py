@@ -53,7 +53,7 @@ def test_every_reason_of_a_query_left_out():
     c = concise.reason([both])
     assert "different answers" in c and "failed executions in a serial latency unit (D-184): OS 3.7" in c
     assert C.reason(["answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: x", None]) == \
-        "The two systems return different answers (TC-VAL-01). (round 1)"
+        "The two systems return different answers in 1 of 3 literal sets (TC-VAL-01). (round 1)"   # D-232
 
 
 # ------------------------------------------------------------------ D-209
