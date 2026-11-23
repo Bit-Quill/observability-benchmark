@@ -2665,7 +2665,8 @@
        "round": 2,
        "scored": 7
       }
-     ]
+     ],
+     "warmups": null
     },
     {
      "accounted": 7,
@@ -2971,7 +2972,8 @@
        "round": 1,
        "scored": 7
       }
-     ]
+     ],
+     "warmups": null
     },
     {
      "accounted": 7,
@@ -3038,6 +3040,10 @@
          "halted_up": null,
          "halted_usd": 31.2038,
          "next_start": "2026-01-02T02:32:35Z",
+         "restart_h": null,
+         "restart_start": null,
+         "restart_states": null,
+         "restart_usd": null,
          "running_h": 2.4992,
          "running_usd": 28.6908,
          "start": "2026-01-01T21:19:33Z",
@@ -3354,7 +3360,8 @@
        "round": 1,
        "scored": 7
       }
-     ]
+     ],
+     "warmups": null
     }
    ],
    "spread_note": "Run-to-run spread is not measured for flv-s-os39-nomgr, flv-s-os39-mgr (one round): every interval covers the sampling within a round only.",
@@ -4090,7 +4097,7 @@
        "ch_n": 20,
        "ch_p90": 19.008000000000003,
        "ch_p99": 23.76,
-       "left_out": "The two systems return different answers (TC-VAL-01).",
+       "left_out": "The two systems return different answers in 1 of 3 literal sets (TC-VAL-01).",
        "os_errors": 0,
        "os_exec": null,
        "os_first": 241.92000000000007,
@@ -4099,7 +4106,7 @@
        "os_p90": 207.35999999999996,
        "os_p99": 259.19999999999993,
        "timed": true,
-       "why": "answers differ"
+       "why": "answers differ in 1 of 3 sets"
       }
      ],
      "id": "Q5",
@@ -4443,7 +4450,8 @@
      "untimed": [
       "Q25"
      ],
-     "val01": []
+     "val01": [],
+     "warmups": null
     },
     {
      "accounted": 7,
@@ -4502,7 +4510,7 @@
       },
       {
        "qid": "Q5",
-       "reason": "The two systems return different answers (TC-VAL-01)."
+       "reason": "The two systems return different answers in 1 of 3 literal sets (TC-VAL-01)."
       }
      ],
      "failures": [],
@@ -4749,7 +4757,8 @@
        "round": 1,
        "scored": 7
       }
-     ]
+     ],
+     "warmups": null
     }
    ],
    "spread_note": "Run-to-run spread is not measured (one round each): every interval covers the sampling within a round only.",
