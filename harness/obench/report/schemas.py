@@ -47,14 +47,17 @@ PURPOSE = {
     "opensearch/obench-logs-index.json": ("OS-OPT logs index (typed layout, D-164): strict record fields, the "
                                           "attribute maps as disable_objects objects with the typed attribute keys "
                                           "declared before ingest (%s) and every string key discovered at load "
-                                          "through the keyword dynamic template, sorted by service then time, "
+                                          "through the keyword dynamic template, sorted by service ascending, then time "
+                                          "descending (the published template's order, D-248), "
                                           "without the settings 3.7 lacks" % osmapping.typed_summary("logs"),
                                           "TC-ING-01 creates and loads it for a dataset with attribute types; every "
                                           "timed OS-OPT logs query reads it"),
     "opensearch/obench-spans-index.json": ("OS-OPT spans index (typed layout, D-164): strict span fields, the "
                                            "attribute maps as disable_objects objects with the typed attribute keys "
                                            "declared before ingest (%s) and every string key discovered at load "
-                                           "through the keyword dynamic template, the span events as a nested field"
+                                           "through the keyword dynamic template, the span events as a nested field, "
+                                           "sorted by service ascending, then start time descending (the "
+                                           "published template's order, D-248)"
                                            % osmapping.typed_summary("spans"),
                                            "TC-ING-01 creates and loads it for a dataset with attribute types; every "
                                            "timed OS-OPT trace query reads it"),
