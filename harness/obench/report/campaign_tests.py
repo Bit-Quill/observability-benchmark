@@ -618,7 +618,8 @@ def sec_ingest(us, rounds, data, mf=None):
                 st_v = _num(v.get("time_to_settled_s"))
                 measured = None if began is None or st_v is None else bool(st_v > began + pol / 2)
                 if measured is False:
-                    ts = "settled before the watch began (watch began %s s after the last write)" % _f(began, 0)
+                    ts = "settled before the watch began (it began at the load unit's end, %s s after the last write)" % _f(
+                        began, 0)   # D-265: derived from the unit's end and the last write, both recorded
                 if v.get("queryable_polls") == 1 and _num(v.get("time_to_queryable_s")) is not None:
                     tq = "queryable by the first poll, %s s after the last write (upper bound)" % _f(
                         v["time_to_queryable_s"])
