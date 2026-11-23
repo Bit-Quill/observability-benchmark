@@ -119,6 +119,8 @@ function plain(reason: string): string | G20 {
     const e = /execution failed: (os|ch) (?:error|rejected)/.exec(r);
     return `The two systems return different answers in ${m[3]} of ${m[1]} literal sets, and ${e ? NAME[e[1]] : "a system"} returns an error in ${m[2]} (TC-VAL-01).`;
   }
+  m = /mismatch in (\d+) of (\d+) literal sets(?! \(\d+ error)(?: \(the other ([^)]*)\))?/.exec(r);
+  if (m) return `The two systems return different answers in ${m[1]} of ${m[2]} literal sets${m[3] ? ", the other " + m[3] : ""} (TC-VAL-01).`;   // D-232
   if (r.includes("mismatch")) return "The two systems return different answers (TC-VAL-01).";
   if (r.includes("G-13")) return "The OS-OPT answer hits a PPL result-size or join limit (G-13).";
   m = /execution failed: (os|ch) error/.exec(r);
@@ -231,7 +233,7 @@ function provenance(e: Doc, h: Doc): Doc {
     topology_source: topo,
     data_source: conf && ext ? `${dn[0]} data nodes of ${hs}; instance type ${SRC_DECLARED}` : topo,
     managers_source: conf && ext ? (n[0] > dn[0] ? `${hs}; that the ${n[0] - dn[0]} non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified`
-      : `no dedicated cluster managers: ${hs}`) : topo,
+      : `no dedicated cluster managers: ${hs}; that the data nodes are cluster-manager eligible is the domain owner's declaration, not verified`) : topo,
     storage: st || (ext ? "not declared by the domain owner" : null),
     storage_source: ext && st ? SRC_DECLARED : st ? "deployed by the stack" : null,
     az_text: ext ? `our stack: ${pyStr(e.az_id)} (domain AZ not known)` : e.az_id ?? null,
@@ -309,7 +311,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
-    failures: failures(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp),
+    failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp),
     missing,
   };
 }
@@ -358,7 +360,7 @@ function cost(doc: Doc, external = false): Doc[] {
       os_external: ext, external_os_usd_per_h: ext ? osp : null,
       external_os_usd: ext ? (h !== null && osp !== null ? h * osp : null) : null,
       scored_attempt_only: !!v.scored_attempt_only,   // D-213
-      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd", "halted_up"].map((q) => [q, x[q] ?? null]))),
+      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd", "halted_up", "restart_start", "restart_states", "restart_h", "restart_usd"].map((q) => [q, x[q] ?? null]))),
     };
   });
 }
@@ -434,6 +436,13 @@ function val01(doc: Doc): Doc[] {
 function serial(doc: Doc): Doc {
   const sp = isObj((doc.tests || {}).serial_params) ? doc.tests.serial_params : {};
   return Object.fromEntries(["warmup", "min_iter", "max_iter", "max_s", "timeout_s"].filter((k) => k in sp).map((k) => [k, num(sp[k])]));
+}
+
+// D-233: the failed warm-up executions (recorded, not scored); null for a report built before (as compare.py warmups)
+function warmups(doc: Doc): Doc[] | null {
+  if (!Array.isArray(doc.warmup_failures)) return null;
+  return doc.warmup_failures.filter(isObj).map((s: Doc) => ({ qid: s.query ?? null, system: s.system ?? null, round: s.round ?? null,
+    failed: s.failed ?? null, total: s.total ?? null, http: [...(s.http || [])], kinds: { ...(isObj(s.kinds) ? s.kinds : {}) } }));
 }
 
 function failures(doc: Doc): Doc[] {
@@ -519,6 +528,8 @@ export function shortReasons(t: string | null): string[] {
   const hit: [number, string][] = [];
   const m = /different answers in (\d+) of (\d+) literal sets, and (\w+) answered HTTP (\S+) in (\d+)/.exec(t);
   if (m) hit.push([m.index, `answers differ in ${m[1]} of ${m[2]} sets; ${m[3]} HTTP ${m[4]} in ${m[5]} of ${m[2]} (TC-VAL-01)`]);
+  const m2 = /different answers in (\d+) of (\d+) literal sets(, the other [^(]*)? \(TC-VAL-01\)/.exec(t);   // D-232
+  if (m2) hit.push([m2.index, `answers differ in ${m2[1]} of ${m2[2]} sets${m2[3] || ""}`]);
   for (const x of t.matchAll(/(\w+) answered HTTP (\S+) in (\d+) of (\d+) literal sets \(TC-VAL-01\)(?:: ([^.]*(?:\.\w[^.]*)*))?\./g)) {
     hit.push([x.index as number, `${x[1]} HTTP ${x[2]} in ${x[3]} of ${x[4]} (TC-VAL-01)${x[5] ? ": " + x[5] : ""}`]);
   }
@@ -590,12 +601,15 @@ function rel(p: any): string | null {
 }
 
 // D-199: a difference only when the pair's interval excludes 1 (as compare.py _pair_text)
-function pairText(p: Doc): [string, string] | null {
+function pairText(p: Doc, chName = "ClickStack"): [string, string] | null {
   const r = rel((p || {}).os);
   if (!r) return null;
   const lo = p.os_lo, hi = p.os_hi;
   if (lo === null || lo === undefined || hi === null || hi === undefined) return [r, " (no interval: a report built before D-199)"];
   if (lo <= 1 && 1 <= hi) return ["the same within measurement spread as", ` (95% CI ${lo.toFixed(3)}-${hi.toFixed(3)})`];   // D-215
+  // D-240: a direct difference whose normalised interval includes 1 says so
+  const nlo = p.normalised_lo, nhi = p.normalised_hi;
+  if (nlo !== null && nlo !== undefined && nhi !== null && nhi !== undefined && nlo <= 1 && 1 <= nhi) return [r, ` (direct; normalised by ${chName} the same within spread)`];
   return [r, ""];
 }
 
@@ -608,7 +622,7 @@ export function takeaway(t: Doc): string {
   const parts: string[] = [];
   for (const [x, y] of t.view_pairs) {
     const p = t.pairs.find((q: Doc) => q.x === x && q.y === y);
-    const r = pairText(p || {});
+    const r = pairText(p || {}, t.ch_name);
     if (r) parts.push(`${runs[x].label} is ${r[0]} ${runs[y].label}${r[1]}`);
   }
   let s = `On tier ${t.tier}, ${parts.join("; ") || "the campaigns have no common query"}`;
