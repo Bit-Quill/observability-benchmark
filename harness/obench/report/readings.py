@@ -102,14 +102,23 @@ def published_ratios(run: str, built_dir: str | None = None) -> dict:
     return {q: v.get("ratio") for q, v in (rep.get("per_query") or {}).items() if v.get("ratio")}
 
 
-def headline_ids(run: str, rnd: int, pub: dict, built_dir: str | None = None) -> list:
+def headline_ids(run: str, rnd: int, pub: dict, built_dir: str | None = None, mixed=()) -> list:
     """D-256: the queries the round's headline scores, the set every reading beside it is taken over: those the
     answer gate kept (scored_ids) with a published ratio, less those the round report left out for failed executions
-    in a serial latency unit (D-184) or for a changed catalog text (D-147). A query with a failed execution has a
-    ratio from its successful samples only; it belongs to the sensitivity reading, not to the published one."""
+    in a serial latency unit (D-184) or for a changed catalog text (D-147), and less `mixed` (the queries whose rounds
+    ran different forms of a D-250 text, which the campaign report leaves out of every round's scores). A query with a
+    failed execution has a ratio from its successful samples only; it belongs to the sensitivity reading, not to the
+    published one."""
     ex = _round_report(run, built_dir).get("excluded") or {}
-    out = set(ex.get("failed") or []) | set(ex.get("changed") or [])
+    out = set(ex.get("failed") or []) | set(ex.get("changed") or []) | set(mixed)
     return [q for q in ([q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)) if q not in out]
+
+
+def mixed_forms(main_runs: list) -> set:
+    """The queries whose rounds ran different forms of a revised text (D-250, textcheck.mixed), as
+    campaign._unpool_mixed leaves them out."""
+    from . import textcheck
+    return set(textcheck.mixed([textcheck.run_forms(p) for p in main_runs]))
 
 
 # ------------------------------------------------------------------------------------------- item 1: headline
@@ -190,13 +199,14 @@ def headline(main_runs: list, extra_runs: list = (), built_dir: str | None = Non
     """Per round {published, second, model} and the merged readings (geomean over rounds). built_dir: see
     published_ratios."""
     out = {"rounds": {}, "merged": {}}
+    mix = mixed_forms(main_runs)
     for run in main_runs:
         rnd = _round_of(run)
         if rnd is None:
             continue
         rid = os.path.basename(run.rstrip("/"))
         pub = published_ratios(run, built_dir)
-        ids = headline_ids(run, rnd, pub, built_dir)
+        ids = headline_ids(run, rnd, pub, built_dir, mix)
         rec = {"round": rnd, "published": _scores(pub, ids)}
         ser4 = _hot_medians(run, rnd, "TC-SER-04", "ch")
         if ser4:
@@ -269,9 +279,10 @@ def empty_answers(main_runs: list, built_dir: str | None = None) -> dict:
         return {}
     fl = set(out["flagged"])
     with_, without = [], []
+    mix = mixed_forms(main_runs)
     for rid, (run, rnd) in pubs.items():
         pub = published_ratios(run, built_dir)
-        ids = headline_ids(run, rnd, pub, built_dir)
+        ids = headline_ids(run, rnd, pub, built_dir, mix)
         with_.append(_scores(pub, ids))
         without.append(_scores(pub, [q for q in ids if q not in fl]))
     def merged(lst):
