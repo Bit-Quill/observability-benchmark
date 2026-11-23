@@ -1061,6 +1061,8 @@ class Report:
             for q, p in ((self.m.validation(r) or {}).get("summary") or {}).items():
                 val.setdefault(q, []).append("round %d: %s" % (r, p["outcome"]))
         round1 = (self.m.rounds("TC-SER-01") or [None])[0]
+        from . import explain
+        ran = explain.ran_texts(getattr(self, "ev", None))     # D-250: the PPL texts the run sent
         for q in self.shown_ids():
             qq = self.cat.get(q)
             e = cmp_.get(q)
@@ -1071,7 +1073,9 @@ class Report:
                 for rnd, r in sorted(((hot.get(q) or {}).get(s) or {}).items()):
                     rows.append([NAME[s], "round %d" % rnd, len(r), fmt(statistics.median(r)),
                                  fmt(stats.pct(r, 90)), p99_label(r), fmt(first.get(rnd))])
-            texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
+            # D-262: a page re-rendered with later code shows the PPL text in the form the run sent it (D-250)
+            texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(explain.as_run_ppl(qq.text("os", "ppl") or "",
+                                                                                     ran.get(q)))
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
             # the text of the comparison's ClickHouse schema: the ClickStack text in a ClickStack run (D-158), the
