@@ -397,7 +397,7 @@ appears in the `uri` of the generated access lines (`?session_id=...`) on both s
 | (none) |  | `ScopeAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
 | (none) |  | `LogAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
 
-- OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["service_name", "@timestamp"]`; `index.sort.order` = `["asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
+- OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["@timestamp", "service_name"]`; `index.sort.order` = `["asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
 - ClickHouse: ClickStack's table (`schemas/clickhouse/clickstack/`), created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
 
 #### Spans: `obench-spans-index.json` (OS-OPT) and `otel_traces` (ClickHouse, ClickStack schema)

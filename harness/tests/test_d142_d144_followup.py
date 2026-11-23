@@ -427,10 +427,10 @@ def test_the_appendix_tool_imports_no_pyarrow():
 
 
 # ------------------------------------------------------------------------------- D-145 sort key, D-146 merge gate
-def test_logs_index_sorts_on_a_top_level_service_name_copied_by_the_loader():
+def test_logs_index_sorts_on_time_then_a_top_level_service_name_copied_by_the_loader():
     body = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())
     st, props = body["settings"], body["mappings"]["properties"]
-    assert st["index.sort.field"] == ["service_name", "@timestamp"] and st["index.sort.order"] == ["asc", "asc"]
+    assert st["index.sort.field"] == ["@timestamp", "service_name"] and st["index.sort.order"] == ["asc", "asc"]   # D-241
     assert props["service_name"] == {"type": "keyword", "ignore_above": 8191}
     assert all("." not in f for f in st["index.sort.field"] if f != "@timestamp")      # no object leaf (D-145)
     d = list(docs(_logs([[]], res_attrs=[[("service.name", "cart")]]), "logs", layout="typed"))[0]

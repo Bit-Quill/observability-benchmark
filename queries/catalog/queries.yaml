@@ -557,12 +557,12 @@ queries:
     params: [window]
     translation: provisional
     ppl: |
-      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(resource.attributes.`k8s.pod.name`) as pods
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods
     clickhouse_sql: |
       SELECT uniq(`__otel_materialized_k8s.pod.name`) AS pods FROM otel_logs WHERE ${t_ch}
     equivalence: {rule: distinct}
     explain:
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
+      approx: "OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q19
     title: p50/p95/p99 duration by service and span name, last hour
@@ -615,7 +615,7 @@ queries:
     ppl: |
       source=${os_spans}
       | where timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats distinct_count(trace_id) as traces by service_name
+      | stats distinct_count_approx(trace_id) as traces by service_name
       | sort service_name
     opensearch_sql: |
       SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `${os_spans}`
@@ -626,8 +626,8 @@ queries:
       GROUP BY service_name ORDER BY service_name
     equivalence: {rule: exact_set_keys, keys: [service_name], metrics: {traces: distinct}}
     explain:
-      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q21
     title: RED per service (server spans), 15-minute buckets over 6 hours
@@ -675,7 +675,7 @@ queries:
     ppl: |
       source=${os_logs}
       | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-      | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
+      | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
       | sort `resource.attributes.service.name`
     opensearch_sql: |
       SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(DISTINCT resource.attributes.`k8s.pod.name`) AS pods
@@ -689,7 +689,7 @@ queries:
       GROUP BY ServiceName ORDER BY `resource.attributes.service.name`
     equivalence: {rule: distinct, key: resource.attributes.service.name, note: 'default approximate functions on both sides, each compared with the exact reference'}
     explain:
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
+      approx: "OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q23
     title: Daily distinct traces over 7 days
@@ -706,7 +706,7 @@ queries:
     ppl: |
       source=${os_spans}
       | where timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
+      | stats distinct_count_approx(trace_id) as traces by span(timestamp, 1d) as day
       | sort day
     clickhouse_sql: |
       SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
@@ -714,8 +714,8 @@ queries:
       GROUP BY day ORDER BY day
     equivalence: {rule: exact_set_keys, keys: [day], metrics: {traces: distinct}}
     explain:
-      mismatch: "In {sets} of {of} literal sets a daily distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a daily distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q24
     title: Hourly p99 of one endpoint over 7 days
@@ -1209,7 +1209,7 @@ queries:
       | join left = l right = s ON l.traceId = s.trace_id
           [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
               and span_attributes.`http.route` = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-      | eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count(l.traceId) as traces by `l.resource.attributes.service.name`
+      | eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count_approx(l.traceId) as traces by `l.resource.attributes.service.name`
       | sort - error_logs, `l.resource.attributes.service.name`
     clickhouse_sql: |
       SELECT l.ServiceName AS `l.resource.attributes.service.name`, count() AS error_logs, uniq(l.TraceId) AS traces
@@ -1222,7 +1222,7 @@ queries:
       GROUP BY `l.resource.attributes.service.name` ORDER BY error_logs DESC, `l.resource.attributes.service.name`
     equivalence: {rule: exact_set_keys, keys: [l.resource.attributes.service.name], metrics: {error_logs: exact, traces: distinct}, join_right_count: 'SELECT count() FROM otel_spans WHERE ServiceName = ''frontend'' AND SpanKind = ''Server'' AND SpanAttributes[''http.route''] = ''/api/checkout'' AND Timestamp >= ''${t0_m5}'' AND Timestamp < ''${t1}'''}
     explain:
-      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
-      approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count_approx` is approximate (HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
     notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; the right-side row count is checked against plugins.ppl.join.subsearch_maxout when the OS-OPT plan caps the join (D-35, D-182). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
     source_notes: [Its right side is counted per literal set and checked against the join limit when the OS-OPT plan applies one (D-182).]

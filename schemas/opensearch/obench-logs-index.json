@@ -12,8 +12,8 @@
       "lucene"
     ],
     "index.sort.field": [
-      "service_name",
-      "@timestamp"
+      "@timestamp",
+      "service_name"
     ],
     "index.sort.order": [
       "asc",
