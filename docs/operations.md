@@ -871,7 +871,9 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   #
   (`datasets/v5/M/42/os-bulk-d273`); `campaigns/full-m-v1.yaml` still pins v3 bodies of retired layouts. After a
   change to the document code,
   rebuild them before a tier M round loads with them (the `sweep-pb` loader setting). On a host with the tier M Parquet files (the builder, or a
-  client with `datasets.M` in its env):
+  client with `datasets.M` in its env). A client's host role may write only `runs/<run>/` of the data bucket, so on a
+  client build without `--s3` and upload `pb/` with credentials that may write the bucket's `datasets/` prefix (the
+  controller's role, or the operator's); `--s3` works where the host may write the prefix (the builder):
 
   ```bash
   cd ~/obench/harness
@@ -884,10 +886,14 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   #
   $PY -m obench.loaders.prebuilt merge --parts pb --out pb/manifest.json --expect-parts 4
   aws s3 cp --sse AES256 pb/manifest.json s3://<data bucket>/datasets/v5/M/42/os-bulk-v2/manifest.json
   sha256sum pb/manifest.json
+  python -m obench.campaign.dsmark --src s3://<data bucket>/datasets/v5/M/42/os-bulk-v2/ --pinned <the sha256 above> \
+    --region <the bucket's region>
   ```
 
-  Then pin the new set in the spec: `dataset.prebuilt.M: {prefix: datasets/v5/M/42/os-bulk-v2, manifest_sha256:
-  <the sha256 above>}`. Building needs about 30 processes for some hours; until the pin is replaced, run tier M
+  `dsmark` (D-277) writes the ready marker `_VERIFIED` only when the manifest equals the pin, every manifest file is
+  there with its size and the bodies' `code` is the tree's (the check tools/regen makes before its own marker); the
+  dataset preflight of `up` and the engine refuse a set without a marker. Then pin the new set in the spec:
+  `dataset.prebuilt.M: {prefix: datasets/v5/M/42/os-bulk-v2, manifest_sha256: <the sha256 above>}`. Building needs about 30 processes for some hours; until the pin is replaced, run tier M
   with the Parquet loader setting only (`loader_from: [sweep]`).
 
 ## 8. Checks
