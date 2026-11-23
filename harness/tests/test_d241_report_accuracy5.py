@@ -80,9 +80,9 @@ def test_the_title_names_the_tests_its_timed_executions_failed_in():
         return {"tier": "M", "ch_name": "ClickStack", "pairs": [], "view_pairs": [],
                 "runs": [{"label": "A", "failures": fails}, {"label": "B", "failures": []}]}
     s = C.takeaway(t([{"test": "TC-SER-02", "http": [429]}, {"test": "TC-SER-01", "http": []}]))
-    assert s.endswith("; timed executions in TC-SER-01 and TC-SER-02 failed on A (HTTP 429, timeouts)")
+    assert s.endswith("; timed executions failed in TC-SER-01 on A and in TC-SER-02 on A (HTTP 429, timeouts)")   # D-259
     assert C.takeaway(t([{"test": "TC-SER-01", "http": [503]}])).endswith(
-        "; timed executions in TC-SER-01 failed on A (HTTP 503)")
+        "; timed executions failed in TC-SER-01 on A (HTTP 503)")                                     # D-259
     assert C.takeaway(t([{"http": [503]}])).endswith("; timed executions failed on A (HTTP 503)")
 
 
