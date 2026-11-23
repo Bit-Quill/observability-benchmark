@@ -238,8 +238,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-260 and D-263); D-266 the spans index file, its description and the D-132 and D-248 marks (before it:
 # 3800b38ea39d... and b8418c89f7fa..., D-265); D-267 the "Setup for comparison" section and its table of contents
 # link (before it: 43571cbe9ebc... and 3295a4a1ad10..., D-266)
-PRE_D179 = {"clean": "0dbe5863f02a6e60c2ffed0d5781a34e8b36af0a3f6f97f72b3cf37128df68ae",   # D-267
-            "invalid-without-records": "e553f6a3fa93516f32d937137a90f0b1f31feb37257cdd9be7b8e3bba9d884ed"}
+# D-270 and D-271 the schema file list, the identity's build row, the cluster settings block of the setup appendix,
+# the concise table and their decision entries (before them: 0dbe5863f02a... and e553f6a3fa93..., D-267)
+PRE_D179 = {"clean": "a651395ab56d49f854bf166dc63b8c1642288fffd38064a9e8eae15015f6059b",   # D-270, D-271
+            "invalid-without-records": "944d19c61abfcc1d194b6f9c7d929da35321d52772d4605b311abefb88f2810e"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

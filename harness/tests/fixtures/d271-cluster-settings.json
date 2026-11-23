@@ -1,0 +1,113 @@
+{
+ "A": {
+  "_note": "domain A: OS 3.9.0, no dedicated cluster managers, build date 2026-11-19T00:50:06Z",
+  "root": {
+   "version": {
+    "build_date": "2026-11-19T00:50:06Z",
+    "build_hash": "unknown",
+    "distribution": "opensearch",
+    "lucene_version": "10.5.1",
+    "number": "3.9.0"
+   }
+  },
+  "settings": {
+   "defaults": {
+    "analytics.query.distributed.qtf.min_saved_bytes": "1048576",
+    "analytics.query.distributed.window_topn": "true",
+    "analytics.query.distributed_engine": "false",
+    "analytics.shard_bucket_oversampling_factor": "1.5",
+    "cluster.ignore_dot_indexes": "false",
+    "cluster.name": "<owner>:<domain>",
+    "indices.queries.cache.size": "10%",
+    "indices.requests.cache.size": "1%",
+    "node.attr.zone": "<zone>",
+    "plugins.intelligence.enabled": "false",
+    "plugins.ppl.join.subsearch_maxout": "50000",
+    "plugins.query.size_limit": "10000",
+    "plugins.security.ssl.http.pemcert_filepath": "<certificate>",
+    "search.concurrent.max_slice_count": "0"
+   },
+   "persistent": {
+    "analytics.query.distributed_engine": "true",
+    "cluster.ignore_dot_indexes": "true",
+    "search.concurrent.max_slice_count": "8"
+   },
+   "transient": {}
+  }
+ },
+ "B": {
+  "_note": "domain B: OS 3.9.0, dedicated cluster managers, build date 2026-11-19T00:50:06Z",
+  "root": {
+   "version": {
+    "build_date": "2026-11-19T00:50:06Z",
+    "build_hash": "unknown",
+    "distribution": "opensearch",
+    "lucene_version": "10.5.1",
+    "number": "3.9.0"
+   }
+  },
+  "settings": {
+   "defaults": {
+    "analytics.query.distributed.qtf.min_saved_bytes": "1048576",
+    "analytics.query.distributed.window_topn": "true",
+    "analytics.query.distributed_engine": "false",
+    "analytics.shard_bucket_oversampling_factor": "1.5",
+    "cluster.ignore_dot_indexes": "false",
+    "cluster.name": "<owner>:<domain>",
+    "indices.queries.cache.size": "10%",
+    "indices.requests.cache.size": "1%",
+    "node.attr.zone": "<zone>",
+    "plugins.intelligence.enabled": "false",
+    "plugins.ppl.join.subsearch_maxout": "50000",
+    "plugins.query.size_limit": "10000",
+    "plugins.security.ssl.http.pemcert_filepath": "<certificate>",
+    "search.concurrent.max_slice_count": "0"
+   },
+   "persistent": {
+    "analytics.query.distributed.qtf.min_saved_bytes": "0",
+    "analytics.query.distributed.window_topn": "false",
+    "analytics.query.distributed_engine": "true",
+    "cluster.ignore_dot_indexes": "true",
+    "search.concurrent.max_slice_count": "16"
+   },
+   "transient": {}
+  }
+ },
+ "C": {
+  "_note": "domain C: OS 3.9.0, newer build, dedicated cluster managers, build date 2026-11-23T06:56:41Z; the dsl.query_executor key names are made up",
+  "root": {
+   "version": {
+    "build_date": "2026-11-23T06:56:41Z",
+    "build_hash": "unknown",
+    "distribution": "opensearch",
+    "lucene_version": "10.5.1",
+    "number": "3.9.0"
+   }
+  },
+  "settings": {
+   "defaults": {
+    "analytics.query.distributed.qtf.min_saved_bytes": "1048576",
+    "analytics.query.distributed.window_topn": "true",
+    "analytics.query.distributed_engine": "false",
+    "analytics.shard_bucket_oversampling_factor": "1.5",
+    "cluster.ignore_dot_indexes": "false",
+    "cluster.name": "<owner>:<domain>",
+    "dsl.query_executor.calcite.enabled": "true",
+    "dsl.query_executor.fulltext.enabled": "true",
+    "indices.queries.cache.size": "10%",
+    "indices.requests.cache.size": "1%",
+    "node.attr.zone": "<zone>",
+    "plugins.intelligence.enabled": "true",
+    "plugins.ppl.join.subsearch_maxout": "50000",
+    "plugins.query.size_limit": "10000",
+    "plugins.security.ssl.http.pemcert_filepath": "<certificate>",
+    "search.concurrent.max_slice_count": "0"
+   },
+   "persistent": {
+    "analytics.query.distributed_engine": "true",
+    "search.concurrent.max_slice_count": "8"
+   },
+   "transient": {}
+  }
+ }
+}

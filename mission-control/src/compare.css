@@ -71,6 +71,8 @@ body.cmpd-page { margin: 0; background: #fff; }
 .cmpd .g2 td { vertical-align: top; }
 .cmpd .g2 td:nth-child(3) { white-space: nowrap; }
 .cmpd .span2 { grid-column: span 2; }
+.cmpd .csets tr.csd td { background: var(--warn-bg); }   /* D-271: a cluster setting that differs between the campaigns */
+.cmpd .csets td.ck { min-width: 12em; }   /* D-271: the setting name wraps, its readings do not */
 .cmpd .span3 { grid-column: 1 / -1; }
 .cmpd .setup tr.grp td { border-top: 1px solid var(--border); }   /* D-207: one group of rows per campaign */
 .cmpd .brk { overflow-wrap: anywhere; }

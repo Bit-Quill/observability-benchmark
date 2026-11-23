@@ -1,5 +1,0 @@
-{
- "persistent": {
-  "search.concurrent.max_slice_count": 8
- }
-}

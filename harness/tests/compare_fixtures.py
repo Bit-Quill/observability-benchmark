@@ -148,8 +148,11 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             "os_engine_version": "OpenSearch_" + ident["os_version"], "data_nodes": "3 x or2.4xlarge.search",
             "masters": ident["masters"], "topology_source": "declared by the domain owner, not verified"
             if ident["external"] else "deployed by the stack", "az_id": ident["az_id"][k],
-            "az_choice": "the AZ ID of the domain's subnet" if ident["external"] else None, "ch_versions": ["26.10.5.57"]}
+            "az_choice": "the AZ ID of the domain's subnet" if ident["external"] else None, "ch_versions": ["26.10.5.57"],
+            **(ident.get("build") or {})}                                                       # D-271
             for k, rid in enumerate(r["run_id"] for r in runs)}
+        if ident.get("cs"):                       # D-271: the cluster settings record of each round
+            doc["systems"]["os_cluster_settings"] = {r["run_id"]: ident["cs"] for r in runs}
         doc["catalog"] = CATALOG
         st = {"codec": "best_compression", "number_of_shards": "6",                      # D-230: live index settings
               **({"parquet": {"sparse_leaf": "auto"}} if ident["os_version"].startswith("3.9") else {})}
@@ -200,12 +203,36 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
 ERR = "answer gate: TC-VAL-01 error in 3 of 3 literal sets: execution failed: os error, ch ok"
 
 
+def _cs(kind, settings, absent=()):
+    """D-271: a cluster settings record (obench.report.clustersettings.run_record); made-up values."""
+    st = {k: ({"absent": True} if v is None else {"value": v[0], "source": v[1]}) for k, v in settings.items()}
+    return {"recorded_by": kind, "units": 9, "first_unit": "r1-COMPAT-os", "settings": dict(sorted(st.items())),
+            "absent_entries": list(absent), "changed": []}
+
+
+OLD4 = {"analytics.shard_bucket_oversampling_factor": ("1.5", "default"), "plugins.ppl.join.subsearch_maxout":
+        ("50000", "default"), "plugins.query.size_limit": ("10000", "default"),
+        "search.concurrent.max_slice_count": ("8", "persistent")}
+NEW_A = dict(OLD4, **{"analytics.query.distributed.qtf.min_saved_bytes": ("1048576", "default"),
+                      "analytics.query.distributed_engine": ("true", "persistent"),
+                      "cluster.ignore_dot_indexes": ("true", "persistent"),
+                      "plugins.intelligence.enabled": ("false", "default")})
+NEW_B = dict(NEW_A, **{"search.concurrent.max_slice_count": ("16", "persistent"),
+                       "analytics.query.distributed.qtf.min_saved_bytes": ("0", "persistent"),
+                       "analytics.query.distributed.window_topn": ("false", "persistent"),
+                       "dsl.query_executor.example.enabled": (["a", "b"], "default")})
+ABSENT = ["search.concurrent_segment_search.", "dsl.query_executor.", "plugins.calcite."]
+
+
 def docs() -> list:
     os37 = {"os_version": "3.7.0", "external": False, "mgr": True, "region": "us-west-2", "az_id": ["usw2-az1", "usw2-az2"],
-            "masters": "3 x m7g.large.search dedicated cluster-manager nodes"}
+            "masters": "3 x m7g.large.search dedicated cluster-manager nodes", "cs": _cs("before D-271", OLD4)}
+    build = {"os_build": "unknown", "os_build_date": "2026-01-01T00:00:00Z", "os_lucene_version": "10.5.1"}
     nomgr = {"os_version": "3.9.0", "external": True, "mgr": False, "region": "eu-west-1", "az_id": ["euw1-az2"],
-             "masters": "none: the data nodes are cluster-manager eligible"}
-    mgr = dict(nomgr, mgr=True, az_id=["euw1-az3"], masters="3 x m7g.large.search dedicated cluster managers")
+             "masters": "none: the data nodes are cluster-manager eligible", "build": build,
+             "cs": _cs("D-271", NEW_A, ABSENT)}
+    mgr = dict(nomgr, mgr=True, az_id=["euw1-az3"], masters="3 x m7g.large.search dedicated cluster managers",
+               build=dict(build, os_build_date="2026-01-02T00:00:00Z"), cs=_cs("D-271", NEW_B, ABSENT[:1]))
     sf = {"run": "stk1-flv-s-os39-mgr-a", "round": 1, "query": "Q4", "system": "os", "test": "TC-SER-01", "failed": 5,
           "total": 5, "kinds": {"timeout": 5}, "http": [], "reasons": ["no answer within 60 s (client read timeout)"],
           "probe": "83,031 ms"}
@@ -282,6 +309,8 @@ def trim(doc: dict) -> dict:
                     "versions": {rid: pick(v, ["os_version_number", "os_engine_version", "ch_versions"])
                                  for rid, v in ((doc.get("systems") or {}).get("versions") or {}).items()},
                     "os_identity": (doc.get("systems") or {}).get("os_identity") or {},
+                    **({"os_cluster_settings": doc["systems"]["os_cluster_settings"]}          # D-271
+                       if (doc.get("systems") or {}).get("os_cluster_settings") else {}),
                     "os_live": {rid: {"captured_at": v.get("captured_at"), "indices": {
                         n: pick(x, ["settings"]) for n, x in (v.get("indices") or {}).items()}}
                         for rid, v in ((doc.get("systems") or {}).get("os_live") or {}).items()}},

@@ -791,6 +791,12 @@ def common_checks(rows):
     return g
 
 
+def g14_tracked() -> tuple:
+    """D-271: the cluster settings G-14 records (obench.qualify.hooks.G14_TRACKED)."""
+    from obench.qualify.hooks import G14_TRACKED
+    return G14_TRACKED
+
+
 TYPE_TEXT = {
     "qualify": lambda t, p, rows: [
         "Runs on the ClickHouse hosts and the clients over SSH (OS-OPT is a managed service with no host access).",
@@ -827,12 +833,12 @@ TYPE_TEXT = {
                                                                              CHECKS["version_ch"]),
         "- G-11 GA only, on every ClickHouse node: `%s`; `%s`; `%s`; pass when every row has tier `Production` and no "
         "name starts with `allow_experimental_` or `allow_beta_`." % (CHECKS["g11_1"], CHECKS["g11_2"], CHECKS["g11_3"]),
-        "- G-14 OS-OPT settings: %s; records `analytics.shard_bucket_oversampling_factor`, "
-        "`plugins.ppl.join.subsearch_maxout`, `plugins.query.size_limit` and `search.concurrent.max_slice_count` from "
-        "`transient`, `persistent` or `defaults`; fails if the first cannot be read, any value changes within the "
-        "round, or a setting of `schemas/opensearch/cluster-settings.json` (set at prepare time) does not hold its "
-        "persistent value." % code(
-            CHECKS["settings_os"]),
+        "- G-14 OS-OPT settings: %s; the benchmark sets no cluster setting (D-270); records, of the domain's own "
+        "settings, the effective value and its source (`default`, `persistent` or `transient`) of every key starting "
+        "with %s, and of %s, and which of them the answer lacks (D-271); fails if the settings cannot be read or a "
+        "value, a source or a key's presence changes within the round." % (
+            code(CHECKS["settings_os"]), ", ".join("`%s`" % e for e in g14_tracked() if e.endswith(".")),
+            " and ".join("`%s`" % e for e in g14_tracked() if not e.endswith("."))),
         "- G-15 template re-test (OS-OPT, reported, not blocking): indices from the unmodified AWS OTel templates "
         "(`schemas/opensearch/otel-*-template.json`) are created, loaded with the repro data set, flushed, and their "
         "shard states, health and PPL row count recorded; then deleted.",
