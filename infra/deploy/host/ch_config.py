@@ -10,6 +10,17 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+# The server-configuration keys the override file below sets, as dotted paths of its XML elements (the names
+# system.server_settings gives them). A changed server setting whose name is one of these, or lies below one, comes
+# from this file; any other changed one from the release package's own files or from the server itself (D-268).
+# tests/eng/test_env_deploy.py checks the list against render().
+OVERRIDE_KEYS = ("listen_host", "https_port", "openSSL.server", "remote_servers", "macros")
+
+
+def from_override(name: str) -> bool:
+    """True when the server setting `name` is set by the override file render() writes."""
+    return any(name == k or name.startswith(k + ".") for k in OVERRIDE_KEYS)
+
 
 def render(env, name, password):
     ch = env["ch"]
