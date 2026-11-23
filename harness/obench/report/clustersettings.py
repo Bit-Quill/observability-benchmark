@@ -193,5 +193,6 @@ def html(recs: dict, concise: bool = False, title: str = "<h3>OpenSearch cluster
     if concise:
         notes.insert(0, "Shown: %s, and every key whose source is not <code>default</code>; the full table is in the "
                         "full report." % ", ".join("<code>%s</code>" % k for k in ALWAYS))
-    return (title + '<p class="note">%s</p>' % INTRO + '<div style="overflow-x:auto"><table><tr><th>setting</th>%s</tr>%s'
-            '</table></div>' % (head, "".join(rows)) + "".join('<p class="note">%s</p>' % n for n in notes))
+    # the setting name and the round id may break anywhere on a narrow screen; a reading stays on one line
+    return (title + '<p class="note">%s</p>' % INTRO + '<table><tr><th>setting</th>%s</tr>%s</table>' % (
+        head, "".join(rows)) + "".join('<p class="note">%s</p>' % n for n in notes))
