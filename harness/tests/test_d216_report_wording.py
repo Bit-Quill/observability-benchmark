@@ -107,15 +107,14 @@ def test_cluster_health_confirms_node_counts(tmp_path):
         d.mkdir(parents=True)
         (d / "health-before.json").write_text(json.dumps({"health": {"number_of_nodes": n, "number_of_data_nodes": 3}}))
     h = osident.health_nodes(str(tmp_path))
-    assert h == {"reads": 2, "nodes": [6], "data_nodes": [3]}
-    assert osident.health_text(h) == "6 nodes, 3 of them data (3 not data: dedicated cluster managers), in all 2 " \
-                                     "health reads (G-04)"
+    assert h == {"reads": 2, "units": 2, "nodes": [6], "data_nodes": [3]}
+    assert osident.health_text(h) == "6 nodes, 3 data, 3 not data, in all 2 health reads of 2 units (G-04), all agree"
     p = C.provenance({"external": True, "health": h, "os_version": "3.9.0"}, {})
-    assert p["topology_source"].startswith("node count and roles confirmed by the run's cluster health: 6 nodes, 3 of "
-                                           "them data, in all 2 reads; instance types and storage declared")
-    assert p["managers_source"].startswith("3 dedicated confirmed by the run's cluster health (6 nodes, 3 data)")
+    assert p["topology_source"].startswith("node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the "
+                                           "run's cluster health (2 reads of 2 units, all agree)")     # D-227
+    assert p["managers_source"].startswith("6 nodes, 3 data, 3 not data, confirmed by the run's cluster health")
     n = C.provenance({"external": True, "health": {"reads": 9, "nodes": [3], "data_nodes": [3]}}, {})
-    assert n["managers_source"] == "none confirmed by the run's cluster health (3 nodes, all data)"
+    assert n["managers_source"].startswith("no dedicated cluster managers: 3 nodes, all data")
     assert C.provenance({"external": True}, {})["topology_source"] == C.SRC_DECLARED
 
 

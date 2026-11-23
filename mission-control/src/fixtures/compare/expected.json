@@ -6,7 +6,7 @@
   "old-m-os37",
   "flv-m-os39"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart. Load times (D-226): time to queryable is polled every second once the unit's whole load has ended, so a target already complete at the first poll has an upper bound; time to settled is read by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows only when the watch began.",
  "tiers": [
   {
    "categories": [
@@ -480,6 +480,26 @@
     ],
     "n": 4
    },
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 0.9529320346993339,
@@ -629,6 +649,7 @@
        "os_n": 40,
        "os_p90": 99.30317215477055,
        "os_p99": 124.12896519346319,
+       "timed": true,
        "why": null
       },
       {
@@ -647,6 +668,7 @@
        "os_n": 20,
        "os_p90": 48.00000000000001,
        "os_p99": 59.999999999999986,
+       "timed": true,
        "why": null
       },
       {
@@ -711,6 +733,7 @@
        "os_n": 20,
        "os_p90": 43.20000000000001,
        "os_p99": 54.00000000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -864,6 +887,7 @@
        "os_n": 40,
        "os_p90": 163.85023405537143,
        "os_p99": 204.81279256921428,
+       "timed": true,
        "why": null
       },
       {
@@ -882,6 +906,7 @@
        "os_n": 20,
        "os_p90": 79.19999999999999,
        "os_p99": 98.99999999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -946,6 +971,7 @@
        "os_n": 20,
        "os_p90": 71.28000000000003,
        "os_p99": 89.10000000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -1099,6 +1125,7 @@
        "os_n": 40,
        "os_p90": 228.39729595597223,
        "os_p99": 285.4966199449653,
+       "timed": true,
        "why": null
       },
       {
@@ -1117,6 +1144,7 @@
        "os_n": 20,
        "os_p90": 110.40000000000005,
        "os_p99": 138.00000000000006,
+       "timed": true,
        "why": null
       },
       {
@@ -1181,6 +1209,7 @@
        "os_n": 20,
        "os_p90": 99.36,
        "os_p99": 124.19999999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -1334,6 +1363,7 @@
        "os_n": 40,
        "os_p90": 292.9443578565731,
        "os_p99": 366.1804473207164,
+       "timed": true,
        "why": null
       },
       {
@@ -1352,6 +1382,7 @@
        "os_n": 20,
        "os_p90": 141.59999999999997,
        "os_p99": 176.99999999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -1416,6 +1447,7 @@
        "os_n": 20,
        "os_p90": 127.44000000000001,
        "os_p99": 159.3,
+       "timed": true,
        "why": "SER-01 timeout 5/5"
       }
      ],
@@ -1569,6 +1601,7 @@
        "os_n": 40,
        "os_p90": 357.4914197571742,
        "os_p99": 446.86427469646776,
+       "timed": true,
        "why": null
       },
       {
@@ -1587,6 +1620,7 @@
        "os_n": 20,
        "os_p90": 172.80000000000007,
        "os_p99": 216.00000000000006,
+       "timed": true,
        "why": null
       },
       {
@@ -1651,6 +1685,7 @@
        "os_n": 20,
        "os_p90": 155.51999999999998,
        "os_p99": 194.39999999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -1804,6 +1839,7 @@
        "os_n": 40,
        "os_p90": 422.0384816577748,
        "os_p99": 527.5481020722185,
+       "timed": true,
        "why": null
       },
       {
@@ -1822,6 +1858,7 @@
        "os_n": 20,
        "os_p90": 203.99999999999994,
        "os_p99": 254.99999999999991,
+       "timed": true,
        "why": "empty answers"
       },
       {
@@ -1886,6 +1923,7 @@
        "os_n": 20,
        "os_p90": 183.60000000000002,
        "os_p99": 229.5,
+       "timed": true,
        "why": "SER-02 503 1/1"
       }
      ],
@@ -1949,6 +1987,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -1967,6 +2006,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -1985,6 +2025,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       }
      ],
@@ -2093,6 +2134,7 @@
        "os_n": 40,
        "os_p90": 486.5855435583758,
        "os_p99": 608.2319294479697,
+       "timed": true,
        "why": "error as written"
       },
       {
@@ -2111,6 +2153,7 @@
        "os_n": 20,
        "os_p90": 235.19999999999996,
        "os_p99": 293.99999999999994,
+       "timed": true,
        "why": "error as written"
       },
       {
@@ -2152,6 +2195,7 @@
        "os_n": 20,
        "os_p90": 211.68000000000006,
        "os_p99": 264.6000000000001,
+       "timed": true,
        "why": "error as written"
       }
      ],
@@ -2236,6 +2280,7 @@
        "round": 2
       }
      ],
+     "checked": 8,
      "code_trees": [
       "aaaaaaaa"
      ],
@@ -2389,14 +2434,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 8.51,
+          "settled_measured": null,
           "settled_s": 12.15,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 0.87,
+          "settled_measured": null,
           "settled_s": 3.89,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -2408,14 +2459,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 340.4,
+          "settled_measured": null,
           "settled_s": 486.0,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 34.8,
+          "settled_measured": null,
           "settled_s": 155.6,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -2430,14 +2487,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 8.51,
+          "settled_measured": null,
           "settled_s": 12.15,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 0.87,
+          "settled_measured": null,
           "settled_s": 3.89,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -2449,14 +2512,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 340.4,
+          "settled_measured": null,
           "settled_s": 486.0,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 34.8,
+          "settled_measured": null,
           "settled_s": 155.6,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -2510,6 +2579,32 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "aaaaaaaa",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
+      "endpoint_kind": "the service's production endpoint",
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
+     },
      "shape": "circle",
      "short": "3.7",
      "stack_hw": {
@@ -2527,7 +2622,18 @@
       "TC-SER-04"
      ],
      "tier": "S",
+     "timed": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q25"
+     ],
+     "timed_n": 7,
      "unscored": [],
+     "untimed": [],
      "val01": [
       {
        "approx": 1,
@@ -2583,6 +2689,7 @@
        "round": 1
       }
      ],
+     "checked": 8,
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -2676,7 +2783,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -2703,14 +2810,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 8.51,
+          "settled_measured": null,
           "settled_s": 12.15,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 0.87,
+          "settled_measured": null,
           "settled_s": 3.89,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -2722,14 +2835,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 170.2,
+          "settled_measured": null,
           "settled_s": 243.0,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
+          "queryable_polls": null,
           "queryable_s": 17.4,
+          "settled_measured": null,
           "settled_s": null,
+          "watch_began_s": null,
           "watch_max_s": 600.0
          }
         }
@@ -2778,6 +2897,34 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "bbbbbbbb",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
+     },
      "shape": "tri",
      "short": "3.9 no mgr",
      "stack_hw": {
@@ -2796,7 +2943,18 @@
       "TC-CAL-02"
      ],
      "tier": "S",
+     "timed": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q25"
+     ],
+     "timed_n": 7,
      "unscored": [],
+     "untimed": [],
      "val01": [
       {
        "approx": 1,
@@ -2857,6 +3015,7 @@
        "round": 1
       }
      ],
+     "checked": 8,
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -2876,6 +3035,7 @@
          "attempt": 1,
          "end": "2026-01-01T23:49:30Z",
          "halted_h": 2.7181,
+         "halted_up": null,
          "halted_usd": 31.2038,
          "next_start": "2026-01-02T02:32:35Z",
          "running_h": 2.4992,
@@ -2985,7 +3145,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -3012,14 +3172,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 8.51,
+          "settled_measured": null,
           "settled_s": 12.15,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 0.87,
+          "settled_measured": null,
           "settled_s": 3.89,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -3031,14 +3197,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 153.18,
+          "settled_measured": null,
           "settled_s": 218.70000000000002,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
+          "queryable_polls": null,
           "queryable_s": 15.659999999999998,
+          "settled_measured": null,
           "settled_s": null,
+          "watch_began_s": null,
           "watch_max_s": 600.0
          }
         }
@@ -3108,6 +3280,34 @@
        "text": "OS-OPT TC-SER-02 round 1: 1 of 1 executions failed (1 engine_error); shards unavailable to this query; over-limit probe not probed"
       }
      ],
+     "setup": {
+      "code_tree": "bbbbbbbb",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
+     },
      "shape": "sq",
      "short": "3.9 mgr",
      "stack_hw": {
@@ -3126,7 +3326,18 @@
       "TC-CAL-02"
      ],
      "tier": "S",
+     "timed": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q25"
+     ],
+     "timed_n": 7,
      "unscored": [],
+     "untimed": [],
      "val01": [
       {
        "approx": 1,
@@ -3499,6 +3710,56 @@
     ],
     "n": 5
    },
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "codec",
+     "values": [
+      null,
+      "best_compression"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "number_of_shards",
+     "values": [
+      null,
+      "6"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "codec",
+     "values": [
+      null,
+      "best_compression"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "number_of_shards",
+     "values": [
+      null,
+      "6"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 0.9900001017526633,
@@ -3534,6 +3795,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3552,6 +3814,7 @@
        "os_n": 20,
        "os_p90": 57.6,
        "os_p99": 72.0,
+       "timed": true,
        "why": null
       }
      ],
@@ -3603,6 +3866,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3621,6 +3885,7 @@
        "os_n": 20,
        "os_p90": 95.04000000000002,
        "os_p99": 118.80000000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -3672,6 +3937,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3690,6 +3956,7 @@
        "os_n": 20,
        "os_p90": 132.47999999999996,
        "os_p99": 165.59999999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -3741,6 +4008,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3759,6 +4027,7 @@
        "os_n": 20,
        "os_p90": 169.92,
        "os_p99": 212.39999999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -3810,6 +4079,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3828,6 +4098,7 @@
        "os_n": 20,
        "os_p90": 207.35999999999996,
        "os_p99": 259.19999999999993,
+       "timed": true,
        "why": "answers differ"
       }
      ],
@@ -3879,6 +4150,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": null
       },
       {
@@ -3897,6 +4169,7 @@
        "os_n": 20,
        "os_p90": 244.79999999999998,
        "os_p99": 306.0,
+       "timed": true,
        "why": null
       }
      ],
@@ -3948,6 +4221,7 @@
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
+       "timed": false,
        "why": "error as written"
       },
       {
@@ -3966,6 +4240,7 @@
        "os_n": 20,
        "os_p90": 282.24,
        "os_p99": 352.8,
+       "timed": true,
        "why": "error as written"
       }
      ],
@@ -4003,6 +4278,7 @@
      "accounted": 7,
      "attempts": [],
      "cal": [],
+     "checked": null,
      "code_trees": [
       "cccccccc"
      ],
@@ -4127,6 +4403,23 @@
      "sensitivity": [],
      "serial": {},
      "serial_failures": [],
+     "setup": {
+      "code_tree": "cccccccc",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "M"
+      },
+      "endpoint": null,
+      "endpoint_kind": null,
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {},
+      "index_settings_source": null
+     },
      "shape": "circle",
      "short": "3.7",
      "stack_hw": {
@@ -4144,7 +4437,12 @@
       "TC-SER-04"
      ],
      "tier": "M",
+     "timed": [],
+     "timed_n": 0,
      "unscored": [],
+     "untimed": [
+      "Q25"
+     ],
      "val01": []
     },
     {
@@ -4169,6 +4467,7 @@
        "round": 1
       }
      ],
+     "checked": 8,
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -4262,7 +4561,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -4289,14 +4588,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 8.51,
+          "settled_measured": null,
           "settled_s": 12.15,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 0.87,
+          "settled_measured": null,
           "settled_s": 3.89,
+          "watch_began_s": null,
           "watch_max_s": null
          }
         }
@@ -4308,14 +4613,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": null,
           "queryable_s": 204.23999999999998,
+          "settled_measured": null,
           "settled_s": 291.59999999999997,
+          "watch_began_s": null,
           "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
+          "queryable_polls": null,
           "queryable_s": 20.88,
+          "settled_measured": null,
           "settled_s": null,
+          "watch_began_s": null,
           "watch_max_s": 600.0
          }
         }
@@ -4364,6 +4675,34 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "bbbbbbbb",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "M"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
+     },
      "shape": "tri",
      "short": "3.9",
      "stack_hw": {
@@ -4382,7 +4721,18 @@
       "TC-CAL-02"
      ],
      "tier": "M",
+     "timed": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q25"
+     ],
+     "timed_n": 7,
      "unscored": [],
+     "untimed": [],
      "val01": [
       {
        "approx": 1,

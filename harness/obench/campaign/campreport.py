@@ -437,6 +437,30 @@ def attempt_cause(rec: dict) -> dict:
     return {"units": units, "halt": h, "text": "; ".join(parts) or None}
 
 
+def hosts_up(prefix: str, start: str, end: str, profile=None) -> dict | None:
+    """D-231: the stack's host telemetry (runs/<stack>/hostmon/<host>/<host>-<epoch>.jsonl, one file per 10 s window)
+    between two ISO times: {hosts, files_min, max_gap_s, start, end} over the hosts that wrote in the window (the
+    largest gap between a host's files, and from the window's ends), or None when no host wrote."""
+    import datetime as dt
+
+    def ts(s):
+        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    a, b = ts(start), ts(end)
+    per = {}
+    for ln in _aws(["s3", "ls", "--recursive", prefix], profile, timeout=900).splitlines():
+        m = re.search(r"hostmon/([^/]+)/[^/]*-(\d{9,11})\.jsonl\s*$", ln)
+        if m and a - 10 <= int(m.group(2)) <= b:
+            per.setdefault(m.group(1), []).append(int(m.group(2)))
+    if not per:
+        return None
+    gaps = []
+    for v in per.values():
+        v = sorted(v)
+        gaps.append(max([y - x for x, y in zip(v, v[1:])] + [max(0, v[0] - a), max(0, b - v[-1])]))
+    return {"hosts": len(per), "files_min": min(len(v) for v in per.values()), "max_gap_s": int(max(gaps)),
+            "start": start, "end": end}
+
+
 def report_name(eng, g=None) -> str:
     return eng.spec.name + ("-%s" % g if g else "")
 
@@ -790,6 +814,16 @@ def run(task: dict, prog: Progress) -> None:
                             work, "attempts", "%s-%s" % (x["run"], a.get("attempt"))), x.get("profile")))
                     except Exception as e:      # noqa: BLE001  the attempt shows the engine's halt reason instead
                         prog.doc.setdefault("attempt_errors", []).append("%s: %s" % (x["run"], type(e).__name__))
+            att_ = x.get("attempts") or []
+            for a, nxt in zip(att_, att_[1:]):    # D-231: were the stack's hosts up while the attempt stood halted
+                uri = (x.get("attempt_archives") or {}).get(str(a.get("attempt")))
+                if uri and a.get("end") and nxt.get("start") and "/runs/" in uri:
+                    try:
+                        a["halted_hosts"] = hosts_up(uri.split("/aborted-", 1)[0] + "/hostmon/", a["end"],
+                                                     nxt.get("start"), x.get("profile"))
+                    except Exception as e:      # noqa: BLE001  the halted hours stay unlabelled
+                        prog.doc.setdefault("attempt_errors", []).append("%s hostmon: %s" % (x["run"],
+                                                                                            type(e).__name__))
         att = {x["run"]: x["attempts"] for x in runs["rounds"] if x.get("attempts")}
         if att:                         # D-202: each round job's attempts, for the run cards and the stack table
             with open(os.path.join(work, "attempts.json"), "w") as f:

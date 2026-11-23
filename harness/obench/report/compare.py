@@ -154,6 +154,16 @@ def _plain(reason: str):
     m = re.search(r"G-20: empty answers in (\d+) of (\d+)", r)
     if m:
         return int(m.group(1)), int(m.group(2))
+    m = re.search(r"not passed in \d+ of (\d+) literal sets: answers differ in (\d+) \(.*?\); (OpenSearch|ClickHouse) "
+                  r"HTTP (\S+) in (\d+) of \d+", r)
+    if m:                       # D-229: from the literal sets' own entries
+        return "The two systems return different answers in %s of %s literal sets, and %s answered HTTP %s in %s " \
+               "(TC-VAL-01)." % (m.group(2), m.group(1), m.group(3), m.group(4), m.group(5))
+    m = re.search(r"error in \d+ of \d+ literal sets: (OpenSearch|ClickHouse) HTTP (\S+) in (\d+) of (\d+)"
+                  r"(?: \((.*?)\))?(?:; |$)", r)
+    if m:
+        return "%s answered HTTP %s in %s of %s literal sets (TC-VAL-01)%s." % (
+            m.group(1), m.group(2), m.group(3), m.group(4), (": " + m.group(5).rstrip(".")) if m.group(5) else "")
     m = re.search(r"mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)", r)
     if m:                       # D-208: some sets errored, some answered differently
         e = re.search(r"execution failed: (os|ch) (?:error|rejected)", r)
@@ -285,17 +295,20 @@ def provenance(e: dict, h: dict) -> dict:
     n, dn = hc.get("nodes") or [], hc.get("data_nodes") or []
     conf = len(n) == 1 and len(dn) == 1          # D-219: one node count over every health read of the run
     topo = e.get("topology_source") or (SRC_DECLARED if ext else "deployed by the stack")
-    if conf:
-        hs = "the run's cluster health: %d nodes, %d of them data, in all %d reads" % (n[0], dn[0], hc.get("reads") or 0)
-        topo = ("node count and roles confirmed by %s; instance types and storage %s" % (hs, SRC_DECLARED) if ext
-                else "deployed by the stack; node count and roles confirmed by %s" % hs)
+    counts = (("%d nodes, all data" % n[0]) if n[0] == dn[0] else ("%d nodes, %d data, %d not data" % (
+        n[0], dn[0], n[0] - dn[0]))) if conf else None
+    hs = ("%s, confirmed by the run's cluster health (%d reads of %d units, all agree)" % (
+        counts, hc.get("reads") or 0, hc.get("units") or 0) if conf else None)
+    if conf:                    # D-227: the health reads give node and data-node counts only
+        topo = ("node counts confirmed: %s; instance types, storage and the role of any non-data node %s" % (
+            hs, SRC_DECLARED) if ext else "deployed by the stack; node counts confirmed: %s" % hs)
     return {"version_source": SRC_VERSION if e.get("os_version") else None,
             "topology_source": topo,
-            "data_source": (("count confirmed by the run's cluster health (%d data nodes); instance type %s" % (
-                dn[0], SRC_DECLARED)) if conf and ext else topo),
-            "managers_source": ((("%d dedicated confirmed by the run's cluster health (%d nodes, %d data); instance "
-                                  "type %s" % (n[0] - dn[0], n[0], dn[0], SRC_DECLARED)) if n[0] > dn[0] else
-                                 ("none confirmed by the run's cluster health (%d nodes, all data)" % n[0]))
+            "data_source": (("%d data nodes of %s; instance type %s" % (dn[0], hs, SRC_DECLARED))
+                            if conf and ext else topo),
+            "managers_source": ((("%s; that the %d non-data nodes are dedicated cluster managers, and their instance "
+                                  "type, are the domain owner's declaration, not verified" % (hs, n[0] - dn[0]))
+                                 if n[0] > dn[0] else ("no dedicated cluster managers: %s" % hs))
                                 if conf and ext else topo),
             "storage": st or ("not declared by the domain owner" if ext else None),
             "storage_source": (SRC_DECLARED if ext and st else "deployed by the stack" if st else None),
@@ -358,7 +371,8 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "identity": identities(doc),
         "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
-        "failures": failures(doc), "stack_hw": stack_hw(doc),
+        "failures": failures(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
+        "timed": timed(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -427,7 +441,8 @@ def cost(doc, external=False) -> list:
              # D-213: the round's cost is its scored attempt's; the earlier attempts' stack hours apart
              "scored_attempt_only": bool(v.get("scored_attempt_only")),
              "earlier_attempts": [{k: x.get(k) for k in ("attempt", "start", "end", "next_start", "running_h",
-                                                          "halted_h", "usd_per_h", "running_usd", "halted_usd")}
+                                                          "halted_h", "usd_per_h", "running_usd", "halted_usd",
+                                                          "halted_up")}
                                   for x in v.get("earlier_attempts") or [] if isinstance(x, dict)]}
         out.append(e)
     return out
@@ -465,7 +480,12 @@ def ingest(doc) -> list:
                 "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
                                 "settled_s": _num((x or {}).get("time_to_settled_s")),
                                 "note": (x or {}).get("note") or None,          # D-214: "not settled after N s"
-                                "watch_max_s": _num((x or {}).get("watch_max_s"))}    # D-221
+                                "watch_max_s": _num((x or {}).get("watch_max_s")),    # D-221
+                                # D-226: when the settle watch began after the last write, whether the settled time
+                                # is a reading, and how many polls found the target queryable
+                                "watch_began_s": _num((x or {}).get("watch_began_s")),
+                                "settled_measured": (x or {}).get("settled_measured"),
+                                "queryable_polls": _num((x or {}).get("queryable_polls"))}
                             for t, x in sorted(tk.items()) if isinstance(x, dict)}}
     return [out[k] for k in _rkeys(out)]
 
@@ -525,6 +545,73 @@ def failures(doc) -> list:
              "reason": (s.get("reasons") or [None])[0]} for s in doc.get("serial_failures") or []]
 
 
+def timed(doc) -> list:
+    """D-225: the queries the campaign timed (TC-SER-01, any system)."""
+    return sorted(_pt(doc, "TC-SER-01"), key=qkey)
+
+
+def _flat(d, p="") -> dict:
+    out = {}
+    for k, v in sorted(_dict(d).items()):
+        if isinstance(v, dict):
+            out.update(_flat(v, p + str(k) + "."))
+        else:
+            out[p + str(k)] = v
+    return out
+
+
+def endpoint_kind(url) -> str | None:
+    """D-230: which environment of the service an endpoint is on, from the service label of its host name
+    (<domain>.<region>.<service label>.amazonaws.com): `es` is the service's production endpoint, `es-<name>` an
+    environment of that name."""
+    h = str(url or "").split("//", 1)[-1].split("/", 1)[0].lower()
+    lb = h.split(".")
+    if len(lb) < 5 or lb[-2:] != ["amazonaws", "com"]:
+        return None
+    svc = lb[-3]
+    if svc == "es":
+        return "the service's production endpoint"
+    if svc.startswith("es-") and len(svc) > 3:
+        return "a %s environment of the service, not its public production endpoint" % svc[3:]
+    return None
+
+
+def setup(doc) -> dict:
+    """D-230: what the setup table names beside the identity: the endpoint's environment, the engine mode, the live
+    index settings (per index kind, flattened), the dataset, the code tree and the ClickHouse/ClickStack hardware,
+    each with its source."""
+    sysd = _dict(doc.get("systems"))
+    rid = next((r.get("run_id") for r in doc.get("runs") or []), None)
+    h = _dict(_dict(sysd.get("hardware")).get(rid))
+    o = _dict(h.get("os"))
+    idn = _dict(_dict(sysd.get("os_identity")).get(rid))
+    ext = bool(o.get("external") or idn.get("external"))
+    ep = o.get("endpoint") or idn.get("endpoint")
+    ix = {}
+    for name, v in sorted(_dict(_dict(_dict(sysd.get("os_live")).get(rid)).get("indices")).items()):
+        m = re.match(r"^obench-([a-z]+)-", str(name))
+        ix[m.group(1) if m else str(name)] = _flat(_dict(v).get("settings"))
+    ds = _dict(sysd.get("datasets"))
+    t = sorted(ds)[0] if ds else None
+    rec = _dict(next((r.get("record") for r in doc.get("runs") or []), None))
+    return {"endpoint": ep, "endpoint_kind": endpoint_kind(ep),
+            "engine_mode": o.get("engine_mode"),
+            "engine_mode_source": ("the stack's deploy config (env.json os.engine_mode)" if o.get("engine_mode") else
+                                   ("not recorded: the domain is in another account, whose describe-domain we cannot "
+                                    "read" if ext else "not recorded")),
+            "index_settings": ix,
+            "index_settings_source": ("the live index settings the run read at TC-ING-01 (os-indices.json, %s)" %
+                                      _dict(_dict(sysd.get("os_live")).get(rid)).get("captured_at")) if ix else None,
+            "dataset": {"tier": t, "rows": ({k: _num(_dict(_dict(ds.get(t)).get("rows")).get(k)) for k in ("logs", "spans")}
+                                            if t and isinstance(_dict(ds.get(t)).get("rows"), dict) else None),
+                        "manifest": _dict(ds.get(t)).get("manifest_sha256") if t else None,
+                        "source": "the run's dataset-summary.json and versions.lock.json"},
+            "code_tree": (str(rec.get("code_hash"))[:12] if rec.get("code_hash") else None),
+            "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the "
+                                "run's files)",
+            "hw_source": "the stack's deploy config (env.json)"}
+
+
 def stack_hw(doc) -> dict:
     """ClickHouse's nodes and the clients of the campaign's (first) stack, from its hardware record: "3 x r8g.4xlarge"."""
     hw = _dict((doc.get("systems") or {}).get("hardware"))
@@ -540,10 +627,22 @@ def short_reasons(reason_text: str | None) -> list:
     """D-224: a few words for each reason a left-out text gives, in the order of the text."""
     if not reason_text:
         return []
+    hit = []
+    m = re.search(r"different answers in (\d+) of (\d+) literal sets, and (\w+) answered HTTP (\S+) in (\d+)",
+                  reason_text)
+    if m:                       # D-229: each kind of set with its count
+        hit.append((m.start(), "answers differ in %s of %s sets; %s HTTP %s in %s of %s (TC-VAL-01)" % (
+            m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(2))))
+    for m in re.finditer(r"(\w+) answered HTTP (\S+) in (\d+) of (\d+) literal sets \(TC-VAL-01\)(?:: ([^.]*(?:\.\w[^.]*)*))?\.",
+                         reason_text):
+        hit.append((m.start(), "%s HTTP %s in %s of %s (TC-VAL-01)%s" % (m.group(1), m.group(2), m.group(3),
+                                                                         m.group(4), (": " + m.group(5)) if m.group(5)
+                                                                         else "")))
     keys = (("different answers", "answers differ"), ("G-13", "result limit"), ("error for this query", "error as "
             "written"), ("empty answers", "empty answers"), ("Failed executions", "failed executions"))
-    hit = sorted((reason_text.find(k), v) for k, v in keys if k in reason_text)
-    return [v for _, v in hit] or [reason_text[:40]]
+    hit += [(reason_text.find(k), v) for k, v in keys if k in reason_text
+            and not (k == "different answers" and any(h.startswith("answers differ in") for _, h in hit))]
+    return [v for _, v in sorted(hit)] or [reason_text[:40]]
 
 
 def short_reason(reason_text: str | None) -> str | None:
@@ -682,6 +781,7 @@ def query_view(docs: list, x: str, runs: list) -> list:
             e[s + "_first"] = _num(_dict(s2.get(s)).get("geomean_ms"))
         ex = next((z["reason"] for z in r["excluded"] if z["qid"] == x), None)
         fs = [f for f in r["failures"] if f["qid"] == x]
+        e["timed"] = x in _pt(d, "TC-SER-01")             # D-228: a query the answer check ran only
         e["left_out"] = ex
         # D-224: every reason in the cell: the answer check's, then each failed-execution record
         e["why"] = "; ".join([x for x in short_reasons(ex) if not (fs and x == "failed executions")]
@@ -799,8 +899,8 @@ def tier_compare(docs: list, names: list) -> dict:
                      "per_run": [{f: score(d, ids)[f] for f in ("geomean", "os_ms", "ch_ms")} for d in docs],
                      "vs_ref": [pair(i, 0, ids) for i in range(1, len(docs))],
                      "view": [pair(x, y, ids) for x, y in vp]})
-    allq = sorted({x for d in docs for x, v in _qrows(d).items() if (v or {}).get("os_ms") or (v or {}).get("ch_ms")},
-                  key=qkey)
+    allq = sorted({x for d in docs for x, v in _qrows(d).items() if (v or {}).get("os_ms") or (v or {}).get("ch_ms")}
+                  | {e["qid"] for r in runs for e in r["excluded"]}, key=qkey)      # D-228: untimed ones too
     cset = set(common)
     queries = []
     for x in allq:
@@ -830,8 +930,19 @@ def tier_compare(docs: list, names: list) -> dict:
         r["unscored"] = [q["id"] for q in queries if q.get("unscored") and (
             q["per_run"][i]["os_ms"] or q["per_run"][i]["ch_ms"])]
         r["accounted"] = r["own"]["n"] + len(r["excluded"]) + len(r["unscored"])
+        # D-225: what each count is: checked by TC-VAL-01; timed by TC-SER-01; the left-out ones it never timed
+        r["checked"] = next((v.get("checked") for v in r["val01"] if v.get("checked") is not None), None)
+        r["timed_n"] = len(r["timed"])
+        r["untimed"] = [e["qid"] for e in r["excluded"] if e["qid"] not in set(r["timed"])]
+    kinds = sorted({k for r in runs for k in r["setup"]["index_settings"]})
+    idiff = []                  # D-230: the live index settings that differ between the campaigns of the tier
+    for k in kinds:
+        for key in sorted({x for r in runs for x in _dict(r["setup"]["index_settings"].get(k))}):
+            vals = [_dict(r["setup"]["index_settings"].get(k)).get(key) for r in runs]
+            if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
+                idiff.append({"index": k, "key": key, "values": vals})
     out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
-           "unscored": uns,
+           "unscored": uns, "index_settings_diff": idiff,
            "categories": cats, "queries": queries, "warnings": warnings,
            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
            "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}
@@ -877,7 +988,10 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices "
           "of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data "
           "transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not "
-          "ours and is shown apart.")
+          "ours and is shown apart. Load times (D-226): time to queryable is polled every second once the unit's whole "
+          "load has ended, so a target already complete at the first poll has an upper bound; time to settled is read "
+          "by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows "
+          "only when the watch began.")
 
 
 def _x(v, nd=2):

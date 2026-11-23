@@ -135,6 +135,16 @@ def _plain(reason: str):
     m = re.search(r"G-20: empty answers in (\d+) of (\d+)", r)
     if m:
         return int(m.group(1)), int(m.group(2))
+    m = re.search(r"not passed in \d+ of (\d+) literal sets: answers differ in (\d+) \(.*?\); (OpenSearch|ClickHouse) "
+                  r"HTTP (\S+) in (\d+) of \d+", r)
+    if m:                       # D-229: from the literal sets' own entries (as obench.report.compare)
+        return "The two systems return different answers in %s of %s literal sets, and %s answered HTTP %s in %s " \
+               "(TC-VAL-01)." % (m.group(2), m.group(1), m.group(3), m.group(4), m.group(5))
+    m = re.search(r"error in \d+ of \d+ literal sets: (OpenSearch|ClickHouse) HTTP (\S+) in (\d+) of (\d+)"
+                  r"(?: \((.*?)\))?(?:; |$)", r)
+    if m:
+        return "%s answered HTTP %s in %s of %s literal sets (TC-VAL-01)%s." % (
+            m.group(1), m.group(2), m.group(3), m.group(4), (": " + m.group(5).rstrip(".")) if m.group(5) else "")
     if "mismatch" in r:
         return "The two systems return different answers (TC-VAL-01)."
     if "G-13" in r:

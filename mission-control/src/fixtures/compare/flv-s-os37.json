@@ -377,6 +377,7 @@
       "iops": 9000,
       "throughput": 1000
      },
+     "engine_mode": "OPTIMIZED",
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,
@@ -395,6 +396,7 @@
       "iops": 9000,
       "throughput": 1000
      },
+     "engine_mode": "OPTIMIZED",
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,
@@ -443,6 +445,42 @@
     "region": "us-west-2",
     "system": "OS-OPT",
     "topology_source": "deployed by the stack"
+   }
+  },
+  "os_live": {
+   "stk1-flv-s-os37-a": {
+    "captured_at": "2026-01-01T01:00:00Z",
+    "indices": {
+     "obench-logs-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6"
+      }
+     },
+     "obench-spans-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6"
+      }
+     }
+    }
+   },
+   "stk2-flv-s-os37-b": {
+    "captured_at": "2026-01-01T01:00:00Z",
+    "indices": {
+     "obench-logs-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6"
+      }
+     },
+     "obench-spans-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6"
+      }
+     }
+    }
    }
   },
   "versions": {

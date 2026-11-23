@@ -109,6 +109,11 @@ function plain(reason: string): string | G20 {
   const r = (reason || "").replace(/^answer gate: /, "");
   let m = /G-20: empty answers in (\d+) of (\d+)/.exec(r);
   if (m) return { k: Number(m[1]), n: Number(m[2]) };
+  // D-229: from the literal sets' own entries (as compare.py _plain)
+  m = /not passed in \d+ of (\d+) literal sets: answers differ in (\d+) \(.*?\); (OpenSearch|ClickHouse) HTTP (\S+) in (\d+) of \d+/.exec(r);
+  if (m) return `The two systems return different answers in ${m[2]} of ${m[1]} literal sets, and ${m[3]} answered HTTP ${m[4]} in ${m[5]} (TC-VAL-01).`;
+  m = /error in \d+ of \d+ literal sets: (OpenSearch|ClickHouse) HTTP (\S+) in (\d+) of (\d+)(?: \((.*?)\))?(?:; |$)/.exec(r);
+  if (m) return `${m[1]} answered HTTP ${m[2]} in ${m[3]} of ${m[4]} literal sets (TC-VAL-01)${m[5] ? ": " + m[5].replace(/\.+$/, "") : ""}.`;
   m = /mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)/.exec(r);
   if (m) {
     const e = /execution failed: (os|ch) (?:error|rejected)/.exec(r);
@@ -217,16 +222,16 @@ function provenance(e: Doc, h: Doc): Doc {
   const n: number[] = hc.nodes || [], dn: number[] = hc.data_nodes || [];
   const conf = n.length === 1 && dn.length === 1;
   let topo = e.topology_source || (ext ? SRC_DECLARED : "deployed by the stack");
-  if (conf) {
-    const hs = `the run's cluster health: ${n[0]} nodes, ${dn[0]} of them data, in all ${hc.reads || 0} reads`;
-    topo = ext ? `node count and roles confirmed by ${hs}; instance types and storage ${SRC_DECLARED}` : `deployed by the stack; node count and roles confirmed by ${hs}`;
-  }
+  // D-227: the health reads give node and data-node counts only
+  const counts = conf ? (n[0] === dn[0] ? `${n[0]} nodes, all data` : `${n[0]} nodes, ${dn[0]} data, ${n[0] - dn[0]} not data`) : null;
+  const hs = conf ? `${counts}, confirmed by the run's cluster health (${hc.reads || 0} reads of ${hc.units || 0} units, all agree)` : null;
+  if (conf) topo = ext ? `node counts confirmed: ${hs}; instance types, storage and the role of any non-data node ${SRC_DECLARED}` : `deployed by the stack; node counts confirmed: ${hs}`;
   return {
     version_source: e.os_version ? SRC_VERSION : null,
     topology_source: topo,
-    data_source: conf && ext ? `count confirmed by the run's cluster health (${dn[0]} data nodes); instance type ${SRC_DECLARED}` : topo,
-    managers_source: conf && ext ? (n[0] > dn[0] ? `${n[0] - dn[0]} dedicated confirmed by the run's cluster health (${n[0]} nodes, ${dn[0]} data); instance type ${SRC_DECLARED}`
-      : `none confirmed by the run's cluster health (${n[0]} nodes, all data)`) : topo,
+    data_source: conf && ext ? `${dn[0]} data nodes of ${hs}; instance type ${SRC_DECLARED}` : topo,
+    managers_source: conf && ext ? (n[0] > dn[0] ? `${hs}; that the ${n[0] - dn[0]} non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified`
+      : `no dedicated cluster managers: ${hs}`) : topo,
     storage: st || (ext ? "not declared by the domain owner" : null),
     storage_source: ext && st ? SRC_DECLARED : st ? "deployed by the stack" : null,
     az_text: ext ? `our stack: ${pyStr(e.az_id)} (domain AZ not known)` : e.az_id ?? null,
@@ -304,7 +309,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
-    failures: failures(doc), stack_hw: stackHw(doc),
+    failures: failures(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp),
     missing,
   };
 }
@@ -353,7 +358,7 @@ function cost(doc: Doc, external = false): Doc[] {
       os_external: ext, external_os_usd_per_h: ext ? osp : null,
       external_os_usd: ext ? (h !== null && osp !== null ? h * osp : null) : null,
       scored_attempt_only: !!v.scored_attempt_only,   // D-213
-      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd"].map((q) => [q, x[q] ?? null]))),
+      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd", "halted_up"].map((q) => [q, x[q] ?? null]))),
     };
   });
 }
@@ -385,7 +390,8 @@ function ingest(doc: Doc): Doc[] {
       const tg = isObj(tim[k]) ? tim[k] : {};
       out[k][s] = {
         rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
-        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null, watch_max_s: num(tg[t].watch_max_s) }])),
+        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null, watch_max_s: num(tg[t].watch_max_s),
+          watch_began_s: num(tg[t].watch_began_s), settled_measured: tg[t].settled_measured ?? null, queryable_polls: num(tg[t].queryable_polls) }])),   // D-226
       };
     }
   }
@@ -437,6 +443,66 @@ function failures(doc: Doc): Doc[] {
   }));
 }
 
+// D-230: as compare.py setup(), endpoint_kind(), _flat()
+function flat(d: any, p = ""): Doc {
+  const out: Doc = {};
+  for (const k of sortStr(Object.keys(isObj(d) ? d : {}))) {
+    const v = d[k];
+    if (isObj(v)) Object.assign(out, flat(v, p + k + "."));
+    else out[p + k] = v;
+  }
+  return out;
+}
+export function endpointKind(url: any): string | null {
+  const h = String(url ?? "").split("//").slice(-1)[0].split("/")[0].toLowerCase();
+  const lb = h.split(".");
+  if (lb.length < 5 || lb[lb.length - 2] !== "amazonaws" || lb[lb.length - 1] !== "com") return null;
+  const svc = lb[lb.length - 3];
+  if (svc === "es") return "the service's production endpoint";
+  if (svc.startsWith("es-") && svc.length > 3) return `a ${svc.slice(3)} environment of the service, not its public production endpoint`;
+  return null;
+}
+function setupOf(doc: Doc): Doc {
+  const sysd = isObj(doc.systems) ? doc.systems : {};
+  const rid = (doc.runs || [])[0]?.run_id;
+  const h = isObj((sysd.hardware || {})[rid]) ? sysd.hardware[rid] : {};
+  const o = isObj(h.os) ? h.os : {};
+  const idn = isObj((sysd.os_identity || {})[rid]) ? sysd.os_identity[rid] : {};
+  const ext = !!(o.external || idn.external);
+  const ep = o.endpoint || idn.endpoint || null;
+  const live = isObj((sysd.os_live || {})[rid]) ? sysd.os_live[rid] : {};
+  const ix: Doc = {};
+  for (const name of sortStr(Object.keys(isObj(live.indices) ? live.indices : {}))) {
+    const m = /^obench-([a-z]+)-/.exec(name);
+    ix[m ? m[1] : name] = flat((live.indices[name] || {}).settings);
+  }
+  const ds = isObj(sysd.datasets) ? sysd.datasets : {};
+  const t = sortStr(Object.keys(ds))[0] ?? null;
+  const rec = isObj((doc.runs || [])[0]?.record) ? doc.runs[0].record : {};
+  return {
+    endpoint: ep, endpoint_kind: endpointKind(ep), engine_mode: o.engine_mode ?? null,
+    engine_mode_source: o.engine_mode ? "the stack's deploy config (env.json os.engine_mode)" : (ext ? "not recorded: the domain is in another account, whose describe-domain we cannot read" : "not recorded"),
+    index_settings: ix,
+    index_settings_source: Object.keys(ix).length ? `the live index settings the run read at TC-ING-01 (os-indices.json, ${pyStr(live.captured_at)})` : null,
+    dataset: { tier: t, rows: t && isObj((ds[t] || {}).rows) ? { logs: num(ds[t].rows.logs), spans: num(ds[t].rows.spans) } : null, manifest: t ? (ds[t] || {}).manifest_sha256 ?? null : null, source: "the run's dataset-summary.json and versions.lock.json" },
+    code_tree: rec.code_hash ? String(rec.code_hash).slice(0, 12) : null,
+    code_tree_source: "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+    hw_source: "the stack's deploy config (env.json)",
+  };
+}
+function indexDiff(runs: Doc[]): Doc[] {
+  const out: Doc[] = [];
+  const kinds = sortStr([...new Set(runs.flatMap((r) => Object.keys(r.setup.index_settings)))]);
+  for (const k of kinds) {
+    const keys = sortStr([...new Set(runs.flatMap((r) => Object.keys(r.setup.index_settings[k] || {})))]);
+    for (const key of keys) {
+      const vals = runs.map((r) => ((r.setup.index_settings[k] || {})[key]) ?? null);
+      if (new Set(vals.map((v) => JSON.stringify(v))).size > 1) out.push({ index: k, key, values: vals });
+    }
+  }
+  return out;
+}
+
 function stackHw(doc: Doc): Doc {
   const hw = isObj((doc.systems || {}).hardware) ? doc.systems.hardware : {};
   const nx = (d: Doc) => (d.count && d.instance_type ? `${pyStr(d.count)} x ${pyStr(d.instance_type)}` : null);
@@ -450,9 +516,16 @@ function stackHw(doc: Doc): Doc {
 // D-224: a few words for each reason a left-out text gives, in the order of the text (as compare.py short_reasons)
 export function shortReasons(t: string | null): string[] {
   if (!t) return [];
+  const hit: [number, string][] = [];
+  const m = /different answers in (\d+) of (\d+) literal sets, and (\w+) answered HTTP (\S+) in (\d+)/.exec(t);
+  if (m) hit.push([m.index, `answers differ in ${m[1]} of ${m[2]} sets; ${m[3]} HTTP ${m[4]} in ${m[5]} of ${m[2]} (TC-VAL-01)`]);
+  for (const x of t.matchAll(/(\w+) answered HTTP (\S+) in (\d+) of (\d+) literal sets \(TC-VAL-01\)(?:: ([^.]*(?:\.\w[^.]*)*))?\./g)) {
+    hit.push([x.index as number, `${x[1]} HTTP ${x[2]} in ${x[3]} of ${x[4]} (TC-VAL-01)${x[5] ? ": " + x[5] : ""}`]);
+  }
   const keys: [string, string][] = [["different answers", "answers differ"], ["G-13", "result limit"], ["error for this query", "error as written"],
     ["empty answers", "empty answers"], ["Failed executions", "failed executions"]];
-  const hit = keys.filter(([k]) => t.includes(k)).map(([k, v]) => [t.indexOf(k), v] as [number, string]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+  for (const [k, v] of keys) if (t.includes(k) && !(k === "different answers" && hit.some(([, h]) => h.startsWith("answers differ in")))) hit.push([t.indexOf(k), v]);
+  hit.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   return hit.length ? hit.map(([, v]) => v) : [t.slice(0, 40)];
 }
 
@@ -568,6 +641,7 @@ function queryView(docs: Doc[], x: string, runs: Doc[]): Doc[] {
     }
     const ex = (r.excluded.find((z: Doc) => z.qid === x) || {}).reason ?? null;
     const fs = r.failures.filter((f: Doc) => f.qid === x);
+    e.timed = x in pt(d, "TC-SER-01");   // D-228
     e.left_out = ex;
     e.why = [...shortReasons(ex).filter((x) => !(fs.length && x === "failed executions")), ...fs.map(failShort)].join("; ") || null;
     return e;
@@ -636,7 +710,8 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       view: vp.map(([x, y]) => pair(x, y, ids)),
     });
   }
-  const allq = [...new Set(docs.flatMap((d) => Object.entries(qrows(d)).filter(([, v]: [string, any]) => (v || {}).os_ms || (v || {}).ch_ms).map(([x]) => x)))].sort(qkeyCmp);
+  const allq = [...new Set([...docs.flatMap((d) => Object.entries(qrows(d)).filter(([, v]: [string, any]) => (v || {}).os_ms || (v || {}).ch_ms).map(([x]) => x)),
+    ...runs.flatMap((r) => r.excluded.map((e: Doc) => e.qid))])].sort(qkeyCmp);   // D-228: untimed ones too
   const cset = new Set(cm);
   const queries = allq.map((x) => {
     const per = docs.map((d) => { const v = qrows(d)[x] || {}; return { os_ms: v.os_ms ?? null, ch_ms: v.ch_ms ?? null, ratio: v.geomean ?? null }; });
@@ -662,9 +737,13 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
   runs.forEach((r, i) => {          // D-218: own set + left out + not scored by design = the queries timed
     r.unscored = queries.filter((q) => q.unscored && (q.per_run[i].os_ms || q.per_run[i].ch_ms)).map((q) => q.id);
     r.accounted = r.own.n + r.excluded.length + r.unscored.length;
+    // D-225: as compare.py: checked by TC-VAL-01, timed by TC-SER-01, the left-out ones never timed
+    r.checked = (r.val01.find((v: Doc) => v.checked !== null && v.checked !== undefined) || {}).checked ?? null;
+    r.timed_n = r.timed.length;
+    r.untimed = r.excluded.map((e: Doc) => e.qid).filter((q: string) => !r.timed.includes(q));
   });
   const out: Doc = {
-    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns,
+    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns, index_settings_diff: indexDiff(runs),
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
     ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };
@@ -734,7 +813,10 @@ export const METHOD = "Common set: the queries every compared campaign of the ti
   + "instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices "
   + "of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data "
   + "transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not "
-  + "ours and is shown apart.";
+  + "ours and is shown apart. Load times (D-226): time to queryable is polled every second once the unit's whole "
+  + "load has ended, so a target already complete at the first poll has an upper bound; time to settled is read "
+  + "by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows "
+  + "only when the watch began.";
 
 export function compare(docs: Doc[], names?: string[]): Doc {
   const nm = names || docs.map((d) => campaignName(d));
