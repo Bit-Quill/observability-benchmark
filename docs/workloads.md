@@ -124,7 +124,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q38); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
 | Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q42, Q43); the right side is not capped on the OPTIMIZED engine: `plugins.ppl.join.subsearch_maxout` (50,000) is recorded but not applied (D-182); a join too large for the query memory pool fails with HTTP 500 | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
 | Percentiles | `percentile`, `percentile_approx`, `p99` and SQL `PERCENTILE` return the same approximate values | `percentile` on OS-OPT, `quantile` on ClickHouse, both checked against an exact reference (section 3) |
-| Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q35) at full size, exact at 17,919 on XS) | `distinct_count` on OS-OPT, `uniq` on ClickHouse, both checked against an exact reference |
+| Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q35) at full size, exact at 17,919 on XS) | `distinct_count_approx` on OS-OPT (D-250; `dc` / `distinct_count` before), `uniq` on ClickHouse, both checked against an exact reference |
 | Column order | PPL `stats` returns aggregates before group-by keys | both texts alias every output to the same name; the checker matches columns by name |
 | Filters | `search` cannot filter `low_cardinality`/`index: false` fields; `where` works on every field | all filters use `where` |
 | Attributes | every captured attribute key is one flat keyword field under its `disable_objects` map (D-151, D-163); PPL and SQL read a dotted key as `` map.`key` `` (the fully unquoted and the fully backticked paths are not found); a map key in `stats ... by` names its column with the backticks, which no later stage can reference, so the key is named first with `` eval `map.key` = map.`key` ``; a PPL `join` subsearch filters on such a key; a filter on a key inside the nested `events.attributes` without `expand` fails with an internal error (no query uses it) | the queries read the attribute maps on every system (`` span_attributes.`http.route` `` / `SpanAttributes['http.route']`, `` resource_attributes.`service.version` `` / `ResourceAttributes['service.version']`); the only top-level copy is `service_name`, the index sort (D-145, D-153) |
@@ -232,8 +232,12 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2%; NULL as for percentile |
 
-**Default functions and the exact reference (D-25).** Each engine uses its default documented function: ClickHouse
-`quantile` and `uniq`, OS-OPT `percentile` and `distinct_count`. Both are approximate. The answer checker does not
+**Default functions and the exact reference (D-25, D-250).** Each engine uses its default documented function:
+ClickHouse `quantile` and `uniq`, OS-OPT `percentile`, and for distinct counts its approximate function
+`distinct_count_approx` (D-250; runs before it used `dc` / `distinct_count`, which OpenSearch 3.9 answered exactly in
+the five queries' tier M literal sets). All are approximate (OpenSearch's distinct counts use HyperLogLog++, as the PPL
+documentation states), so the distinct counts compare like for like; ClickStack's chart builder would emit the exact
+`count(DISTINCT x)`. The answer checker does not
 compare the two approximations with each other; it compares each with an exact reference computed once per load on
 ClickHouse from the same data: the ClickHouse text with `quantile(` replaced by `quantileExact(` and `uniq(` by
 `uniqExact(`. Exact variants are never timed. The tolerances come from the pilot (tier S, `percentile` vs exact

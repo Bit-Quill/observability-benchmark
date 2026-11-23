@@ -314,6 +314,22 @@ def log_sd(boots) -> float | None:
     return float("%.6g" % float(np.log(b).std())) if b.size > 1 else None
 
 
+def _unpool_mixed(runs: list, run_paths: list) -> None:
+    """D-250 (obench.report.textcheck): a query whose rounds ran different forms of its text (PPL dc or
+    distinct_count before D-250, distinct_count_approx after) is left out of every round's scores, with the reason, so
+    the merge pools no two texts. A campaign whose rounds ran one form is unchanged."""
+    from . import textcheck
+    mix = textcheck.mixed([textcheck.run_forms(p) for p in run_paths])
+    for r in runs if mix else []:
+        for q, why in mix.items():
+            if r.get("scored_ids") is not None and q in r["scored_ids"]:
+                r["scored_ids"] = [x for x in r["scored_ids"] if x != q]
+            ex = r.setdefault("excluded", {})
+            if q not in (ex.get("changed") or []):
+                ex["changed"] = list(ex.get("changed") or []) + [q]
+            r.setdefault("exclusion_reasons", {})[q] = why
+
+
 def catalog_doc(qids) -> dict:
     """D-189: the catalog's categories (D-104) and title of each compared query, and every category's label, so a
     comparison of campaigns (obench.report.compare, the Mission Control Compare view) needs no catalog of its own."""
@@ -1148,6 +1164,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     """One comparison's merged report (inside model.ch_schema)."""
     rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
     runs = [run_summary(p, rounds_dir) for p in run_paths]
+    _unpool_mixed(runs, run_paths)                     # D-250: rounds that ran different forms of a query
     add_attempts(runs, attempts_path)                  # D-202: each round job's attempts, from the engine's state
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
@@ -1345,6 +1362,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
     from ..catalog import REPO_ROOT
+    ct["context"]["ran_texts"] = explain.ran_texts(evr)          # D-250: the texts the runs sent
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",
