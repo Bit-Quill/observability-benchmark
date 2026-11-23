@@ -54,7 +54,7 @@ def _qn(ex, key="published") -> str:
     if not n:
         return "the scored queries"
     if len(set(n)) == 1:
-        return "the %s scored queries" % ex.v(_p("headline", "merged", key, "n", 0))
+        return "the %s scored %s" % (ex.v(_p("headline", "merged", key, "n", 0)), "query" if n[0] == 1 else "queries")
     return "the scored queries, per round %s" % ", ".join(ex.v(_p("headline", "merged", key, "n", i))
                                                         for i in range(len(n)))
 

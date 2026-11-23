@@ -239,7 +239,8 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
         if sec.get("source") == "TC-SER-04" and sec.get("overall"):
             n = sec.get("n") or []           # D-256: over the headline's scored queries, as the published reading
             return "OS-OPT / CH %s with the CH query condition cache off%s" % (_x(sec["overall"]), (
-                " over the %d scored queries of the headline" % n[0]) if n and len(set(n)) == 1 else "")
+                " over the %d scored %s of the headline" % (n[0], "query" if n[0] == 1 else "queries"))
+                if n and len(set(n)) == 1 else "")
     if tid == "TC-SER-02":
         common = set((mg.get("common") or {}).get("ids") or [])
         r = [(e.get("os") or {}).get("geomean_ms") / (e.get("ch") or {}).get("geomean_ms") for q, e in pt.items()

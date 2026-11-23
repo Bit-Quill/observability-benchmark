@@ -437,6 +437,16 @@ def explain_html(rows) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ HTML
+def timed_text(side: str, t: dict) -> str:
+    """One system's timed executions of a query: runs, row counts, empty answers and errors. D-260: with no row count
+    recorded (every execution failed) it says so, not "min None"."""
+    if t.get("min") is None:
+        return "%s %d runs, no row count recorded (no execution succeeded), %d empty, %d errors" % (
+            NAME[side], t["n"], t["zero"], t["errors"])
+    return "%s %d runs, rows min %s, median %s, max %s, %d empty, %d errors" % (
+        NAME[side], t["n"], t["min"], _f(t["median"]), t["max"], t["zero"], t["errors"])
+
+
 def _f(x, nd=4):
     if x is None:
         return "-"
@@ -686,13 +696,7 @@ def query_html(q, qq, rounds: list, agree: dict | None, full_rounds: int | None 
         if tm:
             out.append('<p class="note">Timed executions (TC-SER-01, hot, on their own windows): %s. The validated '
                        'sets returned %s.</p>' % ("; ".join(
-                           # D-260: no row count recorded (every execution failed) says so, not "min None"
-                           ("%s %d runs, rows min %s, median %s, max %s, %d empty, %d errors" % (
-                               NAME[side], tm[side]["n"], tm[side]["min"], _f(tm[side]["median"]), tm[side]["max"],
-                               tm[side]["zero"], tm[side]["errors"]) if tm[side]["min"] is not None else
-                            "%s %d runs, no row count recorded (no execution succeeded), %d empty, %d errors" % (
-                               NAME[side], tm[side]["n"], tm[side]["zero"], tm[side]["errors"]))
-                           for side in SYS if side in tm), "; ".join(
+                           timed_text(side, tm[side]) for side in SYS if side in tm), "; ".join(
                            "%s %s rows" % (NAME[side], _range(v)) for side, v in val_rows.items())))
         if rr.get("invariants"):
             out.append('<p class="note">G-17 (invariants I-1 to I-6 of the loaded data, this round): %s.</p>'
