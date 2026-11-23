@@ -441,6 +441,12 @@ class Report:
         for v in vals:
             for q, why in textcheck.changed(cat, v).items():
                 changed.setdefault(q, why)
+        # D-250: rounds of this run that ran different forms of a text are not pooled
+        forms = [{e.get("qid"): {textcheck.form(e["texts"]["os"]) or "current"}
+                  for e in v.get("entries") or [] if textcheck.touched((e.get("texts") or {}).get("os"))}
+                 for v in vals]
+        for q, why in textcheck.mixed(forms).items():
+            changed.setdefault(q, why)
         return sc - empty - set(changed), empty - set(changed), validated, changed
 
     def _scored(self, rounds):
@@ -1211,7 +1217,8 @@ class Report:
         # per-test (#t-) and per-query (#q-) panels open there too
         ex = explain.Explainer(catalog.REPO_ROOT, {}, ctx={
             "panels": set(re.findall(r'<section class="qp" id="t-([^"]+)"', panels)),
-            "qpanels": set(re.findall(r'<section class="qp" id="q-([^"]+)"', panels))}, round_report=True)
+            "qpanels": set(re.findall(r'<section class="qp" id="q-([^"]+)"', panels)),
+            "ran_texts": explain.ran_texts(getattr(self, "ev", None))}, round_report=True)    # D-250
         sections = list(self.sections)
         body = ex.linkify("".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in sections))
         panels = ex.linkify(panels)

@@ -49,9 +49,12 @@ def test_q23_mismatch_is_explained_like_q20_and_q43():
     qs = _cat()
     t = fill_explain(qs["Q23"]["explain"]["mismatch"], SETS, 3, "OS 3.9 (external)", "3.9.0")
     assert t.startswith("In 1 of 3 literal sets a daily distinct trace count differs from the exact count")
-    assert "OS 3.9 (external) 2.16%, CH 0.17%" in t and t.endswith("Kept as written, with no workaround.")
+    # D-250: per engine, what the records show
+    assert ("OS 3.9 (external) differed from the exact count by up to 2.16% in 1 of 1 literal sets; CH differed from "
+            "the exact count by up to 0.17% in 1 of 1 literal sets") in t and t.endswith("Kept as written, with no workaround.")
     for q in ("Q20", "Q23", "Q43"):          # the default name keeps the OS-OPT runs' text
-        assert "OS-OPT 2.16%, CH 0.17%" in fill_explain(qs[q]["explain"]["mismatch"], SETS, 3), q
+        assert "OS-OPT differed from the exact count by up to 2.16%" in fill_explain(qs[q]["explain"]["mismatch"],
+                                                                                    SETS, 3), q
 
 
 def test_explanations_take_the_name_and_version_of_their_rounds():
@@ -63,7 +66,8 @@ def test_explanations_take_the_name_and_version_of_their_rounds():
                         {"qid": "Q23", "test": "TC-VAL-01", "outcome": "mismatch", "details": SETS[0]["details"]}]}]
     out = evidence.explanations(rounds, Cat())
     assert out["Q25"][0][1].startswith("OS 3.9 (external), OpenSearch 3.9.0, refuses")
-    assert out["Q23"][0][0] == "mismatch" and "OS 3.9 (external) 2.16%" in out["Q23"][0][1]
+    assert out["Q23"][0][0] == "mismatch" and "OS 3.9 (external) differed from the exact count by up to 2.16%" in \
+        out["Q23"][0][1]
     rounds[0].update(os_name="OS-OPT", os_version="3.7.0")
     assert evidence.explanations(rounds, Cat())["Q25"][0][1].startswith("OS-OPT, OpenSearch 3.7.0, refuses")
 

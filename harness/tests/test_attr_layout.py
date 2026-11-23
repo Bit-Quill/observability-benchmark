@@ -278,7 +278,8 @@ def test_span_queries_read_the_maps(cat):
 def test_q23_is_l11(cat):
     q = cat.get("Q23")
     assert q.meta["source"] == "L11" and "covers" not in q.meta and q.title == "Daily distinct traces over 7 days"
-    assert "distinct_count(trace_id) as traces" in q.text("os", "ppl") and "parent_span_id" not in q.text("os", "ppl")
+    assert "distinct_count_approx(trace_id) as traces" in q.text("os", "ppl")          # D-250
+    assert "parent_span_id" not in q.text("os", "ppl")
     assert "uniq(TraceId) AS traces" in q.text("ch", "chsql") and "uniq(TraceId) AS traces" in q.text("cs", "chsql")
     assert q.equivalence == {"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}
 

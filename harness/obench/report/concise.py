@@ -825,8 +825,51 @@ def _schemas(root: str, run_paths=()) -> list:
         flat = envinfo._os_props(json.loads(osj))
         out.append({"label": label, "ch": chschema.table(cs, sig), "os": osn[:-11], "cols": cols, "idx": idx,
                     "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj, "fields": counts[sig],
-                    "nos": sum(1 for k, _ in flat if "." not in k)})
+                    "nos": sum(1 for k, _ in flat if "." not in k),
+                    "loaded": loaded_from_other_file(run_paths, sig, osn, osj)})
     return out
+
+
+def loaded_from_other_file(run_paths, sig: str, osn: str, osj: str) -> dict | None:
+    """D-248, D-251: when a run of the report recorded another sha256 for the OS-OPT index file than this tree's
+    (versions.lock.json `schema_files`), the settings of its loaded index that differ from this file, as the index
+    reported them after the load (os-indices.json): {run, recorded, diff: [{setting, want, live}]}; None otherwise."""
+    import hashlib
+    from ..ossettings import settings_diff
+    from ..rundir import read_json
+    here = hashlib.sha256(osj.encode("utf-8")).hexdigest()
+    for p in run_paths or []:
+        if not p or not os.path.isdir(p):
+            continue
+        rec = ((read_json(os.path.join(p, "versions.lock.json"), {}) or {}).get("schema_files") or {}).get(
+            "opensearch/" + osn)
+        if not rec or rec == here:
+            continue
+        live = envinfo.os_live(p)
+        ix = next((v for k, v in sorted(((live.get("indices") or {}) if isinstance(live, dict) else {}).items())
+                   if re.match(r"^obench-%s-" % sig, str(k))), None)
+        st = (ix or {}).get("settings") if isinstance(ix, dict) else None
+        if not isinstance(st, dict):
+            return {"run": os.path.basename(p.rstrip("/")), "recorded": rec, "diff": None}
+        return {"run": os.path.basename(p.rstrip("/")), "recorded": rec,
+                "diff": settings_diff(json.loads(osj).get("settings") or {}, st)}
+    return None
+
+
+def _loaded_html(t) -> str:
+    ld = t.get("loaded")
+    if not ld:
+        return ""
+    head = ("The runs of this report created <code>%s</code> from another version of this file (sha256 %s recorded by "
+            "run %s)" % (escape(t["os"]), escape(ld["recorded"][:12]), escape(ld["run"])))
+    if ld["diff"] is None:
+        return '<p class="mut sm">%s; the run recorded no live settings of the index.</p>' % head
+    if not ld["diff"]:
+        return '<p class="mut sm">%s; its live settings match this file\'s.</p>' % head
+    return '<p class="mut sm">%s. As the index reported them after the load (os-indices.json): %s.</p>' % (
+        head, "; ".join("<code>%s</code> %s (this file: %s)" % (
+            escape(x["setting"][len("index."):]), escape(json.dumps(x["live"])),
+            "not set" if x["want"] is None else escape(json.dumps(x["want"]))) for x in ld["diff"]))
 
 
 def tables_html(root: str, run_paths=()) -> str:
@@ -851,6 +894,7 @@ def tables_html(root: str, run_paths=()) -> str:
                                    escape(str(k.get("PARTITION BY"))), escape(str(k.get("ORDER BY"))), len(t["idx"]),
                                    t["os"], t["fields"][0], escape(t["fields"][1]), t["os"], t["ch"], rows, escape(t["ddl"].rstrip()),
                                    escape(t["osj"].rstrip())))
+        out.append(_loaded_html(t))
     return "".join(out)
 
 

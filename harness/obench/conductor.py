@@ -27,7 +27,7 @@ from .report import chlayout, schemas
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
 from .rundir import STATE_LOCK, RunDir, Requests, now_iso, read_json, write_json
-from .select import Selection, build_steps, client_for
+from .select import NEEDS_DATA, Selection, build_steps, client_for
 from .unitlive import LiveWriter, UnitLive
 
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
@@ -156,6 +156,49 @@ class Conductor:
         if g12["status"] == "fail":
             problems.append(g12["detail"])
         return problems
+
+    def reused_os_rounds(self, st, by_key) -> list:
+        """D-249: the rounds whose OS-OPT indexes a step of this execution reads before the execution loads them
+        (a `--reuse-load` run, a resumed run past its load, a run without a load step)."""
+        loaded, need = set(), []
+        for rec in st.get("steps") or []:
+            step = by_key.get(rec["key"])
+            if step is None or rec.get("status") in ("done", "skipped", "invalid") or \
+                    "os" not in (getattr(step, "systems", None) or ()):
+                continue
+            ph, typ = getattr(step.test, "phase", None), getattr(step.test, "type", None)
+            if ph == "load" and typ == "ingest":
+                loaded.add(step.round)
+            elif ph in NEEDS_DATA and step.round not in loaded and step.round not in need:
+                need.append(step.round)
+        return need
+
+    def reuse_problem(self, st, by_key, rounds=None) -> str | None:
+        """D-249: an OS-OPT index this execution reads without loading it must have been created with the current
+        schema file's settings (loaders.os_bulk.settings_check); the check of each such round is written to
+        reuse-check.json. -> the halt reason, or None."""
+        if self.env.get("kind") == "fake":
+            return None
+        rounds = self.reused_os_rounds(st, by_key) if rounds is None else rounds
+        if not rounds:
+            return None
+        from .env import names
+        from .loaders.os_bulk import TARGETS, settings_check, settings_problem
+        recs, why = {}, None
+        for r in rounds:
+            env = self.lane_env("os", r)
+            nm = names(env)
+            try:
+                rec = settings_check(env, {t: nm[k] for t, (k, _, _) in TARGETS.items()})
+            except Exception as e:  # noqa: BLE001  an unreadable index is not reused
+                rec = {"ok": False, "indices": {}, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+            recs[str(r)] = rec
+            why = why or settings_problem(rec) or (rec.get("error") and "reused OS-OPT indexes not readable: %s"
+                                                   % rec["error"])
+        prev = read_json(self.run.p("reuse-check.json"), {}) or {}
+        prev.setdefault("checks", []).append({"at": now_iso(), "rounds": recs, "ok": not why})
+        write_json(self.run.p("reuse-check.json"), prev)
+        return why
 
     # ---------------------------------------------------------------- units
     def _hook(self, gate, system, phase, env, ad, joint=False):
@@ -441,6 +484,12 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
+        why = self.reuse_problem(st, by_key)
+        if why:
+            st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
+            self.run.save_state(st)
+            self.run.event("halt", state="preflight_failed", reason=why)
+            return st
         for rec in st["steps"]:
             if rec["status"] in ("done", "skipped", "invalid"):
                 continue
@@ -846,6 +895,10 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
         write_json(rd.p(unit, "manifest.json"), um)
     c = Conductor(plan, cat, env, rd, sel)
     system = unit.rsplit("-", 1)[1]
+    if target.test.phase in NEEDS_DATA and system in ("os", "both") and "os" in target.systems:
+        why = c.reuse_problem({}, {}, rounds=[target.round])        # D-249: the rerun reads the loaded indexes
+        if why:
+            raise RuntimeError(why)
     r = c.run_unit(target, system, unit)
     c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
     with rd.state_lock():

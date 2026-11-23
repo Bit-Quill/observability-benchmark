@@ -132,11 +132,53 @@ def appendix_json(root) -> dict:
             return json.load(f)
 
 
-def appendix_for(wa: dict, timed) -> dict:
+# D-250: the PPL distinct counts are written distinct_count_approx(x); before D-250 they were dc(x) or
+# distinct_count(x)
+APPROX = re.compile(r"\bdistinct_count_approx\(")
+EARLIER = re.compile(r"\b(dc|distinct_count)\(")
+PPL_TEXT_KEYS = ("ppl",)
+
+
+def ran_texts(rounds) -> dict:
+    """{query id: the PPL text a validation set of the report's runs sent} (texts the units stored, D-121; `rounds` as
+    obench.report.evidence.load_run returns them)."""
+    out = {}
+    for rr in rounds or []:
+        for x in rr.get("sets") or []:
+            t = x.get("texts") or {}
+            if t.get("source") == "stored" and t.get("os") and x.get("qid") not in out:
+                out[x["qid"]] = t["os"]
+    return out
+
+
+def as_run(wa: dict, ran: dict | None) -> dict:
+    """D-250: a query whose runs sent its distinct count as `dc(` or `distinct_count(` (runs before D-250) shows its
+    PPL texts in that form, the texts it ran; every other record is unchanged."""
+    fix = {}
+    for q, t in (ran or {}).items():
+        m = EARLIER.search(t or "")
+        if q in (wa.get("queries") or {}) and m and not APPROX.search(t):
+            fix[q] = m.group(1) + "("
+    if not fix:
+        return wa
+    qs = dict(wa["queries"])
+    for q, old in fix.items():
+        rec = dict(qs[q])
+        for part in ("template", "rendered"):
+            if isinstance(rec.get(part), dict):
+                rec[part] = {k: (APPROX.sub(old, v) if k in PPL_TEXT_KEYS and isinstance(v, str) else v)
+                             for k, v in rec[part].items()}
+        qs[q] = rec
+    return dict(wa, queries=qs)
+
+
+def appendix_for(wa: dict, timed, ran: dict | None = None) -> dict:
     """D-180: the appendix records as a report shows them: an unscored catalog query that the report's runs did not
     time or validate (`timed`: query ids) is left out, its record and its id in every test's query list, so the report
-    of a run from before the query was added renders as before."""
+    of a run from before the query was added renders as before. `ran` (ran_texts): the texts the runs sent (D-250,
+    as_run)."""
     from . import categories as CATS
+    wa = as_run(wa, ran)
     drop = [q for q in (wa.get("queries") or {}) if CATS.unscored(q) and q not in set(timed or ())]
     if not drop:
         return wa
@@ -312,7 +354,8 @@ class Explainer:
         a round report (texts only; the round's numbers are in that report's own tables and panels)."""
         from .. import catalog
         self.root, self.doc, self.ctx, self.round = root, doc, ctx or {}, round_report
-        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx))
+        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx),
+                               (ctx or {}).get("ran_texts"))
         self.dec = decisions(root)
         self.gates = gate_rows(root)
         self.mixes = (_yaml(os.path.join(root, "queries", "catalog", "mixes.yaml")).get("mixes") or {})
@@ -1441,9 +1484,10 @@ class Explainer:
 
 QLAYOUT_TEXT = ("The queries taken from the OTel logs query set v1.2 (the M-Q mix) read the same logs index and "
                 "tables as every other logs query since the target schemas (D-140): OS-OPT's obench-logs, sorted by "
-                "service and time with one typed field per attribute key, and each ClickHouse schema's otel_logs, "
-                "sorted by service and time with the attributes in maps. How the schemas keep attributes differs as "
-                "the schema section states (D-141). Runs before D-140 served them on OS-OPT from obench-qlogs, the "
+                "service, then time (the schema section gives each run's order), with one typed field per attribute "
+                "key, and each ClickHouse schema's otel_logs, sorted by 5-minute bucket, then service, then time, "
+                "with the attributes in maps (D-248). How the "
+                "schemas keep attributes differs as the schema section states (D-141). Runs before D-140 served them on OS-OPT from obench-qlogs, the "
                 "mapping that query set specifies (no index sort, no low_cardinality field, D-38).")
 
 

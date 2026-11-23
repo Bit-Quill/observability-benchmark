@@ -86,11 +86,13 @@ side, and price (section 12).
 | Layout | 1 domain, single AZ, VPC access, 3 data nodes | 3 nodes, 3 shards, 0 replicas; `Distributed` tables over `*_local` MergeTree tables; DDL run on every node (no `ON CLUSTER`, no Keeper) |
 | Indices / tables | `obench-logs-<load>` and `obench-spans-<load>` (every logs and spans query): the reference definitions' index bodies, 6 primary shards, 0 replicas, composite index (D-131, D-132, D-133) | ClickStack's `otel_logs`, `otel_traces` in `obench_<load>_cs` (system cs, D-135, D-158); sharding key `if(TraceId = '', rand(), cityHash64(TraceId))` (D-136) |
 | Entry point | domain VPC endpoint (AWS balances across nodes) | driver round-robins the 3 nodes |
-| Sort / layout | both indexes: `dynamic: strict` record fields, attribute maps as `disable_objects` objects whose keyword dynamic templates map every captured key to one flat field, keys of another type listed (D-151, D-163); logs sort `service_name` (a top-level copy of `resource.attributes.service.name`) then `@timestamp` (D-145); spans `events` as `nested`, sort `service_name`, `span_name`, `timestamp`; `search.concurrent.max_slice_count` 8 (D-133) | both schemas as published: attributes in `Map` columns read as `Map['key']`, pod and namespace from each schema's materialized columns, `PARTITION BY toDate(Timestamp)`, `ORDER BY (toStartOfFiveMinutes(Timestamp), ServiceName, Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), text index `idx_lower_body` on `lower(Body)`; full-text queries filter on `lower(Body)` so the index answers them, checked by G-19 on each schema |
+| Sort / layout | both indexes: `dynamic: strict` record fields, attribute maps as `disable_objects` objects whose keyword dynamic templates map every captured key to one flat field, keys of another type listed (D-151, D-163); logs sort `service_name` (a top-level copy of `resource.attributes.service.name`) ascending, then `@timestamp` descending (D-145, D-248); spans `events` as `nested`, sort `service_name` ascending, then `timestamp` descending (D-248), the published Optimized-engine templates' order; `search.concurrent.max_slice_count` 8 (D-133) | both schemas as published: attributes in `Map` columns read as `Map['key']`, pod and namespace from each schema's materialized columns, `PARTITION BY toDate(Timestamp)`, `ORDER BY (toStartOfFiveMinutes(Timestamp), ServiceName, Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), text index `idx_lower_body` on `lower(Body)`; full-text queries filter on `lower(Body)` so the index answers them, checked by G-19 on each schema |
 | Cold-test domain (TC-SER-03 only) | not deployed on the tested build, because G-16 failed (D-43). Kept for a build where G-16 passes: a second domain with the same data nodes, masters, storage, settings and schemas, replicas 1, loaded with all three indices from the same tier M dump; deleted after TC-SER-03 (D-19) | the headline cluster (no change) |
 
-For the logs and spans queries every schema sorts by service and time, so data locality for service- and time-filtered
-queries is comparable. The schemas differ in how they keep attributes (D-141): the OS-OPT logs index has one typed field
+The sorts follow each vendor's published layout and differ (D-248): the OS-OPT indexes sort by service
+ascending, then time descending (the published Optimized-engine templates' order), while ClickStack's
+`otel_logs` sorts by 5-minute bucket, then service, then time, and `otel_traces` by service, span name,
+then time. The schemas differ in how they keep attributes (D-141): the OS-OPT logs index has one typed field
 per attribute key while ClickHouse reads maps; the OS-OPT spans index has fields of its own for the HTTP route, the
 service version and the session id while ClickHouse reads them from its maps; OpenSearch 3.7 leaves out four settings
 of the reference definitions (D-133); the ClickStack texts use ClickStack's UI form (D-135). OS-OPT is compared with
@@ -264,7 +266,13 @@ after the first data node's `REBOOT_NODE` the service refused every further node
 cold test.
 
 Result caches: CH query cache stays at its default (off); the query condition cache stays at its default (on,
-`Production` tier) in T0. The condition cache stores, per data part, the granules a filter excluded, keyed by the
+`Production` tier) in T0. OS-OPT keeps its index caches at the engine defaults as well (D-251; runs before it loaded
+with both off, as the reference definitions have them, D-131): the index bodies set neither `index.queries.cache.enabled`
+nor `index.requests.cache.enable`, so the shard request cache and the node query cache are on. D-94 makes every timed
+text unique, so neither result cache (the OpenSearch shard request cache, the ClickHouse query cache) can answer a timed
+query. The node query cache stores filter clauses separately and can reuse a repeated filter (for example one service)
+across texts with different time windows, while the ClickHouse condition cache keys on the condition as written; that is
+each engine's default behaviour. The condition cache stores, per data part, the granules a filter excluded, keyed by the
 filter, and answers a later query with the same filter from that record. Each load creates new tables, so no entry
 survives into the next round. Within a round, 12 window offsets for 30 serial executions per query (and TC-VAL-02 on the same 12 windows before
 them) made most timed executions repeat a text already run on the load, and queries with the same time filter share
@@ -491,4 +499,4 @@ length. TC-ING-01 loads one system at a time, so the ClickStack load adds in ful
 | CH | tables | `schemas/clickhouse/clickstack/` (D-135, D-158), as `*_local` on every node + `Distributed`; `schemas/clickhouse/exporter/` is kept only for runs recorded with system ch | ClickStack seed DDL |
 | CH | server config | release defaults; `listen_host` private IP; HTTPS 8443; users with password; `max_server_memory_usage_to_ram_ratio` default | `infra/` |
 | CH | insert | `INSERT ... FORMAT Parquet` per file; `async_insert=0` set per load session (default on since 26.2; set off so loads are synchronous on both sides), Distributed foreground insert; every setting used has `tier = 'Production'` (E7) | ClickHouse 26.2 release notes; pilot E7 |
-| Both | percentile / distinct functions | default documented functions (CH `quantile`, `uniq`; OS-OPT `percentile`, `distinct_count`); exact reference CH `quantileExact`, `uniqExact`, untimed (D-25) | workloads.md section 3 |
+| Both | percentile / distinct functions | default documented functions (CH `quantile`, `uniq`; OS-OPT `percentile`, and `distinct_count_approx` for distinct counts, `dc` / `distinct_count` before D-250); exact reference CH `quantileExact`, `uniqExact`, untimed (D-25, D-250) | workloads.md section 3 |

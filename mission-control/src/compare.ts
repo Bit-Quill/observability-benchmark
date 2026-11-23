@@ -608,10 +608,17 @@ function pairText(p: Doc, chName = "ClickStack"): [string, string] | null {
   if (!r) return null;
   const lo = p.os_lo, hi = p.os_hi;
   if (lo === null || lo === undefined || hi === null || hi === undefined) return [r, " (no interval: a report built before D-199)"];
-  if (lo <= 1 && 1 <= hi) return ["the same within measurement spread as", ` (95% CI ${lo.toFixed(3)}-${hi.toFixed(3)})`];   // D-215
-  // D-240: a direct difference whose normalised interval includes 1 says so
   const nlo = p.normalised_lo, nhi = p.normalised_hi;
-  if (nlo !== null && nlo !== undefined && nhi !== null && nhi !== undefined && nlo <= 1 && 1 <= nhi) return [r, ` (direct; normalised by ${chName} the same within spread)`];
+  const nb = nlo !== null && nlo !== undefined && nhi !== null && nhi !== undefined;
+  if (lo <= 1 && 1 <= hi) {
+    let tail = ` (95% CI ${lo.toFixed(3)}-${hi.toFixed(3)}`;   // D-215
+    // D-253: a direct interval that includes 1 while the normalised one excludes it says both
+    const nr = nb && !(nlo <= 1 && 1 <= nhi) ? rel(p.normalised) : null;
+    if (nr) tail += `; normalised by ${chName} ${nr.slice(0, nr.lastIndexOf(" "))}, 95% CI ${nlo.toFixed(3)}-${nhi.toFixed(3)}`;
+    return ["the same within measurement spread as", tail + ")"];
+  }
+  // D-240: a direct difference whose normalised interval includes 1 says so
+  if (nb && nlo <= 1 && 1 <= nhi) return [r, ` (direct; normalised by ${chName} the same within spread)`];
   return [r, ""];
 }
 

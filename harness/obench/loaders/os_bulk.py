@@ -28,6 +28,7 @@ import pyarrow.parquet as pq
 
 from .. import osmapping
 from ..backends.ppl import OsHttp, os_http
+from ..ossettings import REUSE_SKIP, UNSET_UNLESS_BODY, settings_diff  # noqa: F401  (D-249; re-exported)
 from ..env import REPO, names
 from .osdocs import docs
 
@@ -604,6 +605,48 @@ def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
     if bad:
         raise RuntimeError("pre-load check: attribute keys the index layout cannot hold: %s" % "; ".join(bad)[:800])
     return {"ok": True, "layout": lay, "signals": res}
+
+
+def settings_check(env: dict, indices: dict, http=None) -> dict:
+    """D-249: before a run queries OS-OPT indexes it did not load (`--reuse-load`, a resumed run, a unit rerun), each
+    existing index ({target: index}) must have been created with the settings of the current schema body
+    (index_body: the layout's file plus T1 creation settings). A sort, shard count or codec cannot change on an
+    existing index, so an index created from another body must be loaded again. An absent index is recorded and is
+    not a difference (the tests that read it fail on their own). -> {ok, indices: {index: {target, status, diff}}}."""
+    from ..tuning import of as tuning_of
+    o = http or os_http(env)
+    skip = tuple((tuning_of(env, "os").get("after_load_settings") or {}).keys())
+    out, ok = {}, True
+    for target, idx in sorted(indices.items()):
+        code, j = o.json("GET", "/%s/_settings?flat_settings=true" % idx, timeout_s=120)
+        if code == 404:
+            out[idx] = {"target": target, "status": "absent", "diff": []}
+            continue
+        live = ((j or {}).get(idx) or {}).get("settings") if isinstance(j, dict) else None
+        if code != 200 or not isinstance(live, dict):
+            out[idx] = {"target": target, "status": "unreadable (HTTP %s)" % code, "diff": []}
+            ok = False
+            continue
+        d = settings_diff(index_body(env, target).get("settings") or {}, live, skip)
+        out[idx] = {"target": target, "status": "differs" if d else "same", "diff": d}
+        ok = ok and not d
+    return {"ok": ok, "indices": out}
+
+
+def settings_problem(rec: dict) -> str | None:
+    """The one-line reason of a failed settings_check, or None."""
+    if rec.get("ok"):
+        return None
+    parts = []
+    for idx, r in sorted((rec.get("indices") or {}).items()):
+        if r["status"] == "differs":
+            parts.append("%s: %s" % (idx, ", ".join("%s is %s, the schema file gives %s" % (
+                x["setting"], json.dumps(x["live"]), "no value (the default)" if x["want"] is None
+                else json.dumps(x["want"])) for x in r["diff"][:4])))
+        elif r["status"] != "same" and r["status"] != "absent":
+            parts.append("%s: settings %s" % (idx, r["status"]))
+    return ("a loaded OS-OPT index was not created from the current schema file (D-249); load the tier again "
+            "(without --reuse-load): " + "; ".join(parts))[:1500]
 
 
 def apply_cluster_settings(env: dict) -> dict:

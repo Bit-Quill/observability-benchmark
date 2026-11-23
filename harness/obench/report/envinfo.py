@@ -597,16 +597,25 @@ def _same(a, b) -> bool:
         json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
 
 
-def template_diff(index, live, repo_root, layout) -> dict:
+def template_diff(index, live, repo_root, layout, lock=None) -> dict:
     """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
     `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
     file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
-    what the service set on its own, for the record."""
+    what the service set on its own, for the record. `lock` (the run's versions.lock.json): when the run recorded
+    another sha256 for the file than this tree's (D-248, D-251), `other_version` holds the recorded hash and the
+    differences are against this tree's file, not the one the index was created from."""
     if layout not in ("typed", "legacy"):
         return {"template": None, "layout": layout}
-    d = _rj(os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout)))
+    fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
+    d = _rj(fp)
     if not d:
         return {"template": None, "layout": layout}
+    rec = ((lock or {}).get("schema_files") or {}).get("opensearch/" + _template_name(index, layout))
+    other = None
+    if rec:
+        import hashlib
+        with open(fp, "rb") as f:
+            other = rec if hashlib.sha256(f.read()).hexdigest() != rec else None
     ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
     changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
     added = sorted(k for k in ls if k not in ts)
@@ -626,8 +635,11 @@ def template_diff(index, live, repo_root, layout) -> dict:
     for k in set(tl) | set(ll):
         if not _same(tl.get(k), ll.get(k)):
             mdiff[k] = (tl.get(k), ll.get(k))
-    return {"template": _template_name(index, layout), "layout": layout, "settings_changed": changed,
-            "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
+    out = {"template": _template_name(index, layout), "layout": layout, "settings_changed": changed,
+           "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
+    if other:
+        out["other_version"] = other
+    return out
 
 
 def _yn(v):
@@ -658,14 +670,28 @@ def domain_rows(dom: dict) -> list:
                 _yn(dom.get("auto_software_update")), _yn(dom.get("blue_green_latest_software")))]]
 
 
-def _live_index_rows(rec, repo_root, rnd=None):
+def _live_index_rows(rec, repo_root, rnd=None, lock=None):
     rows, diffs = [], {}
     for ix, d in sorted((rec.get("indices") or {}).items()):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
-        td = template_diff(ix, d, repo_root, rec.get("layout"))      # the run's layout (os_live)
+        td = template_diff(ix, d, repo_root, rec.get("layout"), lock)      # the run's layout (os_live)
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
+        if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed
+            rows.append(([escape(str(rnd))] if rnd is not None else []) + [
+                "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
+                _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
+                escape(", ".join("%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or [])) or "none"),
+                escape(str((st.get("composite") or {}).get("primary_data_format") or "n/a")),
+                len((d.get("mapping") or {}).get("properties") or {}),
+                (status_span("mismatch") + " " if td["mapping_diff"] else "") +   # the mappings did not change
+                escape("created from another version of %s (sha256 %s recorded)%s" % (
+                    td["template"], td["other_version"][:12], (": against this tree's file, " + "; ".join(
+                        ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td["settings_changed"].items()]
+                        + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
+                           list(td["mapping_diff"].items())[:5]])) if not same else ""))])
+            continue
         rows.append(([escape(str(rnd))] if rnd is not None else []) + [
             "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
             _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
@@ -696,20 +722,22 @@ def _live_raw(rec, diffs):
     for ix, d in sorted((rec.get("indices") or {}).items()):
         added = (diffs.get(ix) or {}).get("settings_added") or []
         madd = (diffs.get(ix) or {}).get("mapping_added") or []
-        out.append("<h4>%s</h4><p class=\"note\">Settings the service added: %s. Mapping parameters the service "
-                   "added: %s.</p><pre>%s</pre><pre>%s</pre>" % (
-            escape(ix), escape(", ".join(added) or "none"), escape(", ".join(madd) or "none"),
+        who = ("not in this tree's file (the index was created from another version of it)"
+               if (diffs.get(ix) or {}).get("other_version") else "the service added")
+        out.append("<h4>%s</h4><p class=\"note\">Settings %s: %s. Mapping parameters %s: %s.</p><pre>%s</pre>"
+                   "<pre>%s</pre>" % (
+            escape(ix), who, escape(", ".join(added) or "none"), who, escape(", ".join(madd) or "none"),
             escape("settings = " + json.dumps(d.get("settings") or {}, indent=1, sort_keys=True)),
             escape("mapping = " + json.dumps(d.get("mapping") or {}, indent=1, sort_keys=True))))
     return ("<details><summary><b>Live index settings and mappings</b> (as the domain returned them)</summary>"
             + "".join(out) + "</details>")
 
 
-def os_live_html(rec, repo_root) -> str:
+def os_live_html(rec, repo_root, lock=None) -> str:
     if not rec or not rec.get("domain"):
         return ('<p class="note">No live OS-OPT capture in this run%s (runs before D-120 have none).</p>'
                 % ((": " + escape(str(rec.get("error")))) if rec and rec.get("error") else ""))
-    rows, diffs = _live_index_rows(rec, repo_root)
+    rows, diffs = _live_index_rows(rec, repo_root, lock=lock)
     return (LIVE_NOTE + table(["", ""], domain_rows(rec["domain"])) + table(LIVE_HEAD, rows)
             + _live_raw(rec, diffs) + _captured(rec))
 
@@ -731,6 +759,7 @@ def _live_sig(rec):
 
 def os_live_campaign_html(infos, repo_root) -> str:
     recs = [(i["id"], os_live(i["path"])) for i in infos]
+    locks = {i["id"]: _rj(os.path.join(i["path"], "versions.lock.json"), {}) or {} for i in infos}
     have = [(rid, r) for rid, r in recs if r.get("domain")]
     if not have:
         return os_live_html({}, repo_root)
@@ -744,8 +773,8 @@ def os_live_campaign_html(infos, repo_root) -> str:
     drows += [[escape(rid), "not captured", "", ""] for rid, r in recs if not r.get("domain")]
     irows = []
     for rid, r in have:
-        irows += _live_index_rows(r, repo_root, rid)[0]
-    _, diffs = _live_index_rows(have[0][1], repo_root)
+        irows += _live_index_rows(r, repo_root, rid, lock=locks.get(rid))[0]
+    _, diffs = _live_index_rows(have[0][1], repo_root, lock=locks.get(have[0][0]))
     return (LIVE_NOTE + '<p><b>%s</b></p>' % note
             + table(["round run", "domain ARN", "service software", "AZ"], drows)
             + "<h4>Domain configuration (%s)</h4>" % escape(have[0][0]) + table(["", ""], domain_rows(have[0][1]["domain"]))
