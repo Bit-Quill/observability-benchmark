@@ -1264,7 +1264,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          're-derived offline (H-30) is shown in this report only.</p>' + (
              '<p class="note">%s%s</p>' % ((
                  'Re-rendered with this report\'s page code from the run folders: %s. Each one\'s numbers (every '
-                 'value of its report.json) are those of the report built when the run ended; "built" is that date.'
+                 'number, list and query id of its report.json) are those of the report built when the run ended; '
+                 'its texts follow this code; "built" is that date.'
                  % escape(", ".join(k for k, v in rerendered.items() if v))) if any(rerendered.values()) else "", (
                      # D-262: a round none of whose pages could be re-rendered says only that
                      "%sKept as built, because the re-rendered numbers differ: %s." % (
