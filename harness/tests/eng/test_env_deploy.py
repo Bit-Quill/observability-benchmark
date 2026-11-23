@@ -76,6 +76,28 @@ def test_ch_config_render(env):
     assert "s3cret" not in users and "password_sha256_hex" in users
 
 
+def test_ch_config_override_keys_are_what_render_writes(env):
+    """D-268: OVERRIDE_KEYS covers every element render() writes into config.d, and each key is written."""
+    import xml.etree.ElementTree as ET
+    spec = importlib.util.spec_from_file_location("ch_config", E.REPO / "infra" / "deploy" / "host" / "ch_config.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    cfg, _ = m.render(env, "ch-2", "s3cret")
+    leaves = []
+
+    def walk(el, pre):
+        kids = list(el)
+        if not kids:
+            leaves.append(pre)
+        for k in kids:
+            walk(k, (pre + "." if pre else "") + k.tag)
+    walk(ET.fromstring(cfg), "")
+    assert leaves and all(m.from_override(p) for p in leaves)
+    assert all(any(p == k or p.startswith(k + ".") for p in leaves) for k in m.OVERRIDE_KEYS)
+    assert m.from_override("openSSL.server.certificateFile") and not m.from_override("openSSL.client.cacheSessions")
+    assert not m.from_override("listen_hosts") and not m.from_override("logger.level")
+
+
 class _RawAws:
     def __init__(self, rc, err=""):
         self.rc, self.err, self.calls = rc, err, []

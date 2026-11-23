@@ -212,6 +212,15 @@ class Conductor:
             name = name.replace(".json", "-%s.json" % system)
         write_json(os.path.join(ad, name), ev)
 
+    def _setup_capture(self, step, systems, phase, env, ad) -> None:
+        """D-269: the setup readings before the first timed unit (TC-SER-02) and after TC-SER-01, outside every
+        timed execution; a failure is written into the record (setupcap.take never raises)."""
+        from . import setupcap
+        point = setupcap.point_of(step.test.id, phase)
+        if point and not step.prereq:
+            for s in systems:
+                setupcap.take(env, s, ad, point)
+
     def run_unit(self, step, system: str, unit: str) -> dict:
         env = self.lane_env("both" if system == "both" else system, step.round)
         client = client_for(self.env, step.round, system) if system != "both" else None
@@ -260,6 +269,7 @@ class Conductor:
             for s in systems:
                 for gate in self.hooks.get("before", []):
                     self._hook(gate, s, "before", env, ad, system == "both")
+            self._setup_capture(step, systems, "before", env, ad)        # D-269, read-only, never raises
             # a scaling unit (TC-SCL-01) loads its own targets inside the unit: its driver runs G-19 after that load
             for s in systems:
                 if is_ch(s) and step.test.type != "scaling":
@@ -306,6 +316,7 @@ class Conductor:
                         self._hook(gate, s, "after", env, ad, system == "both")
                     except Exception as e:  # noqa: BLE001
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
+            self._setup_capture(step, systems, "after", env, ad)         # D-269
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
                 rq.write(os.path.join(ad, "requests.parquet"), clock=clk)
             if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in SYSTEMS:
