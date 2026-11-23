@@ -149,10 +149,13 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             "masters": ident["masters"], "topology_source": "declared by the domain owner, not verified"
             if ident["external"] else "deployed by the stack", "az_id": ident["az_id"][k],
             "az_choice": "the AZ ID of the domain's subnet" if ident["external"] else None, "ch_versions": ["26.10.5.57"],
-            **(ident.get("build") or {})}                                                       # D-271
+            **(ident.get("build") or {}),                                                      # D-271
+            **(ident.get("cfg") or {})}                                                        # D-275
             for k, rid in enumerate(r["run_id"] for r in runs)}
         if ident.get("cs"):                       # D-271: the cluster settings record of each round
             doc["systems"]["os_cluster_settings"] = {r["run_id"]: ident["cs"] for r in runs}
+        if ident.get("sp"):                       # D-274: the shard placement record of each round
+            doc["systems"]["os_shard_placement"] = {r["run_id"]: ident["sp"] for r in runs}
         doc["catalog"] = CATALOG
         st = {"codec": "best_compression", "number_of_shards": "6",                      # D-230: live index settings
               **({"parquet": {"sparse_leaf": "auto"}} if ident["os_version"].startswith("3.9") else {})}
@@ -232,7 +235,10 @@ def docs() -> list:
              "masters": "none: the data nodes are cluster-manager eligible", "build": build,
              "cs": _cs("D-271", NEW_A, ABSENT)}
     mgr = dict(nomgr, mgr=True, az_id=["euw1-az3"], masters="3 x m7g.large.search dedicated cluster managers",
-               build=dict(build, os_build_date="2026-01-02T00:00:00Z"), cs=_cs("D-271", NEW_B, ABSENT[:1]))
+               build=dict(build, os_build_date="2026-01-02T00:00:00Z"), cs=_cs("D-271", NEW_B, ABSENT[:1]),
+               # D-274, D-275: a placement record (its line) and the domain configuration as an external domain gives it
+               sp={"line": "logs 2/2/2, spans 2/2/2, balanced; total_shards_per_node not set"},
+               cfg={"domain_config": "version OpenSearch 3.9", "domain_config_source": "declared by the owner, not verified"})
     sf = {"run": "stk1-flv-s-os39-mgr-a", "round": 1, "query": "Q4", "system": "os", "test": "TC-SER-01", "failed": 5,
           "total": 5, "kinds": {"timeout": 5}, "http": [], "reasons": ["no answer within 60 s (client read timeout)"],
           "probe": "83,031 ms"}
@@ -311,6 +317,9 @@ def trim(doc: dict) -> dict:
                     "os_identity": (doc.get("systems") or {}).get("os_identity") or {},
                     **({"os_cluster_settings": doc["systems"]["os_cluster_settings"]}          # D-271
                        if (doc.get("systems") or {}).get("os_cluster_settings") else {}),
+                    **({"os_shard_placement": {rid: pick(v or {}, ["line"]) for rid, v in             # D-274
+                                               doc["systems"]["os_shard_placement"].items()}}
+                       if (doc.get("systems") or {}).get("os_shard_placement") else {}),
                     "os_live": {rid: {"captured_at": v.get("captured_at"), "indices": {
                         n: pick(x, ["settings"]) for n, x in (v.get("indices") or {}).items()}}
                         for rid, v in ((doc.get("systems") or {}).get("os_live") or {}).items()}},

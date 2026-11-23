@@ -246,7 +246,7 @@ def test_the_setup_block_the_concise_line_and_the_comparison_row(tmp_path):
     rec = shardplacement.run_record(str(run))
     h = shardplacement.html({"r1": rec, "old": None}, derived={"old": "primaries per data node 2/2/2 (setup "
                                                                        "readings, D-269)"})
-    assert 'id="setup-shard-placement"' in h and "4/1/1" in h and "total_shards_per_node set to 2; after it 2/2/2" in h
+    assert 'id="setup-shard-placement"' in h and "4/1/1 (uneven)" in h and "set to 2; after it 2/2/2" in h
     assert "2 to 2 shards and 20 to 20 documents per data node over 1 samples" in h
     assert "not recorded; primaries per data node 2/2/2" in h
     doc = {"runs": [{"run_id": "r1"}, {"run_id": "old"}], "systems": {"os_shard_placement": {"r1": rec}}}
@@ -272,7 +272,7 @@ def test_the_live_index_section_names_the_setting_as_the_checks():
 
 
 # ------------------------------------------------------------------------------------------------ D-275
-DS = {"ARN": "arn:aws:es:eu-west-1:123456789012:domain/obench-p1eu1sa1", "DomainName": "obench-p1eu1sa1",
+DS = {"ARN": "arn:aws:es:eu-west-1:123456789012:domain/obench-t1eu1sa1", "DomainName": "obench-t1eu1sa1",
       "EngineVersion": "OpenSearch_3.9", "EngineMode": "OPTIMIZED", "UseCase": "OBSERVABILITY",
       "ServiceSoftwareOptions": {"CurrentVersion": "OpenSearch_3_9_R20261120"},
       "ClusterConfig": {"InstanceType": "or2.4xlarge.search", "InstanceCount": 3, "DedicatedMasterEnabled": True,
@@ -282,7 +282,7 @@ DS = {"ARN": "arn:aws:es:eu-west-1:123456789012:domain/obench-p1eu1sa1", "Domain
       "EncryptionAtRestOptions": {"Enabled": True}, "NodeToNodeEncryptionOptions": {"Enabled": True},
       "DomainEndpointOptions": {"EnforceHTTPS": True, "TLSSecurityPolicy": "Policy-Min-TLS-1-2-PFS-2023-10"},
       "SoftwareUpdateOptions": {"AutoSoftwareUpdateEnabled": False}}
-TEXT = ("arn:aws:es:eu-west-1:123456789012:domain/obench-p1eu1sa1; OpenSearch_3.9, engine mode OPTIMIZED, use case "
+TEXT = ("arn:aws:es:eu-west-1:123456789012:domain/obench-t1eu1sa1; OpenSearch_3.9, engine mode OPTIMIZED, use case "
         "OBSERVABILITY, service software OpenSearch_3_9_R20261120; 3 x or2.4xlarge.search data nodes, 3 x "
         "m7g.large.search dedicated cluster managers, zone awareness off; gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per "
         "data node; node-to-node encryption on, encryption at rest on, HTTPS enforced on, TLS policy "
@@ -303,7 +303,7 @@ def test_the_identity_takes_g01_then_the_deploy_then_the_capture(tmp_path):
     from obench.qualify import osinfo
     run = tmp_path / "run"
     (run / "compat").mkdir(parents=True)
-    o = {"domain": "obench-p1eu1sa1", "instance_type": "or2.4xlarge.search", "count": 3}
+    o = {"domain": "obench-t1eu1sa1", "instance_type": "or2.4xlarge.search", "count": 3}
     assert osident.identity(str(run), {"os": o})["domain_config"] is None
     ing = run / "r1-TC-ING-01-os" / "a1"
     ing.mkdir(parents=True)
@@ -332,7 +332,7 @@ def test_the_deploy_records_the_configuration_once_the_domain_is_ready(monkeypat
                 return {"DomainStatus": dict(DS, Processing=False, Endpoints={"vpc": "vpc-x.example.test"})}
             return {"Reservations": []}
     monkeypatch.setattr(E, "s3_json", lambda *a, **k: None)
-    env = {"os": {"domain": "obench-p1eu1sa1", "count": 3}, "run_id": "r", "topology": "headline-v2-euw1",
+    env = {"os": {"domain": "obench-t1eu1sa1", "count": 3}, "run_id": "r", "topology": "headline-v2-euw1",
            "ttl": "2027-01-20T00:00:00Z", "created": "2026-11-23T00:00:00Z",
            "resources": {"instances": []}, "ch": {"hosts": [], "count": 3}, "clients": [], "bucket": "b"}
     out = E.status(env, A())
@@ -423,8 +423,8 @@ def test_the_engine_deploys_the_pinned_engine_version(tmp_path):
     s.py = lambda: "/h/venv/bin/python"
     s.stack_subnet = lambda k, r: "subnet-1"
     s.os_external = lambda: Engine.os_external(s)
-    cmd = Engine.deploy_cmd(s, "a", "p1eu1sa1", str(tmp_path / "env.json"))
+    cmd = Engine.deploy_cmd(s, "a", "t1eu1sa1", str(tmp_path / "env.json"))
     assert "--os-version OpenSearch_3.9 " in cmd and "--region eu-west-1" in cmd and "--topology headline-v2-euw1" in cmd
     s.spec.doc["pins"].pop("os_engine_version")
-    assert "--os-version" not in Engine.deploy_cmd(s, "a", "p1eu1sa1", str(tmp_path / "env.json"))
+    assert "--os-version" not in Engine.deploy_cmd(s, "a", "t1eu1sa1", str(tmp_path / "env.json"))
     assert os.path.basename(__file__).startswith("test_d273")
