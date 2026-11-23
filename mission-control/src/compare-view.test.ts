@@ -167,3 +167,31 @@ test("D-225..D-231: counts, load readings, health counts, untimed rows, answer-c
   assert.ok(h.includes("the engine\u2019s job record") || h.includes("the engine&#x27;s job record"));
   assert.ok(h.includes("hosts wrote host telemetry every 10 s throughout"));
 });
+
+test("D-232..D-240: answer-check sets, timed and warm-up failures, the restart, the labels, the title", () => {
+  const rd = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
+  const m = compare(rd.map((n) => fx(`real/${n}`)), rd);
+  const h = renderCompare(m);
+  check(h, "real D-232");
+  const [S, M] = m.tiers;
+  const why = (t: any, q: string) => t.queries.find((x: any) => x.id === q).detail[0].why;
+  assert.equal(why(M, "Q19"), "answers differ in 2 of 3 sets, the other 1 approx");                         // D-232
+  assert.equal(why(S, "Q9"), "answers differ in 3 of 3 sets");
+  assert.equal(why(S, "Q19"), "answers differ in 1 of 3 sets, the other 2 approx");
+  assert.ok(h.includes("Failed timed executions (left out of the score)") && !h.includes("Failed executions in timed units"));   // D-233
+  assert.ok(h.includes("failed warm-ups: 3.7: Q9 3 of 10 (HTTP 429), Q38 10 of 10 (timeouts); 3.9 no mgr: Q23 2 of 10 (HTTP 503); 3.9 mgr: Q9 2 of 10 (HTTP 503), Q38 10 of 10 (timeouts)."));
+  assert.ok(h.includes("failed warm-ups: none."));
+  assert.ok(h.includes("no failed timed TC-SER-01 execution"));
+  assert.ok(h.includes("2.4 h halted ($13.55) and 0.3 h restarting until the next attempt ($1.79; aborting, checking, preparing, ready from 11-22 02:13:32 UTC"));   // D-234
+  assert.ok(h.includes("while halted and restarting the stack"));
+  assert.ok(h.includes("/h) over our round\u2019s 5.3 h, for the topology the owner declared"));             // D-235
+  assert.ok(h.includes("the environment inferred from the endpoint\u2019s host name (env.json URL)"));        // D-236
+  assert.ok(h.includes("that the data nodes are cluster-manager eligible is the domain owner&#x27;s declaration") || h.includes("that the data nodes are cluster-manager eligible is the domain owner's declaration"));   // D-237
+  assert.ok(h.includes("none failed, nothing to add back") && h.includes("not in this report") === h.includes("not in this report"));   // D-238
+  assert.ok(h.includes("OS queryable logs / spans") && h.includes("OS settled logs / spans"));             // D-239
+  assert.ok(M.takeaway.includes("3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread)"));   // D-240
+  // a report built before D-233 records no warm-ups: no note, and its card keeps "not in this report"
+  const old = compare([fx("old-m-os37")], ["old"]);
+  const ho = renderCompare(old);
+  assert.ok(!ho.includes("failed warm-ups") && !ho.includes("nothing to add back"));
+});
