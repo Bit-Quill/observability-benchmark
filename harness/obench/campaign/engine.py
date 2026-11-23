@@ -41,7 +41,7 @@ from pathlib import Path
 
 from .spec import HISTORICAL, STACK_KINDS, load_bindings, load_spec
 
-STACK_VCPU = {"headline": 112, "headline-v2": 112, "headline-v2-extos": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
+STACK_VCPU = {"headline": 112, "headline-v2": 112, "headline-v2-extos": 112, "headline-v2-euw1": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
@@ -412,6 +412,9 @@ class Engine:
                 sso["CurrentVersion"] != exp["os_service_software"]:
             problems.append("G-01: ServiceSoftwareVersion %s, not %s" % (sso["CurrentVersion"],
                                                                          exp["os_service_software"]))
+        ev = exp.get("os_engine_version")                     # D-276: the spec's engine version of our own domain
+        if ev and ds.get("EngineVersion") and ds["EngineVersion"] != ev:
+            problems.append("G-01: EngineVersion %s, not %s" % (ds["EngineVersion"], ev))
         if exp.get("types", {}).get("os") and cc.get("InstanceType") and cc["InstanceType"] != exp["types"]["os"]:
             problems.append("domain type %s" % cc.get("InstanceType"))
         sub_az = None
@@ -1057,6 +1060,9 @@ class Engine:
                                      **({"az_choice": self.spec.doc["pins"]["az_choice"]}
                                         if (self.spec.doc.get("pins") or {}).get("az_choice") else {})}, indent=1))
             chv += "--os-external %s " % p
+        elif (self.spec.doc.get("pins") or {}).get("os_engine_version"):
+            # D-276: the spec's engine version for the stack's own domain (else obench.env's default, targets.yaml)
+            chv += "--os-version %s " % self.spec.doc["pins"]["os_engine_version"]
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
                 "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],

@@ -679,23 +679,40 @@ def block_html(doc: dict) -> str:
     return "".join(out)
 
 
-def section_html(docs: list, cluster: dict | None = None) -> str:
+def derived_primaries(doc: dict) -> str | None:
+    """What a run before D-274 recorded of its placement: the primaries per data node of its setup readings (D-269)
+    or the count derived from its node stats, as the OpenSearch rows give them; None when it has neither."""
+    pr = ((doc.get("values") or {}).get("os") or {}).get("primaries") or {}
+    per = pr.get("per_node") or []
+    if not per:
+        return None
+    txt = "/".join("n/a" if x is None else str(x) for x in per)
+    return ("primaries per data node %s (setup readings, D-269)" % txt if pr.get("source") == "capture" else
+            "primaries per data node %s, derived from each node's document count (see the OpenSearch rows)" % txt)
+
+
+def section_html(docs: list, cluster: dict | None = None, placement: dict | None = None) -> str:
     """The appendix; `cluster` ({run: clustersettings.run_record}) adds the OpenSearch cluster settings block (D-271)
     before the per-run blocks: the tracked settings per round, as G-14 read them before every unit and as the setup
-    readings took them at the start and end of the timed pass."""
-    from . import clustersettings
+    readings took them at the start and end of the timed pass; `placement` ({run: shardplacement.run_record}) the
+    shard placement block (D-274) after it."""
+    from . import clustersettings, shardplacement
     cs = clustersettings.html(cluster, title='<h3 id="setup-cluster-settings">OpenSearch cluster settings</h3>') \
         if cluster else ""
-    return NOTE + cs + "".join(block_html(d) for d in docs)
+    sp = shardplacement.html(placement, derived={d["run"]: derived_primaries(d) for d in docs}) \
+        if placement is not None else ""
+    return NOTE + cs + sp + "".join(block_html(d) for d in docs)
 
 
 def run_section(run_path, repo_root) -> tuple:
-    from . import clustersettings
+    from . import clustersettings, shardplacement
     d = collect(run_path, repo_root)
-    return section_html([d], {d["run"]: clustersettings.run_record(run_path)}), d
+    return section_html([d], {d["run"]: clustersettings.run_record(run_path)},
+                        {d["run"]: shardplacement.run_record(run_path)}), d
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
-    from . import clustersettings
+    from . import clustersettings, shardplacement
     docs = [collect(p, repo_root) for p in run_paths]
-    return section_html(docs, {d["run"]: clustersettings.run_record(p) for d, p in zip(docs, run_paths)}), docs
+    return section_html(docs, {d["run"]: clustersettings.run_record(p) for d, p in zip(docs, run_paths)},
+                        {d["run"]: shardplacement.run_record(p) for d, p in zip(docs, run_paths)}), docs

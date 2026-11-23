@@ -120,8 +120,9 @@ campaign plan --spec campaigns/<spec>.yaml` (from `harness/`) prints them withou
 steps every job through its phases ([design.md](design.md) section 9) and writes `www/campaign-status.json`.
 
 **Target versions.** A spec pins the ClickHouse release (`pins.ch_tag`, deployed by the engine) and the OpenSearch
-service-software build (`pins.os_service_software`, checked by G-01); defaults for everything else are in
-`infra/deploy/targets.yaml`. `$PY -m obench.cli targets --profile P` (read-only) prints the defaults and pins next to
+service-software build (`pins.os_service_software`, checked by G-01); `pins.os_engine_version` (D-276) sets the engine
+version of the stack's own domain (the deploy's `--os-version`; the engine's guard checks the domain's
+`EngineVersion`); defaults for everything else are in `infra/deploy/targets.yaml`. `$PY -m obench.cli targets --profile P` (read-only) prints the defaults and pins next to
 the newest ClickHouse release, the OpenSearch versions offered and each domain's build; [design.md](design.md)
 section 4 gives the procedure for moving a pin.
 
@@ -866,7 +867,9 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   #
 - **Tier M pre-built bodies must match the tree's document code.** The loader refuses any bodies whose `code` hash
   (osdocs.py, placement.py, prebuilt.py, osmapping.py and both layouts' index bodies) differs from the tree's.
   `campaigns/p0-m-v2.yaml` pins the typed bodies `build-datasets.sh` built with tier M v5 (`datasets/v5/M/42/os-bulk`,
-  D-167); `campaigns/full-m-v1.yaml` still pins v3 bodies of retired layouts. After a change to the document code,
+  D-167), which D-266 and D-273 made stale; `campaigns/p1-os39.yaml` pins the bodies built for them
+  (`datasets/v5/M/42/os-bulk-d273`); `campaigns/full-m-v1.yaml` still pins v3 bodies of retired layouts. After a
+  change to the document code,
   rebuild them before a tier M round loads with them (the `sweep-pb` loader setting). On a host with the tier M Parquet files (the builder, or a
   client with `datasets.M` in its env):
 

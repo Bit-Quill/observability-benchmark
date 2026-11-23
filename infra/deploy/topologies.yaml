@@ -105,6 +105,29 @@ headline-v2-extos:
   # eu-west-1 on-demand list prices; os_node and os_master are the list prices of the declared node types, for the
   # report's cost columns only (the external domain is not billed to this account)
   prices: {os_node: 1.793, os_master: 0.151, ch_node: 1.0547, client: 1.2403}
+headline-v2-euw1:
+  description: >-
+    headline-v2 in eu-west-1 (D-276): the same OpenSearch domain of the stack's own (3 data nodes, 3 dedicated cluster
+    managers, gp3 1,000 GiB / 9,000 IOPS / 1,000 MiB/s, 0 replicas), ClickHouse nodes and load clients, at eu-west-1
+    on-demand list prices
+  os:
+    instance_type: or2.4xlarge.search
+    count: 3
+    masters: {instance_type: m7g.large.search, count: 3}
+    ebs: {gb: 1000, iops: 9000, throughput: 1000}
+    replicas: 0
+  ch:
+    instance_type: r8g.4xlarge
+    count: 3
+    root_gb: 30
+    data: {gb: 1000, iops: 9000, throughput: 1000}
+  clients:
+    instance_type: c7g.8xlarge
+    count: 2
+    root_gb: 400
+  loader: {os_procs: 24, ch_procs: 6}
+  # eu-west-1 on-demand list prices, as headline-v2-extos
+  prices: {os_node: 1.793, os_master: 0.151, ch_node: 1.0547, client: 1.2403}
 exp:
   description: small stack for load experiments (bulk latency, translog, snapshot and backup checks) on tier S
   os:
