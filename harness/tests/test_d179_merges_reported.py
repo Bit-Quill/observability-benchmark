@@ -235,9 +235,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-256, D-260 and D-263 the readings note and column, "not recorded" and the hot latency card and row (before them:
 # 330bc7614056... and c0652ce18331..., D-248's index files)
 # D-265 added its decision entry and D-226's amendment note (before it: b342dc61377c... and 5fa7ee8c4d01..., D-256,
-# D-260 and D-263)
-PRE_D179 = {"clean": "3800b38ea39d1a4cddd0c0e5e349b5f244773846c081b52025d79a805b92381e",   # D-265
-            "invalid-without-records": "b8418c89f7faa3b3eb74f33c6366811efe1d71687f8066f3dc92b8c1fbea6e64"}
+# D-260 and D-263); D-266 the spans index file, its description and the D-132 and D-248 marks (before it:
+# 3800b38ea39d... and b8418c89f7fa..., D-265)
+PRE_D179 = {"clean": "43571cbe9ebce05817b0be9b2a4f85e7d8c7d9fc2c842f4fb7dadf24c24141c9",   # D-266
+            "invalid-without-records": "3295a4a1ad1001b6f45e7834f28d694cf291f930caeea433ba4e9b5850294b35"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
