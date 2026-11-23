@@ -462,6 +462,7 @@
      {
       "attempt": 1,
       "end": "2026-01-01T23:49:30Z",
+      "end_record": "the conductor's halt record",
       "halted_h": 2.7181,
       "halted_usd": 31.2038,
       "next_start": "2026-01-02T02:32:35Z",
