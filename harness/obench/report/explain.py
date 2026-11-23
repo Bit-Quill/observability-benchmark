@@ -172,6 +172,12 @@ def as_run(wa: dict, ran: dict | None) -> dict:
     return dict(wa, queries=qs)
 
 
+def as_run_ppl(text: str, ran: str | None) -> str:
+    """D-250, as as_run: one PPL text in the distinct-count form of `ran`, the text the run sent (ran_texts)."""
+    m = EARLIER.search(ran or "")
+    return APPROX.sub(m.group(1) + "(", text) if text and m and not APPROX.search(ran) else text
+
+
 def appendix_for(wa: dict, timed, ran: dict | None = None) -> dict:
     """D-180: the appendix records as a report shows them: an unscored catalog query that the report's runs did not
     time or validate (`timed`: query ids) is left out, its record and its id in every test's query list, so the report

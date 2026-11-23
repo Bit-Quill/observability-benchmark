@@ -149,6 +149,17 @@ def test_a_failed_query_left_out_for_another_reason_says_which():
         "Not kept by the answer gate, and an execution failed as well (listed below): Q9.")
 
 
+def test_a_re_rendered_round_page_shows_the_ppl_text_the_run_sent():
+    # D-262 with D-250: a round page rendered again with later code shows each PPL text in the form the run sent it
+    from obench.report import explain
+    ran = "source=obench-logs-r1 | stats dc(resource.attributes.`k8s.pod.name`) as pods"
+    now = "source = ${os_logs} | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods"
+    assert explain.as_run_ppl(now, ran) == "source = ${os_logs} | stats dc(resource.attributes.`k8s.pod.name`) as pods"
+    assert explain.as_run_ppl(now, "x | stats distinct_count(y)").count("distinct_count(") == 1
+    assert explain.as_run_ppl(now, now) == now and explain.as_run_ppl(now, None) == now
+    assert explain.as_run_ppl("", ran) == ""
+
+
 # ------------------------------------------------------------------ D-259
 def test_the_title_names_the_campaigns_per_test():
     def t(*fails):
