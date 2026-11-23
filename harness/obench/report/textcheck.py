@@ -7,6 +7,13 @@ whose text changed since the round ran would be scored on measurements of anothe
 compared with the current template rendered with the same literals; the OS-OPT index names (`${os_logs}`, ...) are not
 among the recorded literals and match any text. Blanks are not significant. A query with a recorded text that differs
 is reported as changed and left out of that round's scores, with the systems whose text changed.
+
+A catalog change that a decision records as a revision of the text (REVISIONS) keeps the earlier form valid for the
+rounds that ran it: D-250 wrote the PPL distinct counts `distinct_count_approx(x)`, which were `dc(x)` or
+`distinct_count(x)` before, so a round that sent the earlier form keeps its own measurements of its own text (its report
+shows that text, explain.as_run). The rounds of one report must not pool the two forms: `form` tells which one a
+recorded text is, and the campaign report leaves out a query whose rounds ran different forms
+(obench.report.campaign).
 """
 from __future__ import annotations
 
@@ -15,6 +22,29 @@ import re
 from ..render import PLACEHOLDER
 
 _MARK = "\x01%d\x01"
+# (decision, the side of the recorded texts, pattern of the current form, the earlier forms): a recorded text that
+# matches the template with an earlier form in place of the current one is the query as it ran before the decision
+REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count(")),)
+
+
+def _old_rx(old: str):
+    return re.compile(r"\b" + re.escape(old))
+
+
+def form(recorded: str, side: str = "os") -> str | None:
+    """The revision whose earlier form a recorded text of that side uses ("D-250"), or None (the current form or no
+    revision)."""
+    t = str(recorded or "")
+    for dec, sd, cur, olds in REVISIONS:
+        if sd == side and not cur.search(t) and any(_old_rx(o).search(t) for o in olds):
+            return dec
+    return None
+
+
+def touched(recorded: str, side: str = "os") -> bool:
+    """A recorded text of that side in the current or an earlier form of a revision."""
+    t = str(recorded or "")
+    return any(sd == side and (cur.search(t) or form(t, side)) for _dec, sd, cur, _o in REVISIONS)
 
 
 def _norm(s: str) -> str:
@@ -62,9 +92,48 @@ def changed(cat, validation: dict | None) -> dict:
             if side not in texts:
                 continue
             tpl = q.text(system, lang)
-            if tpl is None or not matches(tpl, q.macros, lit, texts[side]):
+            ok = tpl is not None and (matches(tpl, q.macros, lit, texts[side]) or any(
+                sd == side and cur.search(tpl) and matches(cur.sub(old, tpl), q.macros, lit, texts[side])
+                for _, sd, cur, olds in REVISIONS for old in olds))
+            if not ok:
                 diff.append({"os": "OS-OPT", "ch": "CH exporter", "cs": "ClickHouse (ClickStack)"}[system])
         if diff:
             out[qid] = ("query text changed since the round ran (%s): its measurements are of the earlier text"
                         % ", ".join(diff))
     return out
+
+
+def run_forms(run_path: str) -> dict:
+    """{qid: {form}} over every TC-VAL-01 entry the run recorded (latest attempt of each unit; every comparison):
+    form() of the PPL text, "current" for the current form. Only queries that a revision touches are listed."""
+    import glob
+    import json
+    import os
+    out = {}
+    for u in sorted(glob.glob(os.path.join(run_path, "r*-TC-VAL-01-*"))):
+        atts = sorted(glob.glob(os.path.join(u, "a*")), key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
+        if not atts:
+            continue
+        try:
+            with open(os.path.join(atts[-1], "validation.json"), encoding="utf-8") as f:
+                v = json.load(f)
+        except (OSError, ValueError):
+            continue
+        groups = [v.get("entries") or []] + [(x or {}).get("entries") or [] for x in (v.get("systems") or {}).values()]
+        for es in groups:
+            for e in es:
+                t = (e.get("texts") or {}).get("os")
+                if t and touched(t):
+                    out.setdefault(e.get("qid"), set()).add(form(t) or "current")
+    return out
+
+
+def mixed(runs_forms: list) -> dict:
+    """{qid: reason} of the queries whose texts across the given runs (run_forms of each) use more than one form."""
+    seen = {}
+    for rf in runs_forms:
+        for q, fs in (rf or {}).items():
+            seen.setdefault(q, set()).update(fs)
+    return {q: "the rounds ran different PPL texts (%s): not pooled" % ", ".join(
+        "dc / distinct_count before D-250" if f == "D-250" else "distinct_count_approx" for f in sorted(fs, key=str))
+        for q, fs in sorted(seen.items()) if len(fs) > 1}

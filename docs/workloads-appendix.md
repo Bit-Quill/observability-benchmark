@@ -1455,7 +1455,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(resource.attributes.`k8s.pod.name`) as pods
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods
 ```
 
 ClickHouse SQL:
@@ -1471,7 +1471,7 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(resource.attributes.`k8s.pod.name`) as pods
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1621,7 +1621,7 @@ OS-OPT columns, in response order: `n`, `p50`, `p95`, `p99`, `service_name`, `sp
 | Selectivity | high |
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name"], "metrics": {"traces": "distinct"}}` |
-| Translation | verified (probe none (not probed; distinct_count form of S8 and L3)) |
+| Translation | provisional (probe none (not probed; distinct_count form of S8 and L3)) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
@@ -1639,7 +1639,7 @@ PPL:
 ```
 source=${os_spans}
 | where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(trace_id) as traces by service_name
+| stats distinct_count_approx(trace_id) as traces by service_name
 | sort service_name
 ```
 
@@ -1665,7 +1665,7 @@ PPL sent to OS-OPT:
 ```
 source=obench-spans-r1
 | where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(trace_id) as traces by service_name
+| stats distinct_count_approx(trace_id) as traces by service_name
 | sort service_name
 ```
 
@@ -1694,19 +1694,7 @@ FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-0
 GROUP BY service_name ORDER BY service_name
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 19 rows; columns `service_name` (string), `traces` (integer)
-
-| service_name | traces |
-|---|---|
-| accounting | 66 |
-| ad | 138 |
-| cart | 419 |
-
-OS-OPT columns, in response order: `traces`, `service_name`; rows not shown because the check was `approx`, not an exact match.
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -1841,7 +1829,7 @@ PPL:
 ```
 source=${os_logs}
 | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
 | sort `resource.attributes.service.name`
 ```
 
@@ -1870,7 +1858,7 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where severity.number >= 17 and `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00'
-| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count_approx(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
 | sort `resource.attributes.service.name`
 ```
 
@@ -1939,7 +1927,7 @@ PPL:
 ```
 source=${os_spans}
 | where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
+| stats distinct_count_approx(trace_id) as traces by span(timestamp, 1d) as day
 | sort day
 ```
 
@@ -1958,7 +1946,7 @@ PPL sent to OS-OPT:
 ```
 source=obench-spans-r1
 | where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
+| stats distinct_count_approx(trace_id) as traces by span(timestamp, 1d) as day
 | sort day
 ```
 
@@ -1980,19 +1968,7 @@ FROM otel_spans WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-0
 GROUP BY day ORDER BY day
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 7 rows; columns `day` (string), `traces` (integer)
-
-| day | traces |
-|---|---|
-| 2026-01-01 00:00:00 | 218665 |
-| 2026-01-02 00:00:00 | 218664 |
-| 2026-01-03 00:00:00 | 218664 |
-
-OS-OPT columns, in response order: `traces`, `day`; rows not shown because the check was `approx`, not an exact match.
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -3459,7 +3435,7 @@ source=${os_logs}
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
         and span_attributes.`http.route` = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count(l.traceId) as traces by `l.resource.attributes.service.name`
+| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count_approx(l.traceId) as traces by `l.resource.attributes.service.name`
 | sort - error_logs, `l.resource.attributes.service.name`
 ```
 
@@ -3486,7 +3462,7 @@ source=obench-logs-r1
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=obench-spans-r1 | where service_name = 'frontend' and span_kind = 'Server'
         and span_attributes.`http.route` = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
-| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count(l.traceId) as traces by `l.resource.attributes.service.name`
+| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count_approx(l.traceId) as traces by `l.resource.attributes.service.name`
 | sort - error_logs, `l.resource.attributes.service.name`
 ```
 
