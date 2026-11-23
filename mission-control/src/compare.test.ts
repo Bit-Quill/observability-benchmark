@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compare, compareFromHash, hashWithCompare, pageHtml, reason, uniqueNames } from "./compare.ts";
+import { compare, compareFromHash, hashWithCompare, pageHtml, reason, takeaway, uniqueNames } from "./compare.ts";
 
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
@@ -80,4 +80,20 @@ test("the selection is kept in the URL hash beside the campaign", () => {
   assert.deepEqual(compareFromHash(h), ["d1-a", "d2-b"]);
   assert.deepEqual(compareFromHash("#cmp=ok,Bad_id,../x"), ["ok"]);
   assert.deepEqual(uniqueNames(["a", "a", "b"]), ["a", "a (2)", "b"]);
+});
+
+test("D-253: a direct interval with 1 and a normalised one without says both, as compare.py (test_d253_pair_title.py)", () => {
+  const runs = ["OS 3.7", "OS 3.9, no dedicated managers", "OS 3.9, dedicated managers"].map((label) => ({ label, failures: [] }));
+  const t: any = { tier: "S", ch_name: "ClickStack", runs, view_pairs: [[1, 0], [2, 0], [2, 1]], pairs: [
+    { x: 1, y: 0, os: 1.0335, os_lo: 1.0063, os_hi: 1.0616, normalised: 1.0362, normalised_lo: 0.9960, normalised_hi: 1.0781 },
+    { x: 2, y: 0, os: 0.5, os_lo: 0.48, os_hi: 0.52, normalised: 0.5, normalised_lo: 0.49, normalised_hi: 0.51 },
+    { x: 2, y: 1, os: 1.018, os_lo: 0.9921, os_hi: 1.0444, normalised: 1.059, normalised_lo: 1.0271, normalised_hi: 1.0934 }] };
+  assert.equal(takeaway(t), "On tier S, OS 3.9, no dedicated managers is 3% slower than OS 3.7 (direct; normalised by ClickStack the same "
+    + "within spread); OS 3.9, dedicated managers is 2.0\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is the "
+    + "same within measurement spread as OS 3.9, no dedicated managers (95% CI 0.992-1.044; normalised by "
+    + "ClickStack 6% slower, 95% CI 1.027-1.093)");
+  t.pairs[2] = { ...t.pairs[2], normalised: 0.8, normalised_lo: 0.7, normalised_hi: 0.9 };
+  assert.ok(takeaway(t).endsWith(" (95% CI 0.992-1.044; normalised by ClickStack 1.2\u00d7 faster, 95% CI 0.700-0.900)"));
+  t.pairs[2] = { ...t.pairs[2], normalised_lo: null, normalised_hi: null };
+  assert.ok(takeaway(t).endsWith(" (95% CI 0.992-1.044)"));
 });
