@@ -99,10 +99,11 @@ def line(rec) -> str:
 def _load_text(ld) -> str:
     if not ld:
         return NR
-    return "%s to %s shards and %s to %s documents per data node over %d samples%s" % (
+    n = ld.get("samples") or 0
+    return "%s to %s shards and %s to %s documents per data node over %d sample%s%s" % (
         ld.get("shards_min"), ld.get("shards_max"), "{:,}".format(ld["docs_min"]) if ld.get("docs_min") is not None
-        else "n/a", "{:,}".format(ld["docs_max"]) if ld.get("docs_max") is not None else "n/a", ld.get("samples") or 0,
-        (", %d uneven" % ld["uneven_samples"]) if ld.get("uneven_samples") else "")
+        else "n/a", "{:,}".format(ld["docs_max"]) if ld.get("docs_max") is not None else "n/a", n,
+        "" if n == 1 else "s", (", %d uneven" % ld["uneven_samples"]) if ld.get("uneven_samples") else "")
 
 
 def rows(rec, derived: str | None = None) -> list:
