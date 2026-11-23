@@ -247,7 +247,7 @@ function provenance(e: Doc, h: Doc): Doc {
 
 const IDENT_KEYS = ["system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
   "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
-  "nodes_read", "health"];   // D-205, D-219
+  "nodes_read", "health", "os_build", "os_build_date", "os_lucene_version"];   // D-205, D-219, D-271
 
 function identities(doc: Doc): Doc[] {
   const sysd = doc.systems || {};
@@ -313,7 +313,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
-    failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp),
+    failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp), cluster_settings: clusterSettings(doc),
     missing,
   };
 }
@@ -510,6 +510,40 @@ function indexDiff(runs: Doc[]): Doc[] {
       const vals = runs.map((r) => ((r.setup.index_settings[k] || {})[key]) ?? null);
       if (new Set(vals.map((v) => JSON.stringify(v))).size > 1) out.push({ index: k, key, values: vals });
     }
+  }
+  return out;
+}
+
+// D-271: as compare.py cluster_settings(), cluster_settings_diff() and obench.report.clustersettings cell()
+const CS_ALWAYS = ["search.concurrent.max_slice_count", "analytics.query.distributed.qtf.min_saved_bytes", "analytics.query.distributed_engine"];
+function pyJson(v: any): string {          // json.dumps(v, sort_keys=True)
+  if (v === null || v === undefined) return "null";
+  if (Array.isArray(v)) return "[" + v.map(pyJson).join(", ") + "]";
+  if (isObj(v)) return "{" + sortStr(Object.keys(v)).map((k) => JSON.stringify(k) + ": " + pyJson(v[k])).join(", ") + "}";
+  return JSON.stringify(v);
+}
+function clusterSettings(doc: Doc): Doc | null {
+  const rid = (doc.runs || [])[0]?.run_id;
+  const all = isObj(doc.systems) && isObj(doc.systems.os_cluster_settings) ? doc.systems.os_cluster_settings : {};
+  const rec = isObj(all[rid]) ? all[rid] : {};
+  return Object.keys(rec).length ? rec : null;
+}
+export function csCell(rec: any, key: string): string {
+  if (!isObj(rec)) return "not recorded";
+  const s = (isObj(rec.settings) ? rec.settings : {})[key];
+  if (isObj(s) && s.absent) return "absent in this build";
+  if (isObj(s)) return `${typeof s.value === "string" ? s.value : pyJson(s.value)} (${pyStr(s.source)})`;
+  if (rec.recorded_by === "D-271") return "absent in this build";
+  return "not recorded";
+}
+function clusterSettingsDiff(runs: Doc[]): Doc[] {
+  const st = (r: Doc) => (isObj(r.cluster_settings) && isObj(r.cluster_settings.settings) ? r.cluster_settings.settings : {});
+  const keys = sortStr([...new Set(runs.flatMap((r) => Object.keys(st(r))))].filter((k) => !CS_ALWAYS.includes(k)));
+  const out: Doc[] = [];
+  for (const k of [...CS_ALWAYS, ...keys]) {
+    const vals = runs.map((r) => csCell(r.cluster_settings, k));
+    const differs = new Set(vals).size > 1;
+    if (differs || CS_ALWAYS.includes(k)) out.push({ key: k, values: vals, differs });
   }
   return out;
 }
@@ -773,7 +807,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
     r.untimed = r.excluded.map((e: Doc) => e.qid).filter((q: string) => !r.timed.includes(q));
   });
   const out: Doc = {
-    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns, index_settings_diff: indexDiff(runs),
+    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns, index_settings_diff: indexDiff(runs), cluster_settings_diff: clusterSettingsDiff(runs),
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
     ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };

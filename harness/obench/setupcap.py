@@ -7,7 +7,9 @@ TC-SER-01 (after its last execution). On OS-OPT:
 
 - `/<index>/_settings?include_defaults=true&flat_settings=true` of the round's logs and spans indexes, and
   `/_cluster/settings?include_defaults=true&flat_settings=true`, each kept only for the keys naming `auto_force_merge`
-  or `merge` (the effective auto force merge and merge policy settings);
+  or `merge` (the effective auto force merge and merge policy settings); of the cluster's answer also, D-271, the
+  effective value and source of every key of obench.qualify.hooks.G14_TRACKED (`tracked`) and the entries it lacks
+  (`absent`), as G-14 records them before every unit;
 - `/_cat/shards/<indexes>?format=json&h=index,shard,prirep,state,docs,node,segments.count` (shard placement);
 - `/_nodes/stats/thread_pool` cut to each node's force_merge pool counters.
 
@@ -63,6 +65,8 @@ def capture_os(http, indexes: list) -> dict:
     rec, body = get("/_cluster/settings?include_defaults=true&flat_settings=true")
     if body is not None:
         rec.update(_flat_groups(body))
+        from .qualify.hooks import tracked_settings
+        rec.update(tracked_settings(body))           # D-271: the tracked settings, value and source
     out["cluster"] = rec
     rec, body = get("/_cat/shards/%s?format=json&h=%s" % (",".join(indexes), SHARD_COLS))
     if body is not None:

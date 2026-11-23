@@ -4,8 +4,8 @@
     python -m obench.prepare --env /opt/obench/env.json --out ~/run/env.json --dest /opt/obench/data \
         --tier S=datasets/S/<seed> [--tier XS=datasets/XS/<seed>] [--archive]
 
-Sets the pinned OS-OPT cluster settings (schemas/opensearch/cluster-settings.json; G-14 checks them before every
-OS-OPT unit), fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its
+Sets no OS-OPT cluster setting (D-270: the domain's own settings are used and G-14 records them before every OS-OPT
+unit, D-271) and checks that the domain answers over HTTP; fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its
 manifest), takes each dataset's pools.json from its own prefix (downloaded on every prepare over any local copy; its
 `_meta` tier, seed and row counts must equal the manifest's, D-165), and writes a run env: the deployed env.json plus
 `datasets` (manifest, root, pools per tier), the SUT prices per hour per system (from the topology's node prices), the
@@ -122,23 +122,15 @@ def _endpoint_host(env: dict) -> str:
     return urlparse(ep if "//" in ep else "https://" + ep).hostname or "the OpenSearch endpoint"
 
 
-def cluster_settings_outcome(env: dict, cs: dict) -> dict:
-    """The cluster settings record of prepare, or a RuntimeError. D-171: an external domain that answers the PUT with
-    an HTTP status other than 200 refused the setting (its owner's user may not set it): the effective value is
-    recorded (read_back, and G-14 before every unit) as a result. D-178: only an HTTP answer is a refusal; no answer
-    (status 0: DNS, connection or TLS failure) means the domain is unreachable, and prepare fails naming the
-    endpoint's host."""
-    if cs["ok"]:
-        return cs
-    st = cs.get("status")
-    answered = isinstance(st, int) and 100 <= st < 600
-    if env["os"].get("external") and not answered:
-        raise RuntimeError("OS-OPT cluster settings: no HTTP answer from %s (status %s): the domain is unreachable"
+def domain_answers(env: dict, answer: tuple) -> dict:
+    """D-270: prepare sends no `PUT _cluster/settings`; it reads `GET /` once to see that the domain answers. D-178
+    kept: only an HTTP answer counts; no answer (status 0: DNS, connection or TLS failure) means the domain is
+    unreachable, and prepare fails naming the endpoint's host. -> {"status": <http status>}."""
+    st = answer[0] if isinstance(answer, tuple) and answer else None
+    if not (isinstance(st, int) and 100 <= st < 600):
+        raise RuntimeError("OS-OPT: no HTTP answer from %s (status %s): the domain is unreachable"
                            % (_endpoint_host(env), st))
-    if env["os"].get("external") and st != 200:
-        cs["refused_on_external"] = True
-        return cs
-    raise RuntimeError("OS-OPT cluster settings not applied: %s" % json.dumps(cs, default=str)[:800])
+    return {"status": st}
 
 
 def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True) -> dict:
@@ -147,8 +139,9 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     env["kind"] = "aws"
     env["deploy_run_id"] = env["run_id"]      # the conductor replaces run_id with its own run id per lane
     env.setdefault("datasets", {})
-    from .loaders.os_bulk import apply_cluster_settings
-    env["os_cluster_settings"] = cluster_settings_outcome(env, apply_cluster_settings(env))
+    from .backends.ppl import os_http
+    env.pop("os_cluster_settings", None)          # D-270: nothing is set, so nothing is recorded here
+    domain_answers(env, os_http(env).json("GET", "/"))
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
         r = fetch_dataset(env, prefix, str(d), workers=32)

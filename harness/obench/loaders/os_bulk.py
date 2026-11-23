@@ -36,7 +36,6 @@ BULK_BYTES = 10 * 1024 * 1024
 TARGETS = {"logs": ("os_logs", "logs", osmapping.FILES["logs"]),
            "spans": ("os_spans", "spans", osmapping.FILES["spans"])}
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
-CLUSTER_SETTINGS = SCHEMA_DIR / "cluster-settings.json"
 
 
 def layout(env: dict, manifest: dict | None = None) -> str:
@@ -647,18 +646,6 @@ def settings_problem(rec: dict) -> str | None:
             parts.append("%s: settings %s" % (idx, r["status"]))
     return ("a loaded OS-OPT index was not created from the current schema file (D-249); load the tier again "
             "(without --reuse-load): " + "; ".join(parts))[:1500]
-
-
-def apply_cluster_settings(env: dict) -> dict:
-    """PUT the persistent cluster settings of schemas/opensearch/cluster-settings.json and read them back."""
-    body = json.loads(CLUSTER_SETTINGS.read_text())
-    o = os_http(env)
-    code, j = o.json("PUT", "/_cluster/settings", body)
-    rc, rj = o.json("GET", "/_cluster/settings?flat_settings=true")
-    got = (rj or {}).get("persistent") or {} if isinstance(rj, dict) else {}
-    want = {k: str(v) for k, v in body["persistent"].items()}
-    return {"status": code, "settings": body["persistent"], "read_back": {k: got.get(k) for k in want},
-            "ok": code == 200 and all(str(got.get(k)) == v for k, v in want.items())}
 
 
 class OsLoader:

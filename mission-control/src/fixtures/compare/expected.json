@@ -471,6 +471,71 @@
    "ch_short": "CS",
    "ch_spread_geomean": 1.0625000000000002,
    "ch_spread_max": 1.0625000000000002,
+   "cluster_settings_diff": [
+    {
+     "differs": true,
+     "key": "search.concurrent.max_slice_count",
+     "values": [
+      "8 (persistent)",
+      "8 (persistent)",
+      "16 (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "values": [
+      "not recorded",
+      "1048576 (default)",
+      "0 (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.query.distributed_engine",
+     "values": [
+      "not recorded",
+      "true (persistent)",
+      "true (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.query.distributed.window_topn",
+     "values": [
+      "not recorded",
+      "absent in this build",
+      "false (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "cluster.ignore_dot_indexes",
+     "values": [
+      "not recorded",
+      "true (persistent)",
+      "true (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "dsl.query_executor.example.enabled",
+     "values": [
+      "not recorded",
+      "absent in this build",
+      "[\"a\", \"b\"] (default)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "plugins.intelligence.enabled",
+     "values": [
+      "not recorded",
+      "false (default)",
+      "false (default)"
+     ]
+    }
+   ],
    "common": {
     "ids": [
      "Q1",
@@ -2281,6 +2346,31 @@
       }
      ],
      "checked": 8,
+     "cluster_settings": {
+      "absent_entries": [],
+      "changed": [],
+      "first_unit": "r1-COMPAT-os",
+      "recorded_by": "before D-271",
+      "settings": {
+       "analytics.shard_bucket_oversampling_factor": {
+        "source": "default",
+        "value": "1.5"
+       },
+       "plugins.ppl.join.subsearch_maxout": {
+        "source": "default",
+        "value": "50000"
+       },
+       "plugins.query.size_limit": {
+        "source": "default",
+        "value": "10000"
+       },
+       "search.concurrent.max_slice_count": {
+        "source": "persistent",
+        "value": "8"
+       }
+      },
+      "units": 9
+     },
      "code_trees": [
       "aaaaaaaa"
      ],
@@ -2382,7 +2472,10 @@
        "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": null,
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.7.0",
+       "os_lucene_version": null,
        "os_version": "3.7.0",
        "region": "us-west-2",
        "round": 1,
@@ -2413,7 +2506,10 @@
        "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": null,
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.7.0",
+       "os_lucene_version": null,
        "os_version": "3.7.0",
        "region": "us-west-2",
        "round": 2,
@@ -2691,6 +2787,51 @@
       }
      ],
      "checked": 8,
+     "cluster_settings": {
+      "absent_entries": [
+       "search.concurrent_segment_search.",
+       "dsl.query_executor.",
+       "plugins.calcite."
+      ],
+      "changed": [],
+      "first_unit": "r1-COMPAT-os",
+      "recorded_by": "D-271",
+      "settings": {
+       "analytics.query.distributed.qtf.min_saved_bytes": {
+        "source": "default",
+        "value": "1048576"
+       },
+       "analytics.query.distributed_engine": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "analytics.shard_bucket_oversampling_factor": {
+        "source": "default",
+        "value": "1.5"
+       },
+       "cluster.ignore_dot_indexes": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "plugins.intelligence.enabled": {
+        "source": "default",
+        "value": "false"
+       },
+       "plugins.ppl.join.subsearch_maxout": {
+        "source": "default",
+        "value": "50000"
+       },
+       "plugins.query.size_limit": {
+        "source": "default",
+        "value": "10000"
+       },
+       "search.concurrent.max_slice_count": {
+        "source": "persistent",
+        "value": "8"
+       }
+      },
+      "units": 9
+     },
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -2790,7 +2931,10 @@
        "managers_source": "declared by the domain owner, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": "2026-01-01T00:00:00Z",
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": "10.5.1",
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
@@ -3018,6 +3162,60 @@
       }
      ],
      "checked": 8,
+     "cluster_settings": {
+      "absent_entries": [
+       "search.concurrent_segment_search."
+      ],
+      "changed": [],
+      "first_unit": "r1-COMPAT-os",
+      "recorded_by": "D-271",
+      "settings": {
+       "analytics.query.distributed.qtf.min_saved_bytes": {
+        "source": "persistent",
+        "value": "0"
+       },
+       "analytics.query.distributed.window_topn": {
+        "source": "persistent",
+        "value": "false"
+       },
+       "analytics.query.distributed_engine": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "analytics.shard_bucket_oversampling_factor": {
+        "source": "default",
+        "value": "1.5"
+       },
+       "cluster.ignore_dot_indexes": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "dsl.query_executor.example.enabled": {
+        "source": "default",
+        "value": [
+         "a",
+         "b"
+        ]
+       },
+       "plugins.intelligence.enabled": {
+        "source": "default",
+        "value": "false"
+       },
+       "plugins.ppl.join.subsearch_maxout": {
+        "source": "default",
+        "value": "50000"
+       },
+       "plugins.query.size_limit": {
+        "source": "default",
+        "value": "10000"
+       },
+       "search.concurrent.max_slice_count": {
+        "source": "persistent",
+        "value": "16"
+       }
+      },
+      "units": 9
+     },
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -3158,7 +3356,10 @@
        "managers_source": "declared by the domain owner, not verified",
        "masters": "3 x m7g.large.search dedicated cluster managers",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": "2026-01-02T00:00:00Z",
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": "10.5.1",
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
@@ -3708,6 +3909,72 @@
    "ch_short": "CH",
    "ch_spread_geomean": 1.010100906282366,
    "ch_spread_max": 1.010106837113783,
+   "cluster_settings_diff": [
+    {
+     "differs": true,
+     "key": "search.concurrent.max_slice_count",
+     "values": [
+      "not recorded",
+      "8 (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "values": [
+      "not recorded",
+      "1048576 (default)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.query.distributed_engine",
+     "values": [
+      "not recorded",
+      "true (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "analytics.shard_bucket_oversampling_factor",
+     "values": [
+      "not recorded",
+      "1.5 (default)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "cluster.ignore_dot_indexes",
+     "values": [
+      "not recorded",
+      "true (persistent)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "plugins.intelligence.enabled",
+     "values": [
+      "not recorded",
+      "false (default)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "plugins.ppl.join.subsearch_maxout",
+     "values": [
+      "not recorded",
+      "50000 (default)"
+     ]
+    },
+    {
+     "differs": true,
+     "key": "plugins.query.size_limit",
+     "values": [
+      "not recorded",
+      "10000 (default)"
+     ]
+    }
+   ],
    "common": {
     "ids": [
      "Q1",
@@ -4287,6 +4554,7 @@
      "attempts": [],
      "cal": [],
      "checked": null,
+     "cluster_settings": null,
      "code_trees": [
       "cccccccc"
      ],
@@ -4360,7 +4628,10 @@
        "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search",
        "nodes_read": null,
+       "os_build": null,
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.7",
+       "os_lucene_version": null,
        "os_version": "3.7.0",
        "region": "us-west-2",
        "round": 1,
@@ -4477,6 +4748,51 @@
       }
      ],
      "checked": 8,
+     "cluster_settings": {
+      "absent_entries": [
+       "search.concurrent_segment_search.",
+       "dsl.query_executor.",
+       "plugins.calcite."
+      ],
+      "changed": [],
+      "first_unit": "r1-COMPAT-os",
+      "recorded_by": "D-271",
+      "settings": {
+       "analytics.query.distributed.qtf.min_saved_bytes": {
+        "source": "default",
+        "value": "1048576"
+       },
+       "analytics.query.distributed_engine": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "analytics.shard_bucket_oversampling_factor": {
+        "source": "default",
+        "value": "1.5"
+       },
+       "cluster.ignore_dot_indexes": {
+        "source": "persistent",
+        "value": "true"
+       },
+       "plugins.intelligence.enabled": {
+        "source": "default",
+        "value": "false"
+       },
+       "plugins.ppl.join.subsearch_maxout": {
+        "source": "default",
+        "value": "50000"
+       },
+       "plugins.query.size_limit": {
+        "source": "default",
+        "value": "10000"
+       },
+       "search.concurrent.max_slice_count": {
+        "source": "persistent",
+        "value": "8"
+       }
+      },
+      "units": 9
+     },
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -4576,7 +4892,10 @@
        "managers_source": "declared by the domain owner, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": "2026-01-01T00:00:00Z",
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": "10.5.1",
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,

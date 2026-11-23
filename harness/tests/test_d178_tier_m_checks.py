@@ -137,43 +137,22 @@ def test_g03_and_both_views_show_an_unreadable_check(tmp_path):
     assert campaign_tests.rc_html([]) == "" and failedexec.row_check_failures(str(tmp_path)) is None
 
 
-# ------------------------------------------------------------------ prepare: cluster settings on an external domain
+# ------------------------------------------------------------------ prepare: the domain must answer (D-178, D-270)
 from obench import prepare as prep  # noqa: E402
 
 
-def _cs(status, ok=False):
-    return {"status": status, "settings": {"a": 1}, "read_back": {"a": None}, "ok": ok}
+@pytest.mark.parametrize("external", [True, False])
+@pytest.mark.parametrize("st", [200, 403, 401])
+def test_any_http_answer_passes_prepare(external, st):
+    env = {"os": {"external": external, "endpoint": "https://search.example:443"}}
+    assert prep.domain_answers(env, (st, {})) == {"status": st}
 
 
 @pytest.mark.parametrize("external", [True, False])
-def test_cluster_settings_applied_pass_on_both(external):
-    env = {"os": {"external": external, "endpoint": "https://search.example:443"}}
-    assert prep.cluster_settings_outcome(env, _cs(200, ok=True)) == _cs(200, ok=True)
-
-
-def test_an_http_refusal_on_an_external_domain_is_recorded():
-    env = {"os": {"external": True, "endpoint": "https://search.example"}}
-    out = prep.cluster_settings_outcome(env, _cs(403))
-    assert out["refused_on_external"] is True
-
-
 @pytest.mark.parametrize("st", [0, None])
-def test_no_answer_from_an_external_domain_fails_prepare_naming_the_host(st):
-    env = {"os": {"external": True, "endpoint": "https://user:secret@search.example:443/"}}
+def test_no_answer_fails_prepare_naming_the_host(st, external):
+    env = {"os": {"external": external, "endpoint": "https://user:secret@search.example:443/"}}
     with pytest.raises(RuntimeError) as ei:
-        prep.cluster_settings_outcome(env, _cs(st))
+        prep.domain_answers(env, (st, {"error": "x"}))
     msg = str(ei.value)
     assert "no HTTP answer from search.example" in msg and "unreachable" in msg and "secret" not in msg
-
-
-@pytest.mark.parametrize("st", [0, 403, 200])
-def test_the_own_stack_path_is_unchanged(st):
-    env = {"os": {"endpoint": "https://vpc-x.example"}}
-    with pytest.raises(RuntimeError, match="OS-OPT cluster settings not applied"):
-        prep.cluster_settings_outcome(env, _cs(st))
-
-
-def test_an_external_domain_answering_200_but_not_applying_still_fails():
-    env = {"os": {"external": True, "endpoint": "https://search.example"}}
-    with pytest.raises(RuntimeError, match="not applied"):
-        prep.cluster_settings_outcome(env, _cs(200))
