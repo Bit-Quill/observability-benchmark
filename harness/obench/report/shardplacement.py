@@ -106,21 +106,23 @@ def _load_text(ld) -> str:
 
 
 def rows(rec, derived: str | None = None) -> list:
-    """[[index, at creation, setting, during the load, timed start, timed end]] of one round."""
+    """[[index, reading, value]] of one round: per index its placement at creation, the setting, during the load and
+    at the start and end of the timed pass (three columns, so the table fits a phone as the other setup tables do)."""
     if not rec or not rec.get("indices"):
-        return [["(every index)", NR + (("; " + derived) if derived else ""), "", "", "", ""]]
+        return [["(every index)", "every reading", NR + (("; " + derived) if derived else "")]]
     out = []
     for ix, v in sorted(rec["indices"].items(), key=lambda kv: kv[1]["target"]):
-        out.append([v["target"], "%s%s" % (v.get("creation") or "n/a", "" if v.get("creation_balanced") else
-                                           " (uneven)"),
-                    ("%s set to %s; after it %s" % (SHORT, v["setting"], v.get("after") or "n/a")) if v.get("setting")
-                    else "not set (balanced at creation)", _load_text(v.get("load")),
-                    v.get("start") or NR, v.get("end") or NR])
+        out += [[v["target"], "shards per data node at creation", "%s%s" % (
+                    v.get("creation") or "n/a", "" if v.get("creation_balanced") else " (uneven)")],
+                [v["target"], SHORT, ("set to %s; after it %s" % (v["setting"], v.get("after") or "n/a"))
+                 if v.get("setting") else "not set (balanced at creation)"],
+                [v["target"], "during the load", _load_text(v.get("load"))],
+                [v["target"], "start of the timed pass", v.get("start") or NR],
+                [v["target"], "end of the timed pass", v.get("end") or NR]]
     return out
 
 
-HEAD = ["index", "shards per data node at creation", SHORT, "during the load", "start of the timed pass",
-        "end of the timed pass"]
+HEAD = ["index", "reading", "shards per data node"]
 NOTE = ('<p class="note">Shards of each OS-OPT index per data node (data node 1, 2, 3 ...; numbered, no node names), '
         'checked when TC-ING-01 created the index and before its first bulk: a data node may hold at most ceil(shards '
         '/ data nodes); when one held more, <code>index.routing.allocation.total_shards_per_node</code> was set to that '

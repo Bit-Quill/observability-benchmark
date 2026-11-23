@@ -11884,6 +11884,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "declared_az": null,
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
@@ -12085,6 +12087,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:39:53Z)"
      },
      "shape": "circle",
+     "shard_placement": "not recorded",
      "short": "3.7",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
@@ -12309,6 +12312,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-2",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
@@ -12516,6 +12521,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:30:07Z)"
      },
      "shape": "tri",
+     "shard_placement": "not recorded",
      "short": "3.9 no mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
@@ -12736,6 +12742,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-3",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
@@ -12943,6 +12951,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:29:48Z)"
      },
      "shape": "sq",
+     "shard_placement": "not recorded",
      "short": "3.9 mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
@@ -24845,6 +24854,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "declared_az": null,
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
@@ -25076,6 +25087,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T01:13:41Z)"
      },
      "shape": "circle",
+     "shard_placement": "not recorded",
      "short": "3.7",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
@@ -25390,6 +25402,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-2",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
@@ -25625,6 +25639,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T05:03:29Z)"
      },
      "shape": "tri",
+     "shard_placement": "not recorded",
      "short": "3.9 no mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
@@ -25932,6 +25947,8 @@
        "data_nodes": "3 x or2.4xlarge.search",
        "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
+       "domain_config": null,
+       "domain_config_source": null,
        "domain_name": "bench-dom-3",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
@@ -26187,6 +26204,7 @@
       "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T01:08:57Z)"
      },
      "shape": "sq",
+     "shard_placement": "not recorded",
      "short": "3.9 mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
