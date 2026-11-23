@@ -279,6 +279,8 @@ IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", 
               "nodes_read", "health")   # D-205: an external domain's nodes; D-219: the run's cluster health
 SRC_VERSION = "read from the domain (GET /)"
 SRC_DECLARED = "declared by the domain owner, not verified"
+# D-242: as obench.report.osident.AZ_NOTE: the AZ choice is the deploy configuration's note, not a measurement
+AZ_NOTE = "how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): "
 
 
 def _ebs(e) -> str | None:
@@ -319,8 +321,9 @@ def provenance(e: dict, h: dict) -> dict:
             "storage": st or ("not declared by the domain owner" if ext else None),
             "storage_source": (SRC_DECLARED if ext and st else "deployed by the stack" if st else None),
             "az_text": ("our stack: %s (domain AZ not known)" % e.get("az_id") if ext else e.get("az_id")),
+            # D-242: the AZ choice is the deploy configuration's note, not a measurement of the run
             "az_source": ("the AZ ID of our stack's subnet%s; the domain owner declared %s" % (
-                ", " + e["az_choice"] if e.get("az_choice") else "", dec.get("az") or "no AZ") if ext else
+                "; " + AZ_NOTE + e["az_choice"] if e.get("az_choice") else "", dec.get("az") or "no AZ") if ext else
                 "deployed by the stack (its subnet and the domain)"),
             "declared_az": dec.get("az")}
 
@@ -449,7 +452,7 @@ def cost(doc, external=False) -> list:
              "earlier_attempts": [{k: x.get(k) for k in ("attempt", "start", "end", "next_start", "running_h",
                                                           "halted_h", "usd_per_h", "running_usd", "halted_usd",
                                                           "halted_up", "restart_start", "restart_states",
-                                                          "restart_h", "restart_usd")}
+                                                          "restart_h", "restart_usd", "end_record")}
                                   for x in v.get("earlier_attempts") or [] if isinstance(x, dict)]}
         out.append(e)
     return out
@@ -780,8 +783,11 @@ def takeaway(t: dict) -> str:
             ["timeouts"] if any(not f.get("http") for r in fl for f in r["failures"]) else [])
         who = "every campaign" if len(fl) == len(runs) else fl[0]["label"] if len(fl) == 1 else \
             ", ".join(r["label"] for r in fl[:-1]) + " and " + fl[-1]["label"]
-        s += "; timed executions failed on %s (%s)" % (who, ", ".join(
-            ("HTTP " + k) if k.isdigit() else k for k in kinds))
+        # D-244: "timed executions" as the failed-executions card defines it, with the tests they failed in
+        tests = sorted({str(f.get("test")) for r in fl for f in r["failures"] if f.get("test")})
+        s += "; timed executions%s failed on %s (%s)" % (
+            " in " + (", ".join(tests[:-1]) + " and " + tests[-1] if len(tests) > 1 else tests[0]) if tests else "",
+            who, ", ".join(("HTTP " + k) if k.isdigit() else k for k in kinds))
     return s
 
 

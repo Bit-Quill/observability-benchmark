@@ -189,7 +189,8 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             doc["tests"]["cost"]["1"].update(scored_attempt_only=True, earlier_attempts=[{   # D-213
                 "attempt": 1, "start": "2026-01-01T21:19:33Z", "end": "2026-01-01T23:49:30Z",
                 "next_start": "2026-01-02T02:32:35Z", "running_h": 2.4992, "halted_h": 2.7181, "usd_per_h": 11.48,
-                "running_usd": 28.6908, "halted_usd": 31.2038}])
+                "running_usd": 28.6908, "halted_usd": 31.2038,
+                "end_record": "the conductor's halt record"}])                                      # D-246
         if serial:
             runs[0]["sensitivity"] = {"overall": {"geomean": overall["geomean"] * 1.05, "n": len(common) + 1},
                                       "added": [x["query"] for x in serial]}
