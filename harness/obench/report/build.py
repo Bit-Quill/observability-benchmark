@@ -269,9 +269,9 @@ class Report:
             if scored is not None:
                 scored = scored - set(sfail)
             self.data["serial_failures"] = {q: sfail[q] for q in order}
-            gate_state = (gate_state + " " if gate_state else "") + (
-                "Not scored because an execution failed on the engine's side in a serial latency unit (D-184; listed "
-                "below, with a sensitivity reading): %s." % ", ".join(order))
+            gate_state = (gate_state + " " if gate_state else "") + _failed_note(
+                order, None if scored is None else self._sf_eligible, excluded.get("changed") or (),
+                excluded.get("empty") or ())
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -322,11 +322,14 @@ class Report:
         uc_rows = cat_rows([k for k in self.cat.category_keys() if not k.startswith("lvl")])
         if overall:
             lv_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
-        note = ('<p class="note">%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
+        # D-258: the scored count, the headline's queries (the kept ones less the failed and the unscored ones)
+        nsc = (" Scored: %d %s." % (len(sc_ids), "query" if len(sc_ids) == 1 else "queries")
+               if scored is not None and (sfail or unscored) else "")
+        note = ('<p class="note">%s%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
                 '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
                 'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
                 '%.1f%%).</p>' % (gate_state, (" Unscored (timed and listed, in no score, D-180): %s." % "; ".join(
-                    "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", len(rounds), 100 * aa))
+                    "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", nsc, len(rounds), 100 * aa))
         self.add("queries", "Serial latency per query (TC-SER-01, hot)",
                  note + (self._serfail_html(sfail) if sfail else "")
                  + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
@@ -454,7 +457,9 @@ class Report:
         if sets is None:
             return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
         sc, empty, _, changed = sets
-        note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
+        # D-258: the answer gate's count is "kept" (D-245); the scored count, less the failed and the unscored
+        # queries, follows in serial()
+        note = "Kept: queries that passed the answer gate in every round (%d)." % len(sc)
         if empty:
             note += (" Not scored because their answers were empty on both systems in too many parameter sets "
                      "(G-20, TC-VAL-02): %s." % ", ".join(sorted(empty)))
@@ -1056,6 +1061,8 @@ class Report:
             for q, p in ((self.m.validation(r) or {}).get("summary") or {}).items():
                 val.setdefault(q, []).append("round %d: %s" % (r, p["outcome"]))
         round1 = (self.m.rounds("TC-SER-01") or [None])[0]
+        from . import explain
+        ran = explain.ran_texts(getattr(self, "ev", None))     # D-250: the PPL texts the run sent
         for q in self.shown_ids():
             qq = self.cat.get(q)
             e = cmp_.get(q)
@@ -1066,7 +1073,9 @@ class Report:
                 for rnd, r in sorted(((hot.get(q) or {}).get(s) or {}).items()):
                     rows.append([NAME[s], "round %d" % rnd, len(r), fmt(statistics.median(r)),
                                  fmt(stats.pct(r, 90)), p99_label(r), fmt(first.get(rnd))])
-            texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
+            # D-262: a page re-rendered with later code shows the PPL text in the form the run sent it (D-250)
+            texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(explain.as_run_ppl(qq.text("os", "ppl") or "",
+                                                                                     ran.get(q)))
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
             # the text of the comparison's ClickHouse schema: the ClickStack text in a ClickStack run (D-158), the
@@ -1237,11 +1246,44 @@ class Report:
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s">%s<header class="top" id="top"><h1>OpenSearch Optimized engine '
                 'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
-                'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
+                'directory by obench report; CH on this page: open-source ClickHouse, %s</div></header>%s<div '
+                'class="layout"><nav class="toc">%s</nav><main>%s'
                 '<div class="qpanels">%s</div></main></div>%s%s</body></html>' % (
                     escape(self.m.id), CSS + explain.CSS + panel.CSS + evidence.CSS, "synthetic" if self.m.synthetic else "",
-                    panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id), banner, toc, body, panels,
+                    panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id),
+                    escape(_ch_long()), banner, toc, body, panels,
                     panel.PANEL, panel.script()))
+
+
+def _failed_note(order, eligible, changed=(), empty=()) -> str:
+    """The round page's note on the queries with a failed execution (D-184), in catalog order `order`. D-258: a query
+    the answer gate did not keep is not scored for that reason and is named apart; so is one left out for a changed
+    text (D-147, D-250's mixed forms) or empty answers (G-20), with that reason. `eligible` None: no answer gate ran."""
+    fk = [q for q in order if eligible is None or q in eligible]
+    rest = [q for q in order if q not in fk]
+    ch, em = set(changed), set(empty) - set(changed)
+    why = (("the catalog text changed since the round ran (D-147)", [q for q in rest if q in ch]),
+           ("the answers were empty on both systems (G-20)", [q for q in rest if q in em]))
+    fo = [q for q in rest if q not in ch | em]
+    out = []
+    if fk:
+        out.append("Not scored because an execution failed on the engine's side in a serial latency unit (D-184; "
+                   "listed below, with a sensitivity reading): %s." % ", ".join(fk))
+    if fo:
+        out.append("Not kept by the answer gate, and an execution failed as well (listed below): %s." % ", ".join(fo))
+    for w, qs in why:
+        if qs:
+            out.append("Not scored because %s, and an execution failed as well (listed below): %s." % (
+                w, ", ".join(qs)))
+    return " ".join(out)
+
+
+def _ch_long() -> str:
+    """D-261: the schema CH stands for in this comparison ("ClickStack schema"), as the merged report's header
+    names it."""
+    from ..systems import LONG_NAME
+    from .model import ch_system
+    return LONG_NAME[ch_system()].split(", ", 1)[1]
 
 
 def _known_accounts(m: RunModel, extra=()) -> dict:

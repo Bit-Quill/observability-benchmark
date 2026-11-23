@@ -80,8 +80,8 @@ def test_the_takeaway_is_built_from_the_numbers(model, real):
     pp = {(p["x"], p["y"]): p["os"] for p in s["pairs"]}
     assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7 (no "
                                     "interval: a report built before D-199); " % (1 / pp[(1, 0)]))   # D-199
-    assert "timed executions in TC-SER-01 and TC-SER-02 failed on OS 3.9, dedicated managers (HTTP 503, timeouts)" \
-        in s["takeaway"]                                                                          # D-244
+    assert ("timed executions failed in TC-SER-01 on OS 3.9, dedicated managers and in TC-SER-02 on OS 3.9, dedicated "
+            "managers (HTTP 503, timeouts)") in s["takeaway"]                                     # D-244, D-259
     m = real["tiers"][1]["takeaway"]
     assert m.startswith("On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; ")
     assert "OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers" in m

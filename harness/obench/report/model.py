@@ -190,6 +190,12 @@ class RunModel:
             rec = read_json(os.path.join(u["dir"], "gates.json"), None) if u["dir"] and self.recorded_gates else None
             u["gates"] = rec if isinstance(rec, list) else (
                 gates_mod.evaluate(u["dir"], u["manifest"], self.state) if u["dir"] else [])
+            if isinstance(rec, list):
+                # D-262: a unit records its gates when it ends, before the run's archive is checked; G-09 reads only
+                # the run state's archive record, so a recorded "not archived yet" is judged again from it
+                u["gates"] = [gates_mod.g09(u["dir"], u["manifest"], self.state)
+                              if x.get("gate") == "G-09" and x.get("status") == "n/a" and
+                              "not archived yet" in str(x.get("detail") or "") else x for x in rec]
         return u["gates"]
 
     def unit(self, test: str, system: str, round_no: int):
@@ -235,7 +241,11 @@ class RunModel:
                 return self.plan.test(tid).title or tid
             except KeyError:
                 pass
-        return tid
+        # D-262: a run folder read where its plan file is not (a re-rendered round page): the title the repository's
+        # plans give the test, as the merged report names it (campaign_tests.other_titles)
+        from ..catalog import REPO_ROOT
+        from .campaign_tests import other_titles
+        return other_titles(REPO_ROOT).get(tid) or tid
 
     def test_params(self, tid: str) -> dict:
         if self.plan:

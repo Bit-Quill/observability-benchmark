@@ -47,6 +47,24 @@ def _sec_s(t_ms) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ headline
+def _qn(ex, key="published") -> str:
+    """D-256: "the 40 scored queries" (or "the scored queries, per round 40, 39"): the queries a merged reading is
+    taken over, those of the headline; "the scored queries" for a report built before the counts were recorded."""
+    n = (((ex.doc.get("readings") or {}).get("headline") or {}).get("merged", {}).get(key) or {}).get("n") or []
+    if not n:
+        return "the scored queries"
+    if len(set(n)) == 1:
+        return "the %s scored %s" % (ex.v(_p("headline", "merged", key, "n", 0)), "query" if n[0] == 1 else "queries")
+    return "the scored queries, per round %s" % ", ".join(ex.v(_p("headline", "merged", key, "n", i))
+                                                        for i in range(len(n)))
+
+
+def _failed_note(ex) -> str:
+    """D-256: where the queries left out for failed executions are counted, when the report has any."""
+    return (" The queries left out for failed executions are in neither: the sensitivity reading adds them back."
+            if (ex.doc.get("merged") or {}).get("sensitivity") else "")
+
+
 def headline_card(ex) -> str:
     """The "At a glance" card of the second latency reading, beside the published one."""
     d = ex.doc
@@ -56,11 +74,13 @@ def headline_card(ex) -> str:
     sec = m["second"]
     n = len(sec.get("per_round") or [])
     return ('<div class="gc"><div class="gl">Hot latency, second reading</div><div class="gv">%s</div>'
-            '<div class="gd">OS-OPT/CH, all queries: %s; per round %s. Published (every timed execution): %s. '
-            '<a href="#readings">Both readings per category</a>.</div></div>') % (
-        ex.better(_p("headline", "merged", "second", "overall"), None, "p50_ms"), escape(sec["label"]),
+            '<div class="gd">OS-OPT/CH over %s, the headline\'s: %s; per round %s. Published (the headline, every '
+            'timed execution of those queries): %s.%s <a href="#readings">Both readings per category</a>.</div>'
+            '</div>') % (
+        ex.better(_p("headline", "merged", "second", "overall"), None, "p50_ms"), _qn(ex, "second"),
+        escape(sec["label"]),
         ", ".join(ex.v(_p("headline", "merged", "second", "per_round", i)) for i in range(n)),
-        ex.v(_p("headline", "merged", "published", "overall")))
+        ex.v(_p("headline", "merged", "published", "overall")), _failed_note(ex))
 
 
 def _model_text(ex) -> str:
@@ -81,12 +101,13 @@ def headline_explain(ex) -> str:
     if not _has(ex.doc, "headline", "merged", "second"):
         return ""
     sec = ex.doc["readings"]["headline"]["merged"]["second"]
-    return ("<h4>Two readings</h4><p>Published: every timed execution of TC-SER-01, %s overall. Most timed texts "
+    return ("<h4>Two readings</h4><p>Published: the headline, every timed execution of TC-SER-01 over %s, %s "
+            "overall. Most timed texts "
             "repeat a text already run on the load (window-only queries rotate a few window offsets, and the "
             "answer checks run the same texts first), and ClickHouse's query condition cache, on by default, can "
-            "answer a repeat from memory. Second reading: %s, %s overall. %s</p>" % (
-                ex.v(_p("headline", "merged", "published", "overall")), escape(sec["label"]),
-                ex.v(_p("headline", "merged", "second", "overall")), _model_text(ex)))
+            "answer a repeat from memory. Second reading: %s, over the same queries, %s overall.%s %s</p>" % (
+                _qn(ex), ex.v(_p("headline", "merged", "published", "overall")), escape(sec["label"]),
+                ex.v(_p("headline", "merged", "second", "overall")), _failed_note(ex), _model_text(ex)))
 
 
 def headline_section(ex) -> str:
@@ -95,7 +116,7 @@ def headline_section(ex) -> str:
         return ""
     m = d["readings"]["headline"]["merged"]
     emp = (d["readings"].get("empty") or {})
-    cols = [("published", "published (every timed execution)")]
+    cols = [("published", "published (the headline)")]
     if "second" in m:
         cols.append(("second", "second reading"))
     if "model" in m:
@@ -118,8 +139,9 @@ def headline_section(ex) -> str:
             rows.append(r)
     sec = m.get("second") or {}
     note = ('<p class="note">OS-OPT/CH hot latency ratio, geomean of the per-query ratios over the scored queries, '
-            'geomean over rounds; above 1: CH lower latency. Second reading: %s.%s %s</p>' % (
-                escape(sec.get("label") or "not available"),
+            'geomean over rounds; above 1: CH lower latency. Every column is over %s.%s Second reading: %s.%s '
+            '%s</p>' % (
+                _qn(ex), _failed_note(ex), escape(sec.get("label") or "not available"),
                 (" Executions it keeps: OS-OPT %s, CH %s (round 1; at most 12 per query, 1 for 7-day windows)." % (
                     ex.v(_p("headline", "rounds", next(iter(d["readings"]["headline"]["rounds"])), "second",
                             "executions", "os")),
@@ -289,11 +311,15 @@ def caveats(ex) -> list:
     """The "At a glance" caveat lines the readings call for (each a short paragraph with a link to its section)."""
     r = ex.doc.get("readings") or {}
     out = []
-    if (r.get("headline") or {}).get("merged", {}).get("second"):
+    sec = (r.get("headline") or {}).get("merged", {}).get("second")
+    if sec:
+        # D-256: what the second reading is, by its source, and the queries both readings are over
+        what = ("times ClickHouse again with its query condition cache off (TC-SER-04)" if sec.get("source") ==
+                "TC-SER-04" else "keeps first executions only")
         out.append('<p><b>Repeated texts.</b> Most timed executions repeat a text already run on the load; the second '
-                   'reading keeps first executions only (%s overall against %s published). <a href="#readings">Both '
-                   'readings</a>.</p>' % (ex.v(_p("headline", "merged", "second", "overall")),
-                                          ex.v(_p("headline", "merged", "published", "overall"))))
+                   'reading %s: %s overall against %s published, both over %s. <a href="#readings">Both '
+                   'readings</a>.</p>' % (what, ex.v(_p("headline", "merged", "second", "overall")),
+                                          ex.v(_p("headline", "merged", "published", "overall")), _qn(ex)))
     fl = (r.get("empty") or {}).get("flagged") or {}
     if fl:
         out.append('<p><b>Empty answers.</b> %d queries return no row in more than %.0f%% of their timed executions, '

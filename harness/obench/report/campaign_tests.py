@@ -1262,11 +1262,15 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          'that run ended; a main-plan report does not include the post-plan reruns, which have their own reports. '
          'Test names there open the same explanations. They show the engine\'s own verdicts; a D-77 verdict '
          're-derived offline (H-30) is shown in this report only.</p>' + (
-             '<p class="note">Re-rendered with this report\'s page code from the run folders: %s. Each one\'s numbers '
-             '(every value of its report.json) are those of the report built when the run ended; "built" is that date.%s</p>' % (
-                 escape(", ".join(k for k, v in rerendered.items() if v)), (
-                     " Kept as built, because the re-rendered numbers differ: %s." % escape(", ".join(
-                         k for k, v in rerendered.items() if not v))) if not all(rerendered.values()) else "")
+             '<p class="note">%s%s</p>' % ((
+                 'Re-rendered with this report\'s page code from the run folders: %s. Each one\'s numbers (every '
+                 'number, list and query id of its report.json) are those of the report built when the run ended; '
+                 'its texts follow this code; "built" is that date.'
+                 % escape(", ".join(k for k, v in rerendered.items() if v))) if any(rerendered.values()) else "", (
+                     # D-262: a round none of whose pages could be re-rendered says only that
+                     "%sKept as built, because the re-rendered numbers differ: %s." % (
+                         " " if any(rerendered.values()) else "", escape(", ".join(
+                             k for k, v in rerendered.items() if not v)))) if not all(rerendered.values()) else "")
              if rerendered else "") + table(["round", "run", "role", "built", "units"], rrows)),
         ("tests", "Every test, per round and merged", '<p class="note">Every test this campaign ran, from the current '
          'attempt of each unit, under its test group. Each block: what the test does, the verdict per round and '
@@ -1434,6 +1438,22 @@ def grouped(blocks) -> str:
         "<!--x:grp:mixes=query mixes-->") + "".join(out))
 
 
+TEXT_KEYS = ("label", "values")     # D-262: report.json texts in words (the sensitivity label and its values)
+
+
+def same_values(a, b, text=False) -> bool:
+    """D-262: whether a re-rendered report.json value equals the archived one: every key of the archived value is
+    there, lists have the same length, numbers, booleans and ids are equal; a text under a TEXT_KEYS key may read
+    differently (the page code words it)."""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and all(k in b and same_values(v, b[k], text or k in TEXT_KEYS) for k, v in a.items())
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(same_values(x, y, text) for x, y in zip(a, b))
+    if text and isinstance(a, str) and isinstance(b, str):
+        return True
+    return a == b
+
+
 def rerender_round(r, dest, done) -> bool:
     """Render a round report again from its run folder (read-only) into a scratch directory, with the gate
     verdicts each attempt recorded at run time (a round report shows the run's own verdicts; gates evaluated by later
@@ -1448,8 +1468,9 @@ def rerender_round(r, dest, done) -> bool:
             build_round(r["path"], out_dir=os.path.join(td, "r"), recorded_gates=True)  # the run's own gate verdicts
             new = _rj(os.path.join(d, "report.json")) or {}
             old = _rj(os.path.join(os.path.dirname(r["report"]), "report.json")) or {}
-            # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout)
-            same = bool(old) and all(new.get(k) == v for k, v in old.items())
+            # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout); D-262:
+            # its texts in words (TEXT_KEYS) follow the page code, every number, list and query id must be equal
+            same = bool(old) and all(k in new and same_values(v, new[k]) for k, v in old.items())
         except Exception:  # noqa: BLE001  an archived report that cannot be rendered again is kept as built
             same = False
         done[r["id"]] = same

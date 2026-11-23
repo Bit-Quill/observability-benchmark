@@ -172,6 +172,12 @@ def as_run(wa: dict, ran: dict | None) -> dict:
     return dict(wa, queries=qs)
 
 
+def as_run_ppl(text: str, ran: str | None) -> str:
+    """D-250, as as_run: one PPL text in the distinct-count form of `ran`, the text the run sent (ran_texts)."""
+    m = EARLIER.search(ran or "")
+    return APPROX.sub(m.group(1) + "(", text) if text and m and not APPROX.search(ran) else text
+
+
 def appendix_for(wa: dict, timed, ran: dict | None = None) -> dict:
     """D-180: the appendix records as a report shows them: an unscored catalog query that the report's runs did not
     time or validate (`timed`: query ids) is left out, its record and its id in every test's query list, so the report
@@ -346,6 +352,12 @@ def _t(head, rows, num=()) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- the explainer
+
+def _scored_set(doc) -> str:
+    """D-263: the query set of merged.overall (the headline's scored queries), named by its count."""
+    n = ((((doc or {}).get("merged") or {}).get("overall")) or {}).get("n")
+    return "the %d scored queries" % n if isinstance(n, int) else "the scored queries"
+
 class Explainer:
     def __init__(self, root: str, doc: dict, ctx: dict | None = None, wa: dict | None = None,
                  round_report: bool = False):
@@ -784,15 +796,25 @@ class Explainer:
     def _cost_table(self):
         cost = (self.doc.get("tests") or {}).get("cost") or {}
         rows = []
+        ext = any((c or {}).get("os_external") for c in cost.values())
         for r in sorted(cost, key=_natural):
             b = "tests|cost|%s|" % r
-            rows.append(["round %s" % escape(r), self.v(b + "usd", "usd", unit=True), self.v(b + "hours"),
-                         self.v(b + "usd_per_h", "usd_per_h", unit=True),
+            if (cost[r] or {}).get("os_external"):
+                # D-257: with an external OpenSearch domain the round's own hosts and the domain at list price apart,
+                # as the cost table of the Cost group and the comparison show them (D-200)
+                usd = "%s ours (+ external OpenSearch %s at list price, not ours)" % (
+                    self.v(b + "own_usd", "usd", unit=True), self.v(b + "external_os_usd", "usd", unit=True))
+                rate = "%s ours (+ %s external OpenSearch)" % (
+                    self.v(b + "own_usd_per_h", "usd_per_h", unit=True),
+                    self.v(b + "external_os_usd_per_h", "usd_per_h", unit=True))
+            else:
+                usd, rate = self.v(b + "usd", "usd", unit=True), self.v(b + "usd_per_h", "usd_per_h", unit=True)
+            rows.append(["round %s" % escape(r), usd, self.v(b + "hours"), rate,
                          self.v(b + "queries_per_usd_at_knee|os"), self.v(b + "queries_per_usd_at_knee|ch"),
                          self.better(b + "queries_per_usd_at_knee|os", b + "queries_per_usd_at_knee|ch",
                                      "queries_per_usd")])
-        return _t(["round", "cost", "hours", "all hosts", "OS-OPT queries per $", "CH queries per $",
-                   "price-performance"], rows, num=(1, 2, 3, 4, 5)) + (
+        return _t(["round", "cost", "hours", "our hosts (+ an external domain)" if ext else "all hosts",
+                   "OS-OPT queries per $", "CH queries per $", "price-performance"], rows, num=(1, 2, 3, 4, 5)) + (
             '<p class="note">Queries per $ = the %s knee (M-Q mix, req/s) x 3,600 / the system\'s $/h.</p>'
             % self.trig("TC-CON-04")) if rows else ""
 
@@ -1052,7 +1074,7 @@ class Explainer:
                              self.v(b % "ch", uk, unit=True) if has["ch"] else "-",
                              self.better(b % "os", b % "ch", uk) if all(has.values()) and k != "spread" else ""])
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+            rows.append(["OS-OPT/CH hot latency ratio, %s%s" % (_scored_set(self.doc), self._merges_note()),
                          self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         if not rows:
             return ""
@@ -1089,7 +1111,7 @@ class Explainer:
             return ""
         b = None
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+            rows.append(["OS-OPT/CH hot latency ratio, %s%s" % (_scored_set(self.doc), self._merges_note()),
                          self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         elif tid == "TC-ING-01" and pt.get(tid):
             b = "tests|per_test|TC-ING-01|%s|mean_rows_per_s"
@@ -1405,10 +1427,10 @@ class Explainer:
         cards = []
         ov = mg.get("overall") or {}
         if _isnum(ov.get("geomean")):
-            cards.append(('<div class="gc"><div class="gl">Hot latency, all queries</div><div class="gv">%s</div>'
-                          '<div class="gd">OS-OPT/CH ratio of the per-query hot medians, geomean over %d rounds '
-                          '(per round %s); above 1: CH lower latency. %s%s</div></div>') % (
-                self.better("merged|overall|geomean", None, "p50_ms"), nr,
+            cards.append(('<div class="gc"><div class="gl">Hot latency, the scored queries</div><div class="gv">%s</div>'
+                          '<div class="gd">OS-OPT/CH ratio of the per-query hot medians over %s, geomean over %d '
+                          'round%s (per round %s); above 1: CH lower latency. %s%s</div></div>') % (
+                self.better("merged|overall|geomean", None, "p50_ms"), _scored_set(self.doc), nr, "" if nr == 1 else "s",
                 ", ".join(self.v("merged|overall|per_stack|%d" % i) for i in range(len(ov.get("per_stack") or []))),
                 self.trig("TC-SER-01"), self._merges_note()))
         from . import readings_html as RH

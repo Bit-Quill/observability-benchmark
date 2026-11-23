@@ -639,11 +639,15 @@ export function takeaway(t: Doc): string {
   if (fl.length) {
     const kinds = sortStr([...new Set(fl.flatMap((r) => r.failures.flatMap((f: Doc) => (f.http || []).map((h: any) => pyStr(h)))))] as string[])
       .concat(fl.some((r) => r.failures.some((f: Doc) => !(f.http || []).length)) ? ["timeouts"] : []);
-    const who = fl.length === runs.length ? "every campaign" : fl.length === 1 ? fl[0].label : fl.slice(0, -1).map((r) => r.label).join(", ") + " and " + fl[fl.length - 1].label;
-    // D-244: "timed executions" as the failed-executions card defines it, with the tests they failed in
+    const and = (xs: string[]) => (xs.length === 1 ? xs[0] : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
+    const who = (rs: Doc[]) => (rs.length === runs.length ? "every campaign" : and(rs.map((r) => r.label)));
+    // D-244: "timed executions" as the failed-executions card defines it; D-259: per test, the campaigns that had a
+    // failed one in it (the serial_failures rows), so a test is never said to fail where it did not
     const tests = sortStr([...new Set(fl.flatMap((r) => r.failures.filter((f: Doc) => f.test).map((f: Doc) => pyStr(f.test))))] as string[]);
-    const inT = tests.length ? " in " + (tests.length > 1 ? tests.slice(0, -1).join(", ") + " and " + tests[tests.length - 1] : tests[0]) : "";
-    s += `; timed executions${inT} failed on ${who} (${kinds.map((k) => (/^[0-9]+$/.test(k) ? "HTTP " + k : k)).join(", ")})`;
+    const parts = tests.map((t) => `in ${t} on ${who(fl.filter((r) => r.failures.some((f: Doc) => pyStr(f.test) === t)))}`);
+    const rest = fl.filter((r) => r.failures.some((f: Doc) => !f.test));
+    if (rest.length) parts.push(`on ${who(rest)}`);
+    s += `; timed executions failed ${and(parts)} (${kinds.map((k) => (/^[0-9]+$/.test(k) ? "HTTP " + k : k)).join(", ")})`;
   }
   return s;
 }
