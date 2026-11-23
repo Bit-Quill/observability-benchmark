@@ -11,7 +11,10 @@ TC-SER-01 (after its last execution). On OS-OPT:
   effective value and source of every key of obench.qualify.hooks.G14_TRACKED (`tracked`) and the entries it lacks
   (`absent`), as G-14 records them before every unit;
 - `/_cat/shards/<indexes>?format=json&h=index,shard,prirep,state,docs,node,segments.count` (shard placement);
-- `/_nodes/stats/thread_pool` cut to each node's force_merge pool counters.
+- `/_nodes/stats/thread_pool` cut to each node's force_merge pool counters;
+- D-274: the data nodes (`/_cat/nodes`, names only to number them) and from the shard rows the shards each data node
+  holds per index (`placement`, obench.shardplace.placement). At the start of the timed pass the reading also writes
+  `timed-placement-start.json` (G-23): an index whose placement is uneven fails the gate.
 
 On ClickHouse (ch, cs): the active parts per table and partition of the round's database on every node (node 1, 2, 3
 in the environment's host order; host names are not recorded). A refused or failed request is recorded with its status
@@ -73,6 +76,13 @@ def capture_os(http, indexes: list) -> dict:
         rec["rows"] = [{k: r.get(k) for k in SHARD_COLS.split(",")} for r in body if isinstance(r, dict)] \
             if isinstance(body, list) else []
     out["shards"] = rec
+    rec, body = get("/_cat/nodes?format=json&h=name,node.role")
+    if body is not None and isinstance(body, list) and out["shards"].get("rows") is not None:
+        from .shardplace import placement
+        names = sorted(str(n.get("name")) for n in body if isinstance(n, dict) and "d" in str(n.get("node.role") or ""))
+        rec = {"path": rec["path"], "status": rec["status"], "data_nodes": len(names),
+               "indices": placement(out["shards"]["rows"], names)}            # D-274: no node name kept here
+    out["placement"] = rec
     rec, body = get("/_nodes/stats/thread_pool")
     if body is not None:
         rec["nodes"] = {nid: {"name": n.get("name"),
@@ -135,6 +145,26 @@ def take(env: dict, system: str, ad: str, point: str, os_client=None, ch_client=
     try:
         with open(p, "w") as f:
             json.dump(rec, f, indent=1, default=str)
+        if system == "os" and point == "start":
+            with open(os.path.join(ad, "timed-placement-start.json"), "w") as f:
+                json.dump(start_gate(rec), f, indent=1)
     except OSError:
         return None
     return p
+
+
+def start_gate(rec: dict) -> dict:
+    """D-274, G-23's record at the start of the timed pass: fail when an index's shards are not balanced over the data
+    nodes (a node holds more than ceil(shards / data nodes)), warn when the placement could not be read."""
+    pl = (rec.get("os") or {}).get("placement") or {}
+    ixs = pl.get("indices")
+    if not isinstance(ixs, dict) or not ixs:
+        return {"status": "warn", "detail": "shard placement not readable at the start of the timed pass (%s)" % (
+            pl.get("error") or "HTTP %s" % pl.get("status") if pl else rec.get("error") or "no reading"),
+                "indices": {}}
+    bad = ["%s %s shards per data node (at most %d each)" % (ix, v["text"], v["ceiling"]) for ix, v in ixs.items()
+           if not v.get("balanced")]
+    return {"status": "fail" if bad else "pass",
+            "detail": ("uneven shard placement at the start of the timed pass: " + "; ".join(bad)) if bad else
+            "balanced at the start of the timed pass: " + ", ".join("%s %s" % (ix, v["text"]) for ix, v in ixs.items()),
+            "indices": ixs, "captured_at": rec.get("captured_at")}

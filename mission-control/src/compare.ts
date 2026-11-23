@@ -247,7 +247,8 @@ function provenance(e: Doc, h: Doc): Doc {
 
 const IDENT_KEYS = ["system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
   "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
-  "nodes_read", "health", "os_build", "os_build_date", "os_lucene_version"];   // D-205, D-219, D-271
+  "nodes_read", "health", "os_build", "os_build_date", "os_lucene_version",   // D-205, D-219, D-271
+  "domain_config", "domain_config_source"];                                    // D-275
 
 function identities(doc: Doc): Doc[] {
   const sysd = doc.systems || {};
@@ -313,7 +314,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
-    failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp), cluster_settings: clusterSettings(doc),
+    failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp), cluster_settings: clusterSettings(doc), shard_placement: shardPlacement(doc),
     missing,
   };
 }
@@ -512,6 +513,14 @@ function indexDiff(runs: Doc[]): Doc[] {
     }
   }
   return out;
+}
+
+// D-274: as compare.py shard_placement(): the placement line stored in the first round's record
+function shardPlacement(doc: Doc): string {
+  const rid = ((doc.runs || [])[0] || {}).run_id;
+  const all = isObj(doc.systems) && isObj(doc.systems.os_shard_placement) ? doc.systems.os_shard_placement : {};
+  const rec = isObj(all[rid]) ? all[rid] : {};
+  return typeof rec.line === "string" ? rec.line : "not recorded";
 }
 
 // D-271: as compare.py cluster_settings(), cluster_settings_diff() and obench.report.clustersettings cell()

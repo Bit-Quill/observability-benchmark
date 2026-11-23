@@ -17,12 +17,12 @@ def _st(name):
     return (d.get("template") or d)["settings"]          # the published templates nest under `template`
 
 
-def test_the_logs_sort_takes_the_published_template_order_on_the_top_level_copy():
+def test_the_logs_sort_left_the_published_template_order_for_time_first():
+    # D-273 superseded D-248's logs sort (the published template's service asc, time desc) with time, then service
     lg = _st("obench-logs-index.json")
-    assert lg["index.sort.field"] == ["service_name", "@timestamp"] and lg["index.sort.order"] == ["asc", "desc"]
+    assert lg["index.sort.field"] == ["@timestamp", "service_name"] and lg["index.sort.order"] == ["asc", "asc"]
     tl = _st("otel-logs-template.json")
-    assert tl["index.sort.order"] == lg["index.sort.order"]
-    assert tl["index.sort.field"] == ["service.name", "@timestamp"]
+    assert tl["index.sort.order"] == ["asc", "desc"] and tl["index.sort.field"] == ["service.name", "@timestamp"]
 
 
 def _live(body):
@@ -31,16 +31,18 @@ def _live(body):
 
 
 def test_an_index_with_an_earlier_sort_is_refused_for_reuse():
-    # logs: the ascending sort before D-248; spans: D-248's sort, before D-266
-    for t, old in (("logs", (["service_name", "@timestamp"], ["asc", "asc"])),
+    # logs: D-248's sort, before D-273 (and D-145's before it); spans: D-248's sort, before D-266
+    for t, old in (("logs", (["service_name", "@timestamp"], ["asc", "desc"])),
+                   ("logs", (["service_name", "@timestamp"], ["asc", "asc"])),
                    ("spans", (["service_name", "timestamp"], ["asc", "desc"]))):
         body = os_bulk.index_body({}, t, layout_="typed")["settings"]
         live = _live(body)
         assert os_bulk.settings_diff(body, live) == [], t
         live.update({"index.sort.field": old[0], "index.sort.order": old[1]})
         d = {x["setting"]: x for x in os_bulk.settings_diff(body, live)}
-        assert "index.sort.order" in d and d["index.sort.order"]["want"] == body["index.sort.order"], t
-        assert d["index.sort.order"]["live"] == old[1], t
+        assert d and set(d) <= {"index.sort.field", "index.sort.order"}, t
+        for k, v in d.items():
+            assert v["want"] == body[k] and v["live"] == old[0 if k == "index.sort.field" else 1], (t, k)
 
 
 def test_the_clickhouse_keys_and_the_texts_that_name_them():
