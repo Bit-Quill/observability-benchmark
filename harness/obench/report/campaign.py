@@ -107,6 +107,8 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
         cats = CATS.scores(lambda ids: {"geomean": _geo([(pq[q] or {}).get("ratio") for q in ids]), "n": len(ids)},
                            [q for q in pq if (pq[q] or {}).get("ratio")])
     gate = gate_view(m, rep.get("excluded"))
+    from .. import serialfail
+    wf = serialfail.warmup_failures(m)
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "categories": cats or {},
             "scored_ids": gate["scored_ids"], "excluded": gate["excluded"], "exclusion_reasons": gate["reasons"],
             "_boots": gate["boots"],
@@ -116,6 +118,8 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion"),
             # D-189: the plan the round ran (name and file hash, from its versions.lock.json), for the comparison
             "plan": {k: (m.lock.get("plan") or {}).get(k) for k in ("name", "hash")} if m.lock.get("plan") else None,
+            # D-233: the failed warm-up executions (recorded, not scored), only for a run that has any
+            **({"warmup_failures": wf} if wf else {}),
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
             **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
@@ -172,8 +176,9 @@ def gate_view(m, recorded: dict | None = None) -> dict:
                         kinds[o] = kinds.get(o, 0) + 1
                 mix = (" (%s)" % ", ".join("%d %s" % (v, k) for k, v in sorted(kinds.items()))) if len(kinds) > 1 \
                     else ""                                 # D-208: a mismatch with errors says both
-                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s%s" % (
-                    p.get("outcome"), bad, p.get("sets") or 0, mix, ": " if p.get("reasons") else "",
+                oth = passed_sets(p)                        # D-232: the sets that passed, by outcome
+                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s%s%s" % (
+                    p.get("outcome"), bad, p.get("sets") or 0, mix, oth, ": " if p.get("reasons") else "",
                     "; ".join((p.get("reasons") or [])[:2])))
         return w
     for q in ex["answers"]:
@@ -218,6 +223,13 @@ def _err_reason(text) -> str | None:
     if not r:
         return None
     return re.sub(r"^Error occurred in OpenSearch engine: ", "", str(r)).strip()[:200]
+
+
+def passed_sets(p: dict) -> str:
+    """D-232: ' (the other 1 approx)': the literal sets of a TC-VAL-01 summary entry that passed, by outcome (match,
+    approx), or '' when none did."""
+    n = [(k, sum(1 for o in p.get("outcomes") or [] if o == k)) for k in ("match", "approx")]
+    return (" (the other %s)" % ", ".join("%d %s" % (v, k) for k, v in n if v)) if any(v for _, v in n) else ""
 
 
 def val_text(p: dict, entries: list) -> str | None:
@@ -680,8 +692,10 @@ def _t(s):
 def earlier_attempt_cost(runs: list, cost: dict) -> None:
     """D-213: a round's cost covers its scored attempt only; for a round job with earlier attempts each cost
     entry gets `scored_attempt_only` and `earlier_attempts`: per earlier attempt the stack hours while it ran (its
-    start to its end) and while it stood halted (its end to the next attempt's start), with their list-price
-    estimates at the round's own $/h (the stack's; an external domain is not ours, D-200)."""
+    start to its end) and while it stood halted (its end to the next attempt's start, the restart included), with
+    their list-price estimates at the round's own $/h (the stack's; an external domain is not ours, D-200). D-234:
+    where the engine recorded the restart (attempts[].restart), the part of the halted hours from the restart's start
+    to the next attempt's start apart as `restart_*` (inside the halted hours, which keep their total)."""
     for r in runs:
         att = [a for a in r.get("attempts") or [] if isinstance(a, dict)]
         c = cost.get(str((r.get("rounds") or [None])[0]))
@@ -694,6 +708,9 @@ def earlier_attempt_cost(runs: list, cost: dict) -> None:
             run_h = (e - s) / 3600 if s is not None and e is not None else None
             halt_h = (n - e) / 3600 if n is not None and e is not None else None
             hh = a.get("halted_hosts") if isinstance(a.get("halted_hosts"), dict) else None
+            rs = a.get("restart") if isinstance(a.get("restart"), dict) else {}
+            r0 = _t(rs.get("start"))
+            rst_h = (n - r0) / 3600 if r0 is not None and n is not None and e is not None and e <= r0 <= n else None
             out.append({"attempt": a.get("attempt"), "start": a.get("start"), "end": a.get("end"),
                         # D-231: the stack's host telemetry while halted (hostmon), else the hours are an assumption
                         "halted_up": ("the stack's %d hosts wrote host telemetry every 10 s throughout (hostmon, "
@@ -701,7 +718,11 @@ def earlier_attempt_cost(runs: list, cost: dict) -> None:
                         "next_start": nxt.get("start"), "running_h": round(run_h, 4) if run_h is not None else None,
                         "halted_h": round(halt_h, 4) if halt_h is not None else None, "usd_per_h": rate,
                         "running_usd": round(run_h * rate, 4) if run_h is not None and rate is not None else None,
-                        "halted_usd": round(halt_h * rate, 4) if halt_h is not None and rate is not None else None})
+                        "halted_usd": round(halt_h * rate, 4) if halt_h is not None and rate is not None else None,
+                        **({"restart_start": rs.get("start"), "restart_states": list(rs.get("states") or []),
+                            "restart_h": round(rst_h, 4),
+                            "restart_usd": round(rst_h * rate, 4) if rate is not None else None}
+                           if rst_h is not None else {})})
         c["scored_attempt_only"] = True
         c["earlier_attempts"] = out
 
@@ -711,13 +732,16 @@ def earlier_cost_html(cost: dict) -> str:
     rows = []
     for k, c in sorted(cost.items()):
         for a in (c or {}).get("earlier_attempts") or []:
+            rst = (" (of which %s h, $%s, restarting: %s from %s, the engine's record)" % (
+                _f(a["restart_h"]), _f(a.get("restart_usd"), 0), escape(", ".join(a.get("restart_states") or [])),
+                escape(str(a.get("restart_start")))) if isinstance(a.get("restart_h"), (int, float)) else "")
             rows.append("round %s: its cost covers the scored attempt only; attempt %s ran %s h (%s to %s), $%s, and "
-                        "stood halted %s h until the next attempt started (%s), $%s, at $%s/h (list-price estimates, "
-                        "not in the round cost)" % (escape(str(k)), escape(str(a["attempt"])), _f(a["running_h"]),
-                                                    escape(str(a["start"])), escape(str(a["end"])),
-                                                    _f(a["running_usd"], 0), _f(a["halted_h"]),
-                                                    escape(str(a["next_start"])), _f(a["halted_usd"], 0),
-                                                    _f(a["usd_per_h"])) + (
+                        "stood halted %s h until the next attempt started (%s), $%s%s, at $%s/h (list-price "
+                        "estimates, not in the round cost)" % (escape(str(k)), escape(str(a["attempt"])),
+                                                               _f(a["running_h"]), escape(str(a["start"])),
+                                                               escape(str(a["end"])), _f(a["running_usd"], 0),
+                                                               _f(a["halted_h"]), escape(str(a["next_start"])),
+                                                               _f(a["halted_usd"], 0), rst, _f(a["usd_per_h"])) + (
                 "; while halted %s" % escape(a["halted_up"]) if a.get("halted_up") else
                 "; that the stack was up while halted is assumed (no host telemetry in the window)"))
     return ('<p class="note">Earlier attempts (D-213): %s.</p>' % "; ".join(rows)) if rows else ""
@@ -1297,6 +1321,10 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
            "validation_notes": {q: [{"outcome": o, "text": t} for o, t in rows] for q, rows in ev_notes.items()}}
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
+    # D-233: every failed warm-up execution of the rounds' TC-SER-01 units (recorded, not scored); [] when none failed
+    doc["warmup_failures"] = [dict(e, run=r.get("run_id"), query=q) for r in runs
+                              for q in sorted(r.get("warmup_failures") or {}, key=_qkey)
+                              for e in r["warmup_failures"][q]]
     doc["ch_system"] = ch_system()
     doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |
                                         {e["qid"] for e in exr}, key=_qkey))      # D-189, D-211, D-228

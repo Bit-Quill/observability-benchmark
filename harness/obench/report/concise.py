@@ -145,6 +145,10 @@ def _plain(reason: str):
     if m:
         return "%s answered HTTP %s in %s of %s literal sets (TC-VAL-01)%s." % (
             m.group(1), m.group(2), m.group(3), m.group(4), (": " + m.group(5).rstrip(".")) if m.group(5) else "")
+    m = re.search(r"mismatch in (\d+) of (\d+) literal sets(?! \(\d+ error)(?: \(the other ([^)]*)\))?", r)
+    if m:                       # D-232: how many sets answered differently, and the others
+        return "The two systems return different answers in %s of %s literal sets%s (TC-VAL-01)." % (
+            m.group(1), m.group(2), (", the other " + m.group(3)) if m.group(3) else "")
     if "mismatch" in r:
         return "The two systems return different answers (TC-VAL-01)."
     if "G-13" in r:
