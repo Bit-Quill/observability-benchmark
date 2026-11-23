@@ -159,7 +159,7 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None, lay
             # Top-level copy of the service name for the index sort: on the composite (Parquet) index a sort key
             # that names a leaf of an object (`resource.attributes.service.name`) makes every segment merge fail
             # ("Sort column ... not found in file"), so segments never merge. The spans index sorts on its
-            # top-level `service_name` the same way (logs in the published template's order, D-248; spans D-266).
+            # top-level `service_name` the same way (logs: time, then service, D-273; spans D-266).
             if ra.get("service.name"):
                 doc["service_name"] = ra["service.name"]
             la = dict(d["log_attributes"][i] or [])
