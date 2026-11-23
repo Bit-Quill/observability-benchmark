@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compare } from "./compare.ts";
+import { compare, takeaway } from "./compare.ts";
 import { queryPanel, renderCompare, tailOf } from "./compare-view.js";
 
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
@@ -205,7 +205,7 @@ test("D-241..D-247: the AZ note, the common set, timed executions, kept, the att
   assert.ok(h.includes("how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the probe&#x27;s pick"));   // D-242
   assert.ok(!h.includes("subnet, the probe"));
   assert.ok(h.includes(`between the stacks over the ${M.common.n} common queries (geometric mean 4.9%)`) && h.includes(`between the stacks over the ${S.common.n} common queries (geometric mean 4.5%)`));   // D-243
-  assert.ok(M.takeaway.endsWith("; timed executions in TC-SER-01 and TC-SER-02 failed on every campaign (HTTP 429, HTTP 503, timeouts)"));   // D-244
+  assert.ok(M.takeaway.includes("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on "));   // D-244, D-259
   assert.ok(h.includes("Timed executions, on this card and in the tier\u2019s title: those a serial latency test times, TC-SER-01\u2019s after its warm-ups, TC-SER-02\u2019s first run on the loaded data"));
   assert.ok(h.includes("Warm-up executions (TC-SER-01, before its timed ones; not timed executions) are recorded but not scored"));
   assert.ok(h.includes('<th class="r">kept</th>') && !h.includes('<th class="r">scored</th>') && h.includes("kept: the queries the answer check kept"));   // D-245
@@ -214,4 +214,32 @@ test("D-241..D-247: the AZ note, the common set, timed executions, kept, the att
   // the synthetic fixture carries an end record too (the parity test covers the field)
   const syn = renderCompare(compare(docs, NAMES));
   assert.ok(syn.includes("the conductor&#x27;s halt record"));
+});
+
+test("D-259: the title names, per test, the campaigns with a failed timed execution in it", () => {
+  const rd = ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-M`);
+  const m = compare(rd.map((n) => fx(`real/${n}`)), rd);
+  const [M] = m.tiers;
+  assert.ok(M.takeaway.endsWith("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 and OS 3.9, dedicated managers (HTTP 429, HTTP 503, timeouts)"), M.takeaway);
+  assert.ok(!M.takeaway.includes("TC-SER-02 failed on every campaign"));
+  const h = renderCompare(m);
+  assert.ok(h.includes(M.takeaway.replace(/'/g, "&#x27;")));
+  const t = (f: any[][]) => takeaway({ tier: "M", ch_name: "ClickStack", pairs: [], view_pairs: [], runs: f.map((x, i) => ({ label: "ABC"[i], failures: x })) });
+  const s1 = { test: "TC-SER-01", http: [503] }, s2 = { test: "TC-SER-02", http: [429] };
+  assert.ok(t([[s1], [s2], [{ http: [503] }]]).endsWith("; timed executions failed in TC-SER-01 on A, in TC-SER-02 on B and on C (HTTP 429, HTTP 503)"));
+  assert.ok(t([[s1], [], []]).endsWith("; timed executions failed in TC-SER-01 on A (HTTP 503)"));
+});
+
+test("D-253 and D-259 in one title: the pair texts, then the failures per test, as compare.py (test_d256_report_accuracy6.py)", () => {
+  const f = [[{ test: "TC-SER-01", http: [503] }, { test: "TC-SER-02", http: [429] }], [{ test: "TC-SER-01", http: [] }], [{ test: "TC-SER-01", http: [503] }]];
+  const runs = ["OS 3.7", "OS 3.9, no dedicated managers", "OS 3.9, dedicated managers"].map((label, i) => ({ label, failures: f[i] }));
+  const t: any = { tier: "S", ch_name: "ClickStack", runs, view_pairs: [[1, 0], [2, 0], [2, 1]], pairs: [
+    { x: 1, y: 0, os: 1.0335, os_lo: 1.0063, os_hi: 1.0616, normalised: 1.0362, normalised_lo: 0.9960, normalised_hi: 1.0781 },
+    { x: 2, y: 0, os: 0.5, os_lo: 0.48, os_hi: 0.52, normalised: 0.5, normalised_lo: 0.49, normalised_hi: 0.51 },
+    { x: 2, y: 1, os: 1.018, os_lo: 0.9921, os_hi: 1.0444, normalised: 1.059, normalised_lo: 1.0271, normalised_hi: 1.0934 }] };
+  assert.equal(takeaway(t), "On tier S, OS 3.9, no dedicated managers is 3% slower than OS 3.7 (direct; normalised by ClickStack the same "
+    + "within spread); OS 3.9, dedicated managers is 2.0\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is the "
+    + "same within measurement spread as OS 3.9, no dedicated managers (95% CI 0.992-1.044; normalised by "
+    + "ClickStack 6% slower, 95% CI 1.027-1.093); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 "
+    + "(HTTP 429, HTTP 503, timeouts)");
 });

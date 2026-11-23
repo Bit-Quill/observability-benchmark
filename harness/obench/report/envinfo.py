@@ -757,6 +757,15 @@ def _live_sig(rec):
     return json.dumps({"domain": dom, "indices": ix}, sort_keys=True)
 
 
+def capture_rows(have: list) -> list:
+    """The capture table's row of each round: run, domain ARN, service software, AZ. D-260: a value the capture
+    holds none of (an external domain's ARN and service software) reads "not recorded", not "None"."""
+    def rec(v, code=False):
+        return "not recorded" if v is None else ("<code>%s</code>" % escape(str(v)) if code else escape(str(v)))
+    return [[escape(rid), rec(r["domain"].get("arn"), True), rec(r["domain"].get("service_software")),
+             escape(", ".join(r["domain"].get("vpc_availability_zones") or []))] for rid, r in have]
+
+
 def os_live_campaign_html(infos, repo_root) -> str:
     recs = [(i["id"], os_live(i["path"])) for i in infos]
     locks = {i["id"]: _rj(os.path.join(i["path"], "versions.lock.json"), {}) or {} for i in infos}
@@ -767,9 +776,7 @@ def os_live_campaign_html(infos, repo_root) -> str:
     note = ("Every round with a capture (%d of %d) had the same domain configuration and the same index settings and "
             "mappings." % (len(have), len(recs)) if len(sigs) == 1
             else "<b>The rounds' domains or indices differ</b>: compare the rows below.")
-    drows = [[escape(rid), "<code>%s</code>" % escape(str(r["domain"].get("arn"))),
-              escape(str(r["domain"].get("service_software"))),
-              escape(", ".join(r["domain"].get("vpc_availability_zones") or []))] for rid, r in have]
+    drows = capture_rows(have)
     drows += [[escape(rid), "not captured", "", ""] for rid, r in recs if not r.get("domain")]
     irows = []
     for rid, r in have:

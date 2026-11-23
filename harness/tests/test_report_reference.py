@@ -14,6 +14,10 @@ gains `systems.os_identity`; nothing else differs. D-189 rebuilt the two campaig
 `catalog`, each run's `plan` and each query's `per_stack_log_sd`; index.html and concise.html are unchanged. D-191
 rebuilt the two index.html references: the note of the EC2 host table says the ARN has the account the env records
 (it said the account is replaced by `<account>`); nothing else differs.
+D-256..D-261 rebuilt all six: index.html's readings note says every column is over the round's scored queries and
+the column reads "published (the headline)"; the scored-rounds row and the capture table say "not recorded" for a
+service software they do not hold (D-260); concise.html's header names the schema CH stands for (D-261);
+campaign-report.json gains `readings.headline.merged.*.n`. Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

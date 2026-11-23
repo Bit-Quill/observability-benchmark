@@ -792,7 +792,9 @@ def _stack_rows(runs, common=None):
                      _n0((r["ingest"].get("ch") or {}).get("rows_per_s")),
                      escape(_kv((r["record"] or {}).get("loader_setting") or (r["ingest"].get("os") or {}).get(
                          "loader"))),
-                     escape(str(r["service_software"])), len(r.get("invalid_units") or []),
+                     # D-260: a run whose env holds no service software (an external domain) says so, not "None"
+                     escape(str(r["service_software"])) if r.get("service_software") is not None else "not recorded",
+                     len(r.get("invalid_units") or []),
                      escape(str((r["record"] or {}).get("code_tree_hash") or "-")[:12])])
     return rows
 

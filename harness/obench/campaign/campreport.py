@@ -853,7 +853,10 @@ def run(task: dict, prog: Progress) -> None:
             with open(os.path.join(work, "attempts.json"), "w") as f:
                 json.dump(att, f, indent=1)
             argv += ["--attempts", os.path.join(work, "attempts.json")]
-        argv += ["--name", task["name"], "--out", out]
+        # D-262: the round pages are rendered again from the synced run folders with this code (a scratch directory;
+        # nothing is written to the run folders or to S3), so a round page's texts follow the merged report's code;
+        # a round whose re-rendered numbers differ keeps its archived page, and the merged page says which
+        argv += ["--rerender-rounds", "--name", task["name"], "--out", out]
         prog.doc["argv"] = argv
         t0 = time.time()
         with open(os.path.join(work, "build.log"), "w") as log:

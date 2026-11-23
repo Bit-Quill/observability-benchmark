@@ -26252,7 +26252,7 @@
      "p99": 241.5977804322853
     }
    ],
-   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions in TC-SER-01 and TC-SER-02 failed on every campaign (HTTP 429, HTTP 503, timeouts)",
+   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 and OS 3.9, dedicated managers (HTTP 429, HTTP 503, timeouts)",
    "tier": "M",
    "unscored": {
     "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"

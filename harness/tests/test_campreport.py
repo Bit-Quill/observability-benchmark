@@ -234,6 +234,7 @@ def test_job_syncs_builds_installs_and_deletes_the_run_folders(tmp_path, monkeyp
     assert a[a.index("--repro") + 1] == w + "r/conductor/r-repro"
     assert a[a.index("--repro-post") + 1] == w + "r/conductor/r-repro-tp"
     assert a[a.index("--name") + 1] == "camp" and "--val" not in a
+    assert "--rerender-rounds" in a                     # D-262: the round pages follow the merged report's code
     assert all([tuple(x) for x in f] == list(cr.ALWAYS_EXCLUDE) for _, _, f in synced)   # full: every file
     assert not Path(task["work"], "runs").exists()                            # deleted; they stay in S3
     from types import SimpleNamespace

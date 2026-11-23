@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Readings a campaign report derives from the archived records beside the published numbers (D-93):
 
-- `headline`: the hot latency ratio OS-OPT/CH as published (every timed execution of TC-SER-01) and as a second
-  reading over executions that no earlier execution of the same text on the same load preceded: the first execution
-  of each text in TC-VAL-01 then TC-VAL-02, both systems (records before TC-SER-04 existed), or OS-OPT TC-SER-01
-  against CH TC-SER-04 (the ClickHouse query condition cache off) when the round ran TC-SER-04. With the CH query
-  log archived, also a model: each CH per-query ratio scaled by the median server-time ratio of CH's repeats of a
-  text to its first execution (ClickHouse only has a server-side record; a model, not a measurement).
+- `headline`: the hot latency ratio OS-OPT/CH as published (the headline: every timed execution of TC-SER-01 over the
+  round's scored queries, D-256) and, over the same queries, as a second reading over executions that no earlier
+  execution of the same text on the same load preceded: the first execution of each text in TC-VAL-01 then TC-VAL-02,
+  both systems (records before TC-SER-04 existed), or OS-OPT TC-SER-01 against CH TC-SER-04 (the ClickHouse query
+  condition cache off) when the round ran TC-SER-04. With the CH query log archived, also a model: each CH per-query
+  ratio scaled by the median server-time ratio of CH's repeats of a text to its first execution (ClickHouse only has a
+  server-side record; a model, not a measurement).
 - `empty_answers`: per query the share of timed TC-SER-01 executions that returned no row, and the category and
   overall ratios without the queries over EMPTY_LIMIT.
 - `knees`: per mix, system and round the knee at 1, 2, 5 and 10 s and at the mix's planned target, from the step
@@ -89,12 +90,35 @@ def scored_ids(run: str, rnd: int) -> list:
     return sorted(q for q, p in ((v or {}).get("summary") or {}).items() if p.get("scored") and q not in empty)
 
 
+def _round_report(run: str, built_dir: str | None = None) -> dict:
+    from .campaign import built_report_dir
+    return _rj(os.path.join(built_report_dir(run, built_dir), "report.json"), {}) or {}
+
+
 def published_ratios(run: str, built_dir: str | None = None) -> dict:
     """{qid: published ratio} from the round's report.json: the run folder's own report/, else the one the campaign
     report built for it in <built_dir>/<run id>/ (campaign.built_report_dir; the run folder itself is read-only)."""
-    from .campaign import built_report_dir
-    rep = _rj(os.path.join(built_report_dir(run, built_dir), "report.json"), {}) or {}
+    rep = _round_report(run, built_dir)
     return {q: v.get("ratio") for q, v in (rep.get("per_query") or {}).items() if v.get("ratio")}
+
+
+def headline_ids(run: str, rnd: int, pub: dict, built_dir: str | None = None, mixed=()) -> list:
+    """D-256: the queries the round's headline scores, the set every reading beside it is taken over: those the
+    answer gate kept (scored_ids) with a published ratio, less those the round report left out for failed executions
+    in a serial latency unit (D-184) or for a changed catalog text (D-147), and less `mixed` (the queries whose rounds
+    ran different forms of a D-250 text, which the campaign report leaves out of every round's scores). A query with a
+    failed execution has a ratio from its successful samples only; it belongs to the sensitivity reading, not to the
+    published one."""
+    ex = _round_report(run, built_dir).get("excluded") or {}
+    out = set(ex.get("failed") or []) | set(ex.get("changed") or []) | set(mixed)
+    return [q for q in ([q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)) if q not in out]
+
+
+def mixed_forms(main_runs: list) -> set:
+    """The queries whose rounds ran different forms of a revised text (D-250, textcheck.mixed), as
+    campaign._unpool_mixed leaves them out."""
+    from . import textcheck
+    return set(textcheck.mixed([textcheck.run_forms(p) for p in main_runs]))
 
 
 # ------------------------------------------------------------------------------------------- item 1: headline
@@ -175,13 +199,14 @@ def headline(main_runs: list, extra_runs: list = (), built_dir: str | None = Non
     """Per round {published, second, model} and the merged readings (geomean over rounds). built_dir: see
     published_ratios."""
     out = {"rounds": {}, "merged": {}}
+    mix = mixed_forms(main_runs)
     for run in main_runs:
         rnd = _round_of(run)
         if rnd is None:
             continue
         rid = os.path.basename(run.rstrip("/"))
         pub = published_ratios(run, built_dir)
-        ids = [q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)
+        ids = headline_ids(run, rnd, pub, built_dir, mix)
         rec = {"round": rnd, "published": _scores(pub, ids)}
         ser4 = _hot_medians(run, rnd, "TC-SER-04", "ch")
         if ser4:
@@ -210,6 +235,7 @@ def headline(main_runs: list, extra_runs: list = (), built_dir: str | None = Non
             continue
         out["merged"][key] = {"overall": _geo([v["overall"] for v in vals]),
                               "per_round": [v["overall"] for v in vals],
+                              "n": [v["n"] for v in vals],               # D-256: the queries of each round
                               "categories": _merge_categories(vals),
                               "label": vals[0].get("label") or "published: every timed execution (TC-SER-01)",
                               "source": vals[0].get("source")}
@@ -253,9 +279,10 @@ def empty_answers(main_runs: list, built_dir: str | None = None) -> dict:
         return {}
     fl = set(out["flagged"])
     with_, without = [], []
+    mix = mixed_forms(main_runs)
     for rid, (run, rnd) in pubs.items():
         pub = published_ratios(run, built_dir)
-        ids = [q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)
+        ids = headline_ids(run, rnd, pub, built_dir, mix)
         with_.append(_scores(pub, ids))
         without.append(_scores(pub, [q for q in ids if q not in fl]))
     def merged(lst):
