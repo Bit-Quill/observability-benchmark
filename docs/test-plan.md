@@ -266,7 +266,13 @@ after the first data node's `REBOOT_NODE` the service refused every further node
 cold test.
 
 Result caches: CH query cache stays at its default (off); the query condition cache stays at its default (on,
-`Production` tier) in T0. The condition cache stores, per data part, the granules a filter excluded, keyed by the
+`Production` tier) in T0. OS-OPT keeps its index caches at the engine defaults as well (D-251; runs before it loaded
+with both off, as the reference definitions have them, D-131): the index bodies set neither `index.queries.cache.enabled`
+nor `index.requests.cache.enable`, so the shard request cache and the node query cache are on. D-94 makes every timed
+text unique, so neither result cache (the OpenSearch shard request cache, the ClickHouse query cache) can answer a timed
+query. The node query cache stores filter clauses separately and can reuse a repeated filter (for example one service)
+across texts with different time windows, while the ClickHouse condition cache keys on the condition as written; that is
+each engine's default behaviour. The condition cache stores, per data part, the granules a filter excluded, keyed by the
 filter, and answers a later query with the same filter from that record. Each load creates new tables, so no entry
 survives into the next round. Within a round, 12 window offsets for 30 serial executions per query (and TC-VAL-02 on the same 12 windows before
 them) made most timed executions repeat a text already run on the load, and queries with the same time filter share
