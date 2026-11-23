@@ -46,8 +46,9 @@ dataset:
   manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
   prebuilt:
     # the typed bodies built from the M pin above with this tree's document code (D-266 spans sort, D-273 logs
-    # sort; docs/operations.md section 7)
-    M: {prefix: datasets/v5/M/42/os-bulk-d273, manifest_sha256: PREBUILT_MANIFEST_SHA256}
+    # sort; docs/operations.md section 7): 201 objects, 1,001,747,257 log and 999,936,151 span documents,
+    # 145,785,851,051 bytes compressed, code hash 04e1918f07b93d51...
+    M: {prefix: datasets/v5/M/42/os-bulk-d273, manifest_sha256: e4df2930658b9783354d009729de2ce481a4149d223bd4215f8cd6efc180e89d}
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
