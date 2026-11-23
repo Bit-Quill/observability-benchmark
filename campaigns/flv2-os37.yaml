@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Flavour "OS 3.7", S again (D-252): one P0 S round (round 1 of plans/p0-S.yaml) on the stack and OpenSearch side of
+# campaigns/flv1-os37.yaml (stack MB, kept: teardown false, D-118), at the same dataset (tier S v5) and frozen loader
+# setting `sweep`, with the code of D-248..D-251: both OS-OPT sorts in the published Optimized-engine templates'
+# order, the OS-OPT caches at the engine defaults, the PPL distinct counts as distinct_count_approx. TC-ING-01 creates
+# the round's indexes from the current index files and drops what the stack held, so no index of an earlier body is
+# read (D-249). The plan carries TC-CAL-02, Q0 and TC-SER-06 (D-180, D-181, D-185), so no post-plan runs. The campaign
+# runs as its own engine instance on the controller of flv1-os37, added with deploy/campaign-add.sh (D-170) as an
+# existing stack, from its own code tree (--tree, D-173).
+schema: obench-campaign/1
+name: flv2-os37
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 cluster manager nodes, 3 CH, 2 clients
+region: us-west-2
+# the S round as flv1-os37's S round
+estimate_h: 1.5
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; the stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  os_label: OS 3.7                 # the OpenSearch system's name in the reports
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az1: [MB]
+dataset:
+  tier: S
+  # D-123, D-167: tier S v5, from seed v4 with typed attribute values (D-164): 100,116,080 log records and 99,969,540
+  # spans in 201 files (reference files samples/v5/S.*.json, whose manifest is its pin), as in
+  # campaigns/flv1-os37.yaml. COMPAT's G-15 reads the sample below, so no other tier is copied.
+  tiers: {S: datasets/v5/S/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader setting frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count), as in
+# campaigns/flv1-os37.yaml; the load is a prerequisite here, its rates are recorded and not scored (ingest is P2).
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: flv2-os37-s, kind: round, stack: MB, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 1.5, teardown: false, params: {tiers: [S]}}
