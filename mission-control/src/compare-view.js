@@ -648,10 +648,11 @@ function contextBlock(t, P) {
     const q = tq(o, "queryable_s"), st = tq(o, "settled_s"), nt = tq(o, "note"), wm = tq(o, "watch_max_s");
     const wb = tq(o, "watch_began_s"), sm = tq(o, "settled_measured"), qp = tq(o, "queryable_polls");
     // D-226: a time only where the record holds a reading; else what the record does say
+    // D-265: when the watch began is the unit's end minus the last write, both recorded; named as such
     const qv = (i) => (isNum(q[i]) && qp[i] === 1 ? `by the first poll, ${fsec(q[i])} after the last write (upper bound)` : fsec(q[i]));
     // D-221: "not settled after N s" counts from the target's last acknowledged write; the watch has a limit of its own
     // D-247: N is the engine's own note (settle.json), named as its record
-    const sv = (i) => (isNum(st[i]) && sm[i] === false ? `before the watch began (watch began ${fsec(wb[i])} after the last write)` : isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]).replace(/^not settled after (\d+) s$/, (m0, n) => `not settled ${n} s after its last write (settle.json, the engine\u2019s record${isNum(wm[i]) ? `; watch ended at its ${wm[i].toFixed(0)} s limit` : ""})`) : DASH);
+    const sv = (i) => (isNum(st[i]) && sm[i] === false ? `before the watch began (it began at the load unit\u2019s end, ${fsec(wb[i])} after the last write)` : isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]).replace(/^not settled after (\d+) s$/, (m0, n) => `not settled ${n} s after its last write (settle.json, the engine\u2019s record${isNum(wm[i]) ? `; watch ended at its ${wm[i].toFixed(0)} s limit` : ""})`) : DASH);
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td><svg width="166" height="10" aria-hidden="true"><rect width="${n1((r.load.os || 0) / mx * 160)}" height="8" y="1" fill="var(--f${r.colour})"/></svg></td>`
       + `<td class="r b">${fint(r.load.os)}</td><td class="r">${fint(r.load.ch)}</td><td class="r">${fmin(o.seconds)}</td><td class="r">${fmin(c.seconds)}</td>`
       + `<td class="r">${esc(qv(0))} / ${esc(qv(1))}</td><td class="r">${esc(sv(0))} / ${esc(sv(1))}</td></tr>`;

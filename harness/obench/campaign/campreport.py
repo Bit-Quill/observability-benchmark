@@ -314,8 +314,12 @@ def attempt_records(uri: str, dest: str, profile=None) -> dict:
                 rows, files = 0, set()
                 for b in [f for f in fl if re.fullmatch(r"bulks-\d+\.jsonl", f)]:
                     for x in get(base + c + "/" + b) or []:
-                        if x.get("code") == 200 and not x.get("items_err"):
-                            rows += int(x.get("docs") or 0)
+                        # D-264: by item, as the loader counts (loaders/multi.py): a bulk answered HTTP 200 still
+                        # carries the items it did not index (items_err, items_429, items_retry, items_unresolved)
+                        n = int(x.get("docs") or 0) - sum(int(x.get(k) or 0) for k in (
+                            "items_err", "items_429", "items_retry", "items_unresolved"))
+                        if x.get("code") == 200 and n > 0:
+                            rows += n
                             files.add(x.get("file"))
                     try:
                         os.remove(os.path.join(dest, (base + c + "/" + b).replace("/", "__")))
@@ -341,7 +345,7 @@ def load_summary(clients: dict, le: dict) -> dict | None:
     """D-216: what a stopped load did, from its clients' worker.json and its load-errors.json: per client its
     target, files, the files whose bulks answered HTTP 200 with items inside at status 5xx (with the item counts
     per error type and the window they came in), the files it then stopped (partly loaded: some bulks
-    acknowledged; never sent: none), the rows acknowledged and when its loader ended."""
+    acknowledged; never sent: none), the rows acknowledged item by item (D-264) and when its loader ended."""
     if not clients:
         return None
     out = []

@@ -25,7 +25,12 @@ WORKER_B = {"files": 2, "t1": 1795303395.65, "per_file": [
     {"file": "s1", "index": "obench-spans-r1", "docs": 10, "partial": False},
     {"file": "s2", "index": "obench-spans-r1", "docs": 20, "partial": False}]}
 BULKS = [{"code": 200, "docs": 100, "items_err": 0, "file": "p1"}, {"code": 200, "docs": 50, "items_err": 0, "file": "p3"},
-         {"code": 200, "docs": 7, "items_err": 0, "file": "p1"}]
+         {"code": 200, "docs": 7, "items_err": 0, "file": "p1"},
+         # D-264: a bulk answered HTTP 200 whose items partly failed adds only the items it indexed
+         {"code": 200, "docs": 40, "items_err": 0, "items_unresolved": 30, "file": "p2",
+          "failures": {"500 i_o_exception": 30}},
+         {"code": 200, "docs": 5, "items_err": 0, "items_unresolved": 5, "file": "p2"},
+         {"code": 503, "docs": 9, "items_err": 0, "file": "p1"}]
 LE = {"mc_line": "load errors: logs: ...", "targets": {"obench-logs-r1": {
     "groups": [{"kind": "item", "type": "translog_upload_failed_exception", "count": 1135,
                 "first": "2026-01-01T22:29:25.910Z", "last": "2026-01-01T22:29:26.177Z"},
@@ -74,13 +79,13 @@ def test_a_stopped_load_in_the_clients_own_records(records, tmp_path):
     ls = c["units"][0]["load"]
     a = next(x for x in ls["clients"] if x["client"] == "cli-a")
     assert (a["failed_files"], a["partly_loaded"], a["never_sent"], a["http"]) == (2, 1, 1, [200])
-    assert a["acked"] == {"rows": 157, "files": 2}
+    assert a["acked"] == {"rows": 167, "files": 3}      # D-264: 100 + 50 + 7 + (40 - 30) + (5 - 5); the 503 bulk adds none
     t = c["text"]
     assert t.startswith("r1-TC-ING-01-os: the load stopped: between 2026-01-01T22:28:50Z and 2026-01-01T22:29:26Z, "
                         "bulk requests of client cli-a (logs) answered HTTP 200 with 2,370 items inside them at status "
                         "500 (1,135 translog_upload_failed_exception, 1,235 i_o_exception) in 2 of its 4 logs files; "
-                        "the client then stopped its other 2 files: 1 partly loaded and 1 never sent, with 157 logs "
-                        "rows acknowledged across 2 files")
+                        "the client then stopped its other 2 files: 1 partly loaded and 1 never sent, with 167 logs "
+                        "rows acknowledged across 3 files")
     assert "client cli-b's loader (spans, 2 files) finished at 2026-11-21T23:23:15Z" in t
     assert "the unit ended failed at 2026-01-01T23:25:23Z; then G-03 failed (load-check.json missing); the conductor " \
            "halted at 2026-01-01T23:49:30Z" in t
