@@ -47,14 +47,17 @@ PURPOSE = {
     "opensearch/obench-logs-index.json": ("OS-OPT logs index (typed layout, D-164): strict record fields, the "
                                           "attribute maps as disable_objects objects with the typed attribute keys "
                                           "declared before ingest (%s) and every string key discovered at load "
-                                          "through the keyword dynamic template, sorted by service then time, "
+                                          "through the keyword dynamic template, sorted by service ascending, then time "
+                                          "descending (the published template's order, D-248), "
                                           "without the settings 3.7 lacks" % osmapping.typed_summary("logs"),
                                           "TC-ING-01 creates and loads it for a dataset with attribute types; every "
                                           "timed OS-OPT logs query reads it"),
     "opensearch/obench-spans-index.json": ("OS-OPT spans index (typed layout, D-164): strict span fields, the "
                                            "attribute maps as disable_objects objects with the typed attribute keys "
                                            "declared before ingest (%s) and every string key discovered at load "
-                                           "through the keyword dynamic template, the span events as a nested field"
+                                           "through the keyword dynamic template, the span events as a nested field, "
+                                           "sorted by service ascending, then start time descending (the "
+                                           "published template's order, D-248)"
                                            % osmapping.typed_summary("spans"),
                                            "TC-ING-01 creates and loads it for a dataset with attribute types; every "
                                            "timed OS-OPT trace query reads it"),
@@ -935,7 +938,14 @@ def field_map_html(fm, ch_src, os_src) -> str:
 
 # ------------------------------------------------------------------ generated statements
 
-def generated_html(env, db) -> str:
+def other_os_files(lock, repo_root=None) -> list:
+    """D-248, D-251: the OS-OPT index files whose sha256 the run recorded differs from this tree's."""
+    rec = (lock or {}).get("schema_files") or {}
+    here = file_hashes(repo_root)
+    return sorted(k for k, v in rec.items() if k.startswith("opensearch/obench-") and k in here and here[k] != v)
+
+
+def generated_html(env, db, lock=None, repo_root=None) -> str:
     from .. import chschema
     from ..loaders import ch_insert, os_bulk
     from .model import ch_system
@@ -966,6 +976,11 @@ def generated_html(env, db) -> str:
         ix = os_bulk.TARGETS[target][2][:-len("-index.json")] + "-" + rnd
         out.append("<details><summary>OS-OPT <code>PUT /%s</code></summary><pre>%s</pre></details>" % (
             escape(ix), escape(json.dumps(body, indent=1, sort_keys=True))))
+    oth = other_os_files(lock, repo_root) if lock else []
+    if oth:
+        out.append('<p class="note">This run created its OS-OPT indexes from another version of %s (the hashes it '
+                   'recorded differ from this tree\'s): the bodies above are this tree\'s, and the settings the '
+                   'indexes loaded with are those of the live indices above.</p>' % escape(", ".join(oth)))
     return "".join(out)
 
 
@@ -993,12 +1008,16 @@ def _g15_ok(run_path):
     return None if not r else bool(r.get("templates_ok"))
 
 
-def _os_ok(os_rec, repo_root):
+def _os_ok(os_rec, repo_root, lock=None):
+    """True / False: the live indices carry every setting and mapping of their repository file; "other" when the run
+    created an index from another version of its file (D-248, D-251: this tree's file is not the one it ran)."""
     from .envinfo import template_diff
     if not os_rec or not os_rec.get("indices"):
         return None
     for ix, d in os_rec["indices"].items():
-        td = template_diff(ix, d, repo_root, os_rec.get("layout"))      # the run's layout (envinfo.os_live)
+        td = template_diff(ix, d, repo_root, os_rec.get("layout"), lock)      # the run's layout (envinfo.os_live)
+        if td.get("other_version"):
+            return False if td["mapping_diff"] else "other"        # the D-248/D-251 change touched settings only
         if not td.get("template") or td["settings_changed"] or td["mapping_diff"]:
             return False
     return True
@@ -1048,8 +1067,9 @@ def run_section(run_path, repo_root) -> str:
         ("live ClickHouse tables equal the repository DDL", (_yn(not chk["differences"]) + (
             " (%d element(s) written out by ClickHouse itself)" % chk["added"] if not chk["differences"] else ""))
          if chk else "not captured"),
-        ("live OS-OPT indices carry every setting and mapping of their repository file", _yn(_os_ok(i["os"],
-                                                                                                    repo_root))),
+        ("live OS-OPT indices carry every setting and mapping of their repository file", (
+            "created from another version of the file (see the live indices)" if _os_ok(i["os"], repo_root, i["lock"])
+            == "other" else _yn(_os_ok(i["os"], repo_root, i["lock"])))),
         ("field map complete", _yn(not fm["issues"], "yes", "%d issue(s)" % len(fm["issues"]))),
         ("same rows on both systems (G-03)", escape(_g03_text(g03))),
         ("unmodified AWS OTel templates load on the build under test (G-15)", _yn(_g15_ok(run_path), "pass", "fail")),
@@ -1059,9 +1079,9 @@ def run_section(run_path, repo_root) -> str:
             + "<h3>Side by side</h3>" + envinfo.schema_html(repo_root, i["lock"], run_path)
             + "<h3>Field map</h3>" + field_map_html(fm, ch_src, os_src)
             + "<h3>Live ClickHouse tables</h3>" + ch_live_html(i["ch"], i["env"], i["db"])
-            + "<h3>OS-OPT domain and live indices</h3>" + envinfo.os_live_html(i["os"], repo_root)
+            + "<h3>OS-OPT domain and live indices</h3>" + envinfo.os_live_html(i["os"], repo_root, i["lock"])
             + "<h3>Canonical Parquet schema</h3>" + parquet_html(parquet_of(run_path, i["ds"]))
-            + "<h3>Statements the loaders send</h3>" + generated_html(i["env"], i["db"])
+            + "<h3>Statements the loaders send</h3>" + generated_html(i["env"], i["db"], i["lock"], repo_root)
             + "<h3>Schema files</h3>" + files
             + "<h3>G-15: the AWS OTel templates on the build under test</h3>" + g15_html(run_path))
 
@@ -1141,8 +1161,8 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + "<h3>OS-OPT domain and live indices</h3>" + envinfo.os_live_campaign_html(
                 [{"id": i["id"], "path": i["path"]} for i in infos], repo_root)
             + "<h3>Canonical Parquet schema</h3>" + parquet_html(parquet_of(first["path"], first["ds"]))
-            + "<h3>Statements the loaders send (%s)</h3>" % escape(first["id"]) + generated_html(first["env"],
-                                                                                                  first["db"])
+            + "<h3>Statements the loaders send (%s)</h3>" % escape(first["id"]) + generated_html(
+                first["env"], first["db"], first["lock"], repo_root)
             + "<h3>Schema files</h3>" + files
             + "<h3>G-15: the AWS OTel templates on the build under test (%s)</h3>" % escape(first["id"])
             + g15_html(first["path"]))

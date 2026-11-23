@@ -747,17 +747,21 @@ def _rel(p):
 def _pair_text(p: dict, ch_name: str = "ClickStack"):
     """D-199: ('X% slower than', tail) only when the pair's 95% interval excludes 1; else ('the same within
     measurement spread as', ' (95% CI a-b)'); with no interval (a report built before D-199) the ratio as before and
-    a tail that says so. D-240: a direct difference whose normalised interval includes 1 says so in the tail. None
-    without a ratio."""
+    a tail that says so. D-240: a direct difference whose normalised interval includes 1 says so in the tail; D-253: so
+    does a direct interval that includes 1 while the normalised one excludes it. None without a ratio."""
     rel = _rel((p or {}).get("os"))
     if not rel:
         return None
     lo, hi = p.get("os_lo"), p.get("os_hi")
     if lo is None or hi is None:
         return rel, " (no interval: a report built before D-199)"
-    if lo <= 1 <= hi:
-        return "the same within measurement spread as", " (95%% CI %.3f-%.3f)" % (lo, hi)     # D-215
     nlo, nhi = p.get("normalised_lo"), p.get("normalised_hi")
+    if lo <= 1 <= hi:
+        tail = " (95%% CI %.3f-%.3f" % (lo, hi)                                                 # D-215
+        nrel = _rel(p.get("normalised")) if nlo is not None and nhi is not None and not nlo <= 1 <= nhi else None
+        if nrel:                                                                                # D-253
+            tail += "; normalised by %s %s, 95%% CI %.3f-%.3f" % (ch_name, nrel.rsplit(" ", 1)[0], nlo, nhi)
+        return "the same within measurement spread as", tail + ")"
     if nlo is not None and nhi is not None and nlo <= 1 <= nhi:
         return rel, " (direct; normalised by %s the same within spread)" % ch_name
     return rel, ""

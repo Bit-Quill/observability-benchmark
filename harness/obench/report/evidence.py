@@ -320,9 +320,29 @@ def agreement(rounds: list) -> dict:
 #   {os:COL} {ch:COL}    column COL of the first differing row of the first such set, on each engine
 #   {os_name}            the OpenSearch system's name in the report: OS-OPT, or the label of an external target (D-177)
 #   {os_version}         the OpenSearch version the runs of those sets observed (G-01 `GET /` version.number)
+#   {dc_os} {dc_ch}      D-250: over every validation set of the query that compared an approximate metric, whether
+#                        the engine's values equalled the exact reference in all of them ("equalled the exact count in
+#                        all 15 literal sets") or the largest difference ("differed from the exact count by up to 0.91%
+#                        in 9 of 15 literal sets"): what the run's own records show, whatever function the text used
 # A part in [[ ]] is left out when a placeholder inside it has no value.
 EXPLAIN_ORDER = ("mismatch", "error", "approx")
-_PH = re.compile(r"\{(sets|of|worst_os|worst_ch|groups|os_name|os_version|(?:os|ch):[^{}]+)\}")
+_PH = re.compile(r"\{(sets|of|worst_os|worst_ch|dc_os|dc_ch|groups|os_name|os_version|(?:os|ch):[^{}]+)\}")
+
+
+def exactness(sets: list, side: str) -> str | None:
+    """D-250: what the sets' records show of one engine's approximate metrics against the exact reference (see
+    {dc_os}); None when no set recorded a comparison for it."""
+    errs = [((x.get("details") or {}).get("worst_rel_err") or {}).get(side) for x in sets]
+    errs = [e for e in errs if isinstance(e, (int, float))]
+    if not errs:
+        return None
+    n = len(errs)
+    off = [e for e in errs if e]
+    if not off:
+        return "equalled the exact count in %s" % ("the one literal set" if n == 1 else "all %d literal sets" % n)
+    fin = [e for e in off if e != float("inf")]
+    size = ("by up to %s" % _pct(max(fin))) if fin else "(an exact count of 0 against a non-zero value)"
+    return "differed from the exact count %s in %d of %d literal sets" % (size, len(off), n)
 
 
 def _pct(x):
@@ -342,16 +362,19 @@ def _first_diff(sets, side, col):
     return None
 
 
-def fill_explain(text: str, sets: list, n_of: int, os_name: str = NAME["os"], os_version: str | None = None) -> str:
+def fill_explain(text: str, sets: list, n_of: int, os_name: str = NAME["os"], os_version: str | None = None,
+                 all_sets: list | None = None) -> str:
     """One catalog explanation with the run's own numbers and the OpenSearch system's name and observed version
-    (see above)."""
+    (see above). `all_sets`: every validation set of the query ({dc_os}, {dc_ch}; default `sets`)."""
     # an infinite relative error (an exact value of 0) carries no size: the largest finite one is shown
     w = {k: max([v for v in (((x.get("details") or {}).get("worst_rel_err") or {}).get(k) or 0.0 for x in sets)
                  if v != float("inf")] + [0.0]) for k in SYS}
     g = next(((x.get("details") or {}).get("groups") for x in sets if (x.get("details") or {}).get("groups")), None)
     val = {"sets": str(len(sets)), "of": str(n_of), "worst_os": _pct(w["os"]), "worst_ch": _pct(w["ch"]),
            "groups": "{:,}".format(g) if isinstance(g, int) else None, "os_name": os_name or NAME["os"],
-           "os_version": os_version or None}
+           "os_version": os_version or None,
+           "dc_os": exactness(sets if all_sets is None else all_sets, "os"),
+           "dc_ch": exactness(sets if all_sets is None else all_sets, "ch")}
 
     def one(m):
         k = m.group(1)
@@ -403,7 +426,7 @@ def explanations(rounds: list, cat) -> dict:
         for o in EXPLAIN_ORDER:
             hit = [x for x in xs if x.get("outcome") == o]
             if hit and ex.get(o):
-                rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs), os_name, ver)))
+                rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs), os_name, ver, all_sets=xs)))
         if rows:
             out[q] = rows
     return out

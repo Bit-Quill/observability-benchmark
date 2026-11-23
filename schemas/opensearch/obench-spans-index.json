@@ -3,8 +3,6 @@
     "index.number_of_shards": 6,
     "index.number_of_replicas": 0,
     "index.codec": "best_compression",
-    "index.queries.cache.enabled": false,
-    "index.requests.cache.enable": false,
     "index.pluggable.dataformat": "composite",
     "index.pluggable.dataformat.enabled": true,
     "index.composite.primary_data_format": "parquet",
@@ -13,13 +11,11 @@
     ],
     "index.sort.field": [
       "service_name",
-      "span_name",
       "timestamp"
     ],
     "index.sort.order": [
       "asc",
-      "asc",
-      "asc"
+      "desc"
     ]
   },
   "mappings": {
