@@ -2775,7 +2775,7 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az2",
-       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_source": "the AZ ID of our stack's subnet; how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "az_text": "our stack: euw1-az2 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
@@ -3036,6 +3036,7 @@
         {
          "attempt": 1,
          "end": "2026-01-01T23:49:30Z",
+         "end_record": "the conductor's halt record",
          "halted_h": 2.7181,
          "halted_up": null,
          "halted_usd": 31.2038,
@@ -3142,7 +3143,7 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az3",
-       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_source": "the AZ ID of our stack's subnet; how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "az_text": "our stack: euw1-az3 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
@@ -3391,7 +3392,7 @@
      "p99": 103.81792156959227
     }
    ],
-   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
+   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions in TC-SER-01 and TC-SER-02 failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
    "tier": "S",
    "unscored": {},
    "view_pairs": [
@@ -4560,7 +4561,7 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az2",
-       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_source": "the AZ ID of our stack's subnet; how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "az_text": "our stack: euw1-az2 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"

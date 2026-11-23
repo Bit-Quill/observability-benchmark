@@ -115,7 +115,7 @@ test("D-207..D-214: sources of the setup, the answer check, n, the CS label, one
   assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("Mismatched: 3.7 r1: Q4; 3.7 r2: Q4; 3.9 no mgr: Q4") && h.includes("add up to the queries checked"));
   assert.ok(h.includes("up to 20 timed executions within the 120 s budget per query and system"));
   assert.ok(h.includes("geo mean of the stacks"));
-  assert.ok(h.includes("not settled 847 s after its last write (watch ended at its 600 s limit)"));   // D-221
+  assert.ok(h.includes("not settled 847 s after its last write (settle.json, the engine\u2019s record; watch ended at its 600 s limit)"));   // D-221, D-247
   assert.ok(h.includes("Attempt 1, not in the round cost") && h.includes("the scored attempt only"));
   assert.ok(h.includes('data-q="Q7"'), "a query OpenSearch never answered is listed with its ClickStack medians");
   check(queryPanel(m, 0, "Q7"), "panel Q7");
@@ -194,4 +194,24 @@ test("D-232..D-240: answer-check sets, timed and warm-up failures, the restart, 
   const old = compare([fx("old-m-os37")], ["old"]);
   const ho = renderCompare(old);
   assert.ok(!ho.includes("failed warm-ups") && !ho.includes("nothing to add back"));
+});
+
+test("D-241..D-247: the AZ note, the common set, timed executions, kept, the attempt's end, the settle record", () => {
+  const rd = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
+  const m = compare(rd.map((n) => fx(`real/${n}`)), rd);
+  const h = renderCompare(m);
+  check(h, "real D-241");
+  const [S, M] = m.tiers;
+  assert.ok(h.includes("how it was chosen, as the deploy configuration notes it (not a measurement this run recorded): the probe&#x27;s pick"));   // D-242
+  assert.ok(!h.includes("subnet, the probe"));
+  assert.ok(h.includes(`between the stacks over the ${M.common.n} common queries (geometric mean 4.9%)`) && h.includes(`between the stacks over the ${S.common.n} common queries (geometric mean 4.5%)`));   // D-243
+  assert.ok(M.takeaway.endsWith("; timed executions in TC-SER-01 and TC-SER-02 failed on every campaign (HTTP 429, HTTP 503, timeouts)"));   // D-244
+  assert.ok(h.includes("Timed executions, on this card and in the tier\u2019s title: those a serial latency test times, TC-SER-01\u2019s after its warm-ups, TC-SER-02\u2019s first run on the loaded data"));
+  assert.ok(h.includes("Warm-up executions (TC-SER-01, before its timed ones; not timed executions) are recorded but not scored"));
+  assert.ok(h.includes('<th class="r">kept</th>') && !h.includes('<th class="r">scored</th>') && h.includes("kept: the queries the answer check kept"));   // D-245
+  assert.ok(h.includes("2.5 h running until 11-21 23:49:30 UTC, the conductor&#x27;s halt record ($14.11)"));   // D-246
+  assert.ok(h.includes("not settled 847 s after its last write (settle.json, the engine\u2019s record; watch ended at its 600 s limit)"));   // D-247
+  // the synthetic fixture carries an end record too (the parity test covers the field)
+  const syn = renderCompare(compare(docs, NAMES));
+  assert.ok(syn.includes("the conductor&#x27;s halt record"));
 });

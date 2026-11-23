@@ -404,19 +404,28 @@ def sensitivity(runs: list, mg: dict) -> dict | None:
     """D-184 across rounds: the merged headline (D-114, the queries every round kept) with every query some round left
     out for failed executions added back: per round its sensitivity ratio for such a query (the failed executions
     counted at the limit or the probe median, obench.report.build), else its own ratio; a query a round compared on
-    neither way is left out and named. The geomean over the rounds of each round's geomean over that set. None when
-    no round left a query out for failed executions."""
+    neither way is left out and named, and a query the round's own reading did not add back because another gate
+    (the answer check) left it out too is not added here either (D-241). The geomean over the rounds of each round's
+    geomean over that set. None when no round left a query out for failed executions."""
     from .campaign_tests import _qkey
     fl = sorted({q for r in runs for q in (r.get("excluded") or {}).get("failed") or []}, key=_qkey)
     if not fl:
         return None
+    failed = lambda r, q: q in ((r.get("excluded") or {}).get("failed") or [])
+    own = lambda r: r.get("sensitivity") if isinstance(r.get("sensitivity"), dict) else None
+
     def ratio(r, q):
-        sv = ((r.get("sensitivity") or {}).get("per_query") or {}).get(q)
-        return sv if sv else ((r.get("per_query") or {}).get(q) or {}).get("ratio")
+        sv = ((own(r) or {}).get("per_query") or {}).get(q)
+        if sv or (failed(r, q) and own(r) is not None and "per_query" in own(r)):
+            # D-241: a round that left q out for failed executions and has its own reading counts q at that
+            # reading's value only; its plain ratio leaves the failed executions out
+            return sv
+        return ((r.get("per_query") or {}).get(q) or {}).get("ratio")
     live = [r for r in runs if kept(r) or (r.get("excluded") or {}).get("failed")]
     # added back only where every round kept the query or left it out for failed executions: a query another gate
-    # excluded in some round (the answer gate, G-20) stays out, as in the headline
-    ok = lambda r, q: q in kept(r) or q in ((r.get("excluded") or {}).get("failed") or [])
+    # excluded in some round (the answer gate, G-20) stays out, as in the headline. D-241: the round's own reading
+    # says which (its `other_gate`): a query the answer check left out as well is not added back, as per round
+    ok = lambda r, q: q in kept(r) or (failed(r, q) and q not in ((own(r) or {}).get("other_gate") or []))
     other = [q for q in fl if not all(ok(r, q) for r in live)]
     add = [q for q in fl if q not in other and not CATS.unscored(q) and all(ratio(r, q) for r in live)]
     ids = list((mg.get("common") or {}).get("ids") or []) + add
@@ -671,8 +680,9 @@ def attempt_text(r) -> str | None:
     if len(att) < 2:
         return None
     cur = next((a for a in att if a.get("current")), att[-1])
-    prev = ["attempt %s (%s to %s): %s; ended by %s" % (
+    prev = ["attempt %s (%s to %s%s): %s; ended by %s" % (
         a.get("attempt"), a.get("start") or "?", a.get("end") or "?",
+        ", " + a["end_record"] if a.get("end_record") else "",              # D-246
         ((a.get("cause") or {}).get("text") if isinstance(a.get("cause"), dict) else None) or a.get("outcome") or "n/a",
         a.get("ended_by") or "n/a") for a in att if a is not cur]
     st = ("%s (its run's first event)" % cur["first_event"]) if cur.get("first_event") else \
@@ -712,6 +722,7 @@ def earlier_attempt_cost(runs: list, cost: dict) -> None:
             r0 = _t(rs.get("start"))
             rst_h = (n - r0) / 3600 if r0 is not None and n is not None and e is not None and e <= r0 <= n else None
             out.append({"attempt": a.get("attempt"), "start": a.get("start"), "end": a.get("end"),
+                        **({"end_record": a["end_record"]} if a.get("end_record") else {}),      # D-246
                         # D-231: the stack's host telemetry while halted (hostmon), else the hours are an assumption
                         "halted_up": ("the stack's %d hosts wrote host telemetry every 10 s throughout (hostmon, "
                                       "largest gap %d s)" % (hh["hosts"], hh["max_gap_s"])) if hh else None,
@@ -735,11 +746,13 @@ def earlier_cost_html(cost: dict) -> str:
             rst = (" (of which %s h, $%s, restarting: %s from %s, the engine's record)" % (
                 _f(a["restart_h"]), _f(a.get("restart_usd"), 0), escape(", ".join(a.get("restart_states") or [])),
                 escape(str(a.get("restart_start")))) if isinstance(a.get("restart_h"), (int, float)) else "")
-            rows.append("round %s: its cost covers the scored attempt only; attempt %s ran %s h (%s to %s), $%s, and "
+            rows.append("round %s: its cost covers the scored attempt only; attempt %s ran %s h (%s to %s%s), $%s, and "
                         "stood halted %s h until the next attempt started (%s), $%s%s, at $%s/h (list-price "
                         "estimates, not in the round cost)" % (escape(str(k)), escape(str(a["attempt"])),
                                                                _f(a["running_h"]), escape(str(a["start"])),
-                                                               escape(str(a["end"])), _f(a["running_usd"], 0),
+                                                               escape(str(a["end"])),
+                                                               ", " + escape(a["end_record"]) if a.get("end_record") else "",
+                                                               _f(a["running_usd"], 0),
                                                                _f(a["halted_h"]), escape(str(a["next_start"])),
                                                                _f(a["halted_usd"], 0), rst, _f(a["usd_per_h"])) + (
                 "; while halted %s" % escape(a["halted_up"]) if a.get("halted_up") else

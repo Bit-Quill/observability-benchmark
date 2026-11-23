@@ -623,7 +623,9 @@ def sec_ingest(us, rounds, data, mf=None):
                     tq = "queryable by the first poll, %s s after the last write (upper bound)" % _f(
                         v["time_to_queryable_s"])
                 if ts.startswith("not settled after") and _num(sj.get("max_s")):   # D-221: where N comes from
-                    ts += " (counted from its last acknowledged write; the settle watch stopped at its %s s limit)" % (
+                    # D-247: N is the engine's own note in settle.json, not a sum the report makes
+                    ts += " (settle.json, the engine's record, counted from its last acknowledged write; the settle " \
+                          "watch stopped at its %s s limit)" % (
                         _f(sj["max_s"], 0))
                 if "time_to_queryable_s" in v or "time_to_settled_s" in v:
                     tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),

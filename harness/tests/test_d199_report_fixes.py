@@ -137,7 +137,8 @@ def test_attempts_reach_the_run_summary_and_the_texts(tmp_path):
     campaign.add_attempts(runs, str(p))
     assert "attempts" not in runs[1]
     t = campaign.attempt_text(runs[0])
-    assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z): halted") \
+    assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z, the conductor's "
+                        "halt record): halted") \
         and campaign.attempt_text(runs[1]) is None                  # D-212: no archived records here: the halt
     m = C.attempts({"runs": [dict(runs[0], rounds=[1])]})
     assert m[0]["attempt"] == 2 and m[0]["of"] == 2 and m[0]["earlier"][0]["attempt"] == 1

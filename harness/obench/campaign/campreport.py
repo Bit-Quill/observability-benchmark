@@ -214,6 +214,9 @@ def attempts_of(js: dict) -> list:
         what = "; ".join(x for x in (c.get("state"), h.get("reason")) if x)
         out.append({"attempt": a.get("n"), "conductor_run": a.get("conductor_run"), "start": c.get("first_start"),
                     "end": h.get("at") or c.get("last_step_end"),
+                    # D-246: the record the end comes from (the engine's own job history may differ by seconds)
+                    "end_record": ("the conductor's halt record" if h.get("at") else
+                                   "the conductor's last step" if c.get("last_step_end") else None),
                     "outcome": "%s%s" % (a.get("from_phase") or "ended", (": " + what) if what else ""),
                     "ended_by": ("automatic restart" if a.get("auto") else "restart by %s" % (
                         a.get("signal") or "an operator signal")) + (" at %s" % a["requested"] if a.get("requested")
