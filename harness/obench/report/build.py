@@ -926,6 +926,8 @@ class Report:
         self.add("systems", "Systems, hardware and data", envinfo.run_section(m.path, catalog.REPO_ROOT))
         from . import schemas
         self.add("schemas", "Schemas", schemas.run_section(m.path, catalog.REPO_ROOT))     # D-125
+        from . import setup
+        self.add("setup", "Setup for comparison", setup.run_section(m.path, catalog.REPO_ROOT)[0])   # D-267
         if prices:
             cr = []
             for s in SYS:

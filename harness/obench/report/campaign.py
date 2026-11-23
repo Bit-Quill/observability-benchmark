@@ -1245,6 +1245,9 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     from . import schemas as _schemas
     sch_html, sys_doc["schemas"] = _schemas.campaign_section(run_paths, _ROOT)    # D-125
     secs.append(("schemas", "Schemas", sch_html))
+    from . import setup as _setup
+    setup_html, setup_doc = _setup.campaign_section(run_paths, _ROOT)                # D-267
+    secs.append(("setup", "Setup for comparison", setup_html))
     mfl = campaign_tests.mf_lead(mergefail.marked_rounds(ct["data"].get("merge_failures")))     # D-179, "" without failed merges
     secs.append(("across", "Latency across rounds", mfl + sensitivity_html(mg.get("sensitivity")) + '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
@@ -1349,6 +1352,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                          if prev else {}},
            "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er,
            "systems": sys_doc,
+           "setup": setup_doc,
            # per query, the catalog's explanation of each validation outcome other than match that occurred
            "validation_notes": {q: [{"outcome": o, "text": t} for o, t in rows] for q, rows in ev_notes.items()}}
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
