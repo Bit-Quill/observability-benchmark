@@ -1080,6 +1080,35 @@
    "ch_short": "CS",
    "ch_spread_geomean": 1.0448392975534835,
    "ch_spread_max": 1.3766254923297543,
+   "cluster_settings_diff": [
+    {
+     "differs": false,
+     "key": "search.concurrent.max_slice_count",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    },
+    {
+     "differs": false,
+     "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    },
+    {
+     "differs": false,
+     "key": "analytics.query.distributed_engine",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    }
+   ],
    "common": {
     "ids": [
      "Q1",
@@ -11750,6 +11779,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -11870,7 +11900,10 @@
        "managers_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": null,
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.7",
+       "os_lucene_version": null,
        "os_version": "3.7.0",
        "region": "us-west-2",
        "round": 1,
@@ -12183,6 +12216,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -12291,7 +12325,10 @@
        "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the data nodes are cluster-manager eligible is the domain owner's declaration, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": null,
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
@@ -12606,6 +12643,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -12714,7 +12752,10 @@
        "managers_source": "6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the 3 non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": null,
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
@@ -14116,6 +14157,35 @@
    "ch_short": "CS",
    "ch_spread_geomean": 1.0492107693312633,
    "ch_spread_max": 1.3330307389019949,
+   "cluster_settings_diff": [
+    {
+     "differs": false,
+     "key": "search.concurrent.max_slice_count",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    },
+    {
+     "differs": false,
+     "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    },
+    {
+     "differs": false,
+     "key": "analytics.query.distributed_engine",
+     "values": [
+      "not recorded",
+      "not recorded",
+      "not recorded"
+     ]
+    }
+   ],
    "common": {
     "ids": [
      "Q1",
@@ -24637,6 +24707,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -24790,7 +24861,10 @@
        "managers_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": null,
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.7",
+       "os_lucene_version": null,
        "os_version": "3.7.0",
        "region": "us-west-2",
        "round": 1,
@@ -25167,6 +25241,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -25331,7 +25406,10 @@
        "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the data nodes are cluster-manager eligible is the domain owner's declaration, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": null,
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
@@ -25688,6 +25766,7 @@
       }
      ],
      "checked": 45,
+     "cluster_settings": null,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -25869,7 +25948,10 @@
        "managers_source": "6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the 3 non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
+       "os_build": "unknown",
+       "os_build_date": null,
        "os_engine_version": "OpenSearch_3.9.0",
+       "os_lucene_version": null,
        "os_version": "3.9.0",
        "region": "eu-west-1",
        "round": 1,
