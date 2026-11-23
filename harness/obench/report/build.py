@@ -269,9 +269,15 @@ class Report:
             if scored is not None:
                 scored = scored - set(sfail)
             self.data["serial_failures"] = {q: sfail[q] for q in order}
-            gate_state = (gate_state + " " if gate_state else "") + (
+            # D-258: a query the answer gate did not keep is not scored for that reason; its failed execution is
+            # named apart
+            fk = [q for q in order if scored is None or q in self._sf_eligible]
+            fo = [q for q in order if q not in fk]
+            gate_state = (gate_state + " " if gate_state else "") + ((
                 "Not scored because an execution failed on the engine's side in a serial latency unit (D-184; listed "
-                "below, with a sensitivity reading): %s." % ", ".join(order))
+                "below, with a sensitivity reading): %s." % ", ".join(fk)) if fk else "") + ((
+                "%sNot kept by the answer gate, and an execution failed as well (listed below): %s." % (
+                    " " if fk else "", ", ".join(fo))) if fo else "")
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -322,11 +328,13 @@ class Report:
         uc_rows = cat_rows([k for k in self.cat.category_keys() if not k.startswith("lvl")])
         if overall:
             lv_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
-        note = ('<p class="note">%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
+        # D-258: the scored count, the headline's queries (the kept ones less the failed and the unscored ones)
+        nsc = " Scored: %d queries." % len(sc_ids) if scored is not None and (sfail or unscored) else ""
+        note = ('<p class="note">%s%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
                 '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
                 'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
                 '%.1f%%).</p>' % (gate_state, (" Unscored (timed and listed, in no score, D-180): %s." % "; ".join(
-                    "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", len(rounds), 100 * aa))
+                    "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", nsc, len(rounds), 100 * aa))
         self.add("queries", "Serial latency per query (TC-SER-01, hot)",
                  note + (self._serfail_html(sfail) if sfail else "")
                  + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
@@ -454,7 +462,9 @@ class Report:
         if sets is None:
             return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
         sc, empty, _, changed = sets
-        note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
+        # D-258: the answer gate's count is "kept" (D-245); the scored count, less the failed and the unscored
+        # queries, follows in serial()
+        note = "Kept: queries that passed the answer gate in every round (%d)." % len(sc)
         if empty:
             note += (" Not scored because their answers were empty on both systems in too many parameter sets "
                      "(G-20, TC-VAL-02): %s." % ", ".join(sorted(empty)))
@@ -1237,11 +1247,21 @@ class Report:
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s">%s<header class="top" id="top"><h1>OpenSearch Optimized engine '
                 'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
-                'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
+                'directory by obench report; CH on this page: open-source ClickHouse, %s</div></header>%s<div '
+                'class="layout"><nav class="toc">%s</nav><main>%s'
                 '<div class="qpanels">%s</div></main></div>%s%s</body></html>' % (
                     escape(self.m.id), CSS + explain.CSS + panel.CSS + evidence.CSS, "synthetic" if self.m.synthetic else "",
-                    panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id), banner, toc, body, panels,
+                    panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id),
+                    escape(_ch_long()), banner, toc, body, panels,
                     panel.PANEL, panel.script()))
+
+
+def _ch_long() -> str:
+    """D-261: the schema CH stands for in this comparison ("ClickStack schema"), as the merged report's header
+    names it."""
+    from ..systems import LONG_NAME
+    from .model import ch_system
+    return LONG_NAME[ch_system()].split(", ", 1)[1]
 
 
 def _known_accounts(m: RunModel, extra=()) -> dict:

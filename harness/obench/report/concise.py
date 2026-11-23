@@ -237,7 +237,9 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
     if tid == "TC-SER-04":
         sec = ((doc.get("readings") or {}).get("headline") or {}).get("merged", {}).get("second") or {}
         if sec.get("source") == "TC-SER-04" and sec.get("overall"):
-            return "OS-OPT / CH %s with the CH query condition cache off" % _x(sec["overall"])
+            n = sec.get("n") or []           # D-256: over the headline's scored queries, as the published reading
+            return "OS-OPT / CH %s with the CH query condition cache off%s" % (_x(sec["overall"]), (
+                " over the %d scored queries of the headline" % n[0]) if n and len(set(n)) == 1 else "")
     if tid == "TC-SER-02":
         common = set((mg.get("common") or {}).get("ids") or [])
         r = [(e.get("os") or {}).get("geomean_ms") / (e.get("ch") or {}).get("geomean_ms") for q, e in pt.items()
@@ -950,6 +952,14 @@ def queries_html(qs: list, full_ids: set) -> str:
 
 # ------------------------------------------------------------------ page
 
+def _ch_schema(doc: dict) -> str:
+    """D-261: the ClickHouse schema CH stands for on the page ("ClickStack schema"), as the full report's header names
+    it: the report's own `ch_system`, else the comparison being built."""
+    from ..systems import LONG_NAME
+    from .model import ch_system
+    return LONG_NAME.get(doc.get("ch_system") or ch_system(), LONG_NAME[ch_system()]).split(", ", 1)[1]
+
+
 def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozenset()) -> str:
     qs = query_rows(doc, wa, cat)
     units = _units(doc)
@@ -968,11 +978,12 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
             'content="width=device-width,initial-scale=1"><title>%s (concise)</title><style>%s</style></head><body>%s'
             '<main class="cv"><header id="top"><h1 style="font-size:22px;margin:14px 0 2px">%s</h1><div class="sub">'
             'Concise view: %d scored round%s, one fresh stack each%s; OS-OPT (Amazon OpenSearch Service, Optimized '
-            'engine) vs CH (open-source ClickHouse). The <a href="%s">full report</a> has every test, gate, chart and '
-            'explanation.</div><nav class="cnav" aria-label="Contents">%s</nav></header>%s</main>%s%s</body></html>' % (
+            'engine) vs CH (open-source ClickHouse, %s). The <a href="%s">full report</a> has every test, gate, '
+            'chart and explanation.</div><nav class="cnav" aria-label="Contents">%s</nav></header>%s</main>%s%s</body></html>' % (
                 escape(name), BASE_CSS + panel.CSS + CSS,
                 panel.top_bar(name, howto=False, views=("concise", {"concise": FILE, "full": FULL})), escape(name), n,
-                "" if n == 1 else "s", ("; tier " + escape(", ".join(tiers))) if tiers else "", FULL,
+                "" if n == 1 else "s", ("; tier " + escape(", ".join(tiers))) if tiers else "",
+                escape(_ch_schema(doc)), FULL,
                 "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in secs), body, panel.PANEL,
                 panel.script()))
 

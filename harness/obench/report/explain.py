@@ -784,15 +784,25 @@ class Explainer:
     def _cost_table(self):
         cost = (self.doc.get("tests") or {}).get("cost") or {}
         rows = []
+        ext = any((c or {}).get("os_external") for c in cost.values())
         for r in sorted(cost, key=_natural):
             b = "tests|cost|%s|" % r
-            rows.append(["round %s" % escape(r), self.v(b + "usd", "usd", unit=True), self.v(b + "hours"),
-                         self.v(b + "usd_per_h", "usd_per_h", unit=True),
+            if (cost[r] or {}).get("os_external"):
+                # D-257: with an external OpenSearch domain the round's own hosts and the domain at list price apart,
+                # as the cost table of the Cost group and the comparison show them (D-200)
+                usd = "%s ours (+ external OpenSearch %s at list price, not ours)" % (
+                    self.v(b + "own_usd", "usd", unit=True), self.v(b + "external_os_usd", "usd", unit=True))
+                rate = "%s ours (+ %s external OpenSearch)" % (
+                    self.v(b + "own_usd_per_h", "usd_per_h", unit=True),
+                    self.v(b + "external_os_usd_per_h", "usd_per_h", unit=True))
+            else:
+                usd, rate = self.v(b + "usd", "usd", unit=True), self.v(b + "usd_per_h", "usd_per_h", unit=True)
+            rows.append(["round %s" % escape(r), usd, self.v(b + "hours"), rate,
                          self.v(b + "queries_per_usd_at_knee|os"), self.v(b + "queries_per_usd_at_knee|ch"),
                          self.better(b + "queries_per_usd_at_knee|os", b + "queries_per_usd_at_knee|ch",
                                      "queries_per_usd")])
-        return _t(["round", "cost", "hours", "all hosts", "OS-OPT queries per $", "CH queries per $",
-                   "price-performance"], rows, num=(1, 2, 3, 4, 5)) + (
+        return _t(["round", "cost", "hours", "our hosts (+ an external domain)" if ext else "all hosts",
+                   "OS-OPT queries per $", "CH queries per $", "price-performance"], rows, num=(1, 2, 3, 4, 5)) + (
             '<p class="note">Queries per $ = the %s knee (M-Q mix, req/s) x 3,600 / the system\'s $/h.</p>'
             % self.trig("TC-CON-04")) if rows else ""
 

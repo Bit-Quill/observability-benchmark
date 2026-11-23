@@ -767,6 +767,10 @@ def _pair_text(p: dict, ch_name: str = "ClickStack"):
     return rel, ""
 
 
+def _and(xs: list) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
 def takeaway(t: dict) -> str:
     """The title of a tier: what the numbers say, from the numbers."""
     runs = t["runs"]
@@ -785,13 +789,18 @@ def takeaway(t: dict) -> str:
     if fl:
         kinds = sorted({str(h) for r in fl for f in r["failures"] for h in f.get("http") or []}) + (
             ["timeouts"] if any(not f.get("http") for r in fl for f in r["failures"]) else [])
-        who = "every campaign" if len(fl) == len(runs) else fl[0]["label"] if len(fl) == 1 else \
-            ", ".join(r["label"] for r in fl[:-1]) + " and " + fl[-1]["label"]
-        # D-244: "timed executions" as the failed-executions card defines it, with the tests they failed in
+        def who(rs):
+            return "every campaign" if len(rs) == len(runs) else _and([r["label"] for r in rs])
+        # D-244: "timed executions" as the failed-executions card defines it; D-259: per test, the campaigns that
+        # had a failed one in it (the serial_failures rows), so a test is never said to fail where it did not
         tests = sorted({str(f.get("test")) for r in fl for f in r["failures"] if f.get("test")})
-        s += "; timed executions%s failed on %s (%s)" % (
-            " in " + (", ".join(tests[:-1]) + " and " + tests[-1] if len(tests) > 1 else tests[0]) if tests else "",
-            who, ", ".join(("HTTP " + k) if k.isdigit() else k for k in kinds))
+        parts = ["in %s on %s" % (t, who([r for r in fl if any(str(f.get("test")) == t for f in r["failures"])]))
+                 for t in tests]
+        rest = [r for r in fl if any(not f.get("test") for f in r["failures"])]
+        if rest:
+            parts.append("on %s" % who(rest))
+        s += "; timed executions failed %s (%s)" % (_and(parts), ", ".join(("HTTP " + k) if k.isdigit() else k
+                                                                        for k in kinds))
     return s
 
 
