@@ -172,7 +172,8 @@ def test_the_merged_report_keeps_its_sections_and_adds_the_new_ones(tmp_path):
     assert set(doc) == {"runs", "merged", "throughput", "answers", "notes", "rehearsal", "tests", "ch_layout", "readings",
                         "exclusions", "repro", "extra_round", "systems", "ch_system",     # D-139: the comparison
                         "validation_notes", "catalog",                         # D-189: the catalog
-                        "warmup_failures"}                                     # D-233
+                        "warmup_failures",                                     # D-233
+                        "setup"}                                               # D-267
     assert [r["round"] for r in doc["throughput"]] == ["r1", "r2"] and doc["throughput"][0]["knee_rps"] == 12.0
 
 
