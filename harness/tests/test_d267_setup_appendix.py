@@ -91,7 +91,7 @@ def _run(tmp_path, capture=False):
     _w(os.path.join(run, "env", "qualified-audit.json"), {"ch-%d" % i: {"os": "Linux X", "kernel": "1.0"} for i in (1, 2, 3)})
     srv = [{"name": "openSSL.server.cacheSessions", "value": "1"}, {"name": "logger.level", "value": "trace"},
            {"name": "listen_host", "value": "192.0.2.10"}]
-    nodes = [{"node": i, "version": "26.1.2.3", "clusters": {"obench": {"shards": 3, "replicas_per_shard": [1]}},
+    nodes = [{"node": i, "version": "26.1.2", "clusters": {"obench": {"shards": 3, "replicas_per_shard": [1]}},
               "server_settings_changed": srv + [{"name": "max_server_memory_usage", "value": str(100 + i)}],
               "merge_tree_settings_changed": [], "settings_changed": [{"name": "default_format", "value": "JSONCompact",
                                                                      "set_by": "capture request"}]} for i in (1, 2, 3)]
@@ -162,7 +162,7 @@ def test_appendix_reads_every_row_from_the_records(tmp_path):
         doc = setup.collect(run, catalog.REPO_ROOT)
     v = doc["values"]
     ch = _rows(doc, "ch")
-    assert ch["version per node"][1] == "node 1 v26.1.2.3, node 2 v26.1.2.3, node 3 v26.1.2.3"
+    assert ch["version per node"][1] == "node 1 v26.1.2, node 2 v26.1.2, node 3 v26.1.2"
     assert "3 shards x 1 replica(s)" in ch["shards x replicas"][1] and "none" in ch["Keeper / ZooKeeper"][1]
     assert v["ch"]["tables"]["db_cs.otel_logs"]["sharding_key"] == "if(a = '', rand(), cityHash64(a))"
     assert v["ch"]["tables"]["db_cs.otel_logs_local"]["codecs"] == ["CODEC(ZSTD(3))"] and "other.otel_logs_local" not in v["ch"]["tables"]
