@@ -269,15 +269,9 @@ class Report:
             if scored is not None:
                 scored = scored - set(sfail)
             self.data["serial_failures"] = {q: sfail[q] for q in order}
-            # D-258: a query the answer gate did not keep is not scored for that reason; its failed execution is
-            # named apart
-            fk = [q for q in order if scored is None or q in self._sf_eligible]
-            fo = [q for q in order if q not in fk]
-            gate_state = (gate_state + " " if gate_state else "") + ((
-                "Not scored because an execution failed on the engine's side in a serial latency unit (D-184; listed "
-                "below, with a sensitivity reading): %s." % ", ".join(fk)) if fk else "") + ((
-                "%sNot kept by the answer gate, and an execution failed as well (listed below): %s." % (
-                    " " if fk else "", ", ".join(fo))) if fo else "")
+            gate_state = (gate_state + " " if gate_state else "") + _failed_note(
+                order, None if scored is None else self._sf_eligible, excluded.get("changed") or (),
+                excluded.get("empty") or ())
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -1255,6 +1249,29 @@ class Report:
                     panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id),
                     escape(_ch_long()), banner, toc, body, panels,
                     panel.PANEL, panel.script()))
+
+
+def _failed_note(order, eligible, changed=(), empty=()) -> str:
+    """The round page's note on the queries with a failed execution (D-184), in catalog order `order`. D-258: a query
+    the answer gate did not keep is not scored for that reason and is named apart; so is one left out for a changed
+    text (D-147, D-250's mixed forms) or empty answers (G-20), with that reason. `eligible` None: no answer gate ran."""
+    fk = [q for q in order if eligible is None or q in eligible]
+    rest = [q for q in order if q not in fk]
+    ch, em = set(changed), set(empty) - set(changed)
+    why = (("the catalog text changed since the round ran (D-147)", [q for q in rest if q in ch]),
+           ("the answers were empty on both systems (G-20)", [q for q in rest if q in em]))
+    fo = [q for q in rest if q not in ch | em]
+    out = []
+    if fk:
+        out.append("Not scored because an execution failed on the engine's side in a serial latency unit (D-184; "
+                   "listed below, with a sensitivity reading): %s." % ", ".join(fk))
+    if fo:
+        out.append("Not kept by the answer gate, and an execution failed as well (listed below): %s." % ", ".join(fo))
+    for w, qs in why:
+        if qs:
+            out.append("Not scored because %s, and an execution failed as well (listed below): %s." % (
+                w, ", ".join(qs)))
+    return " ".join(out)
 
 
 def _ch_long() -> str:

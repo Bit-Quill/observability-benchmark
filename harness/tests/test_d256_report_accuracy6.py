@@ -48,6 +48,17 @@ def test_the_readings_are_over_the_headlines_queries(tmp_path, monkeypatch):
     # a round report without failed executions keeps the answer gate's set, as before
     monkeypatch.setattr(readings, "_round_report", lambda r, b=None: {})
     assert readings.headline([str(run)])["rounds"]["stk-r"]["published"]["n"] == 5
+    # D-250: a query whose rounds ran two forms of its text, which the campaign report leaves out of every round's
+    # scores, is in no reading either
+    from obench.report import textcheck
+    run2 = tmp_path / "stk-s"
+    (run2 / "r1-TC-SER-01-os").mkdir(parents=True)
+    forms = {str(run): {"Q2": {"D-250"}}, str(run2): {"Q2": {"current"}}}
+    monkeypatch.setattr(textcheck, "run_forms", lambda p: forms.get(p, {}))
+    h = readings.headline([str(run), str(run2)])
+    assert [h["rounds"][r]["published"]["n"] for r in ("stk-r", "stk-s")] == [4, 4]
+    assert "Q2" not in h["rounds"]["stk-r"]["second"]["per_query"]
+    assert readings.headline([str(run)])["rounds"]["stk-r"]["published"]["n"] == 5      # one form: as before
 
 
 def _rdoc(sens=True, source="TC-SER-04", n=(40,)):
@@ -120,6 +131,24 @@ def test_the_round_page_says_kept_and_scored(tmp_path):
     assert json.load(open(rd.p("report", "report.json")))["overall"]["n"] == 2
 
 
+def test_a_failed_query_left_out_for_another_reason_says_which():
+    # D-258 with D-147 / D-250 (a changed or mixed text) and G-20 (empty answers): the reason is the one that left the
+    # query out, not the answer gate
+    from obench.report.build import _failed_note
+    order = ["Q3", "Q9", "Q18", "Q20"]
+    assert _failed_note(order, {"Q3"}, changed=["Q18"], empty=["Q20"]) == (
+        "Not scored because an execution failed on the engine's side in a serial latency unit (D-184; listed below, "
+        "with a sensitivity reading): Q3. Not kept by the answer gate, and an execution failed as well (listed below): "
+        "Q9. Not scored because the catalog text changed since the round ran (D-147), and an execution failed as "
+        "well (listed below): Q18. Not scored because the answers were empty on both systems (G-20), and an "
+        "execution failed as well (listed below): Q20.")
+    assert _failed_note(order, None) == ("Not scored because an execution failed on the engine's side in a serial "
+                                         "latency unit (D-184; listed below, with a sensitivity reading): Q3, Q9, "
+                                         "Q18, Q20.")
+    assert _failed_note(["Q9"], set()) == (
+        "Not kept by the answer gate, and an execution failed as well (listed below): Q9.")
+
+
 # ------------------------------------------------------------------ D-259
 def test_the_title_names_the_campaigns_per_test():
     def t(*fails):
@@ -134,6 +163,18 @@ def test_the_title_names_the_campaigns_per_test():
     assert C.takeaway(t([s1], [s2], [{"http": [503]}])).endswith(
         "; timed executions failed in TC-SER-01 on A, in TC-SER-02 on B and on C (HTTP 429, HTTP 503)")
     assert "timed executions" not in C.takeaway(t([], [], []))
+
+
+def test_the_title_per_test_follows_the_d253_pair_texts():
+    """D-253 and D-259 in one title: the pair texts (the D-253 tail where only the normalised interval excludes 1), then
+    the failures per test. Checked against compare.ts in mission-control/src/compare-view.test.ts."""
+    from test_d253_pair_title import TIER, TITLE
+    runs = [dict(r, failures=f) for r, f in zip(TIER["runs"], (
+        [{"test": "TC-SER-01", "http": [503]}, {"test": "TC-SER-02", "http": [429]}],
+        [{"test": "TC-SER-01", "http": []}], [{"test": "TC-SER-01", "http": [503]}]))]
+    assert C.takeaway(dict(TIER, runs=runs)) == TITLE + (
+        "; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 (HTTP 429, HTTP 503, "
+        "timeouts)")
 
 
 # ------------------------------------------------------------------ D-260

@@ -229,3 +229,17 @@ test("D-259: the title names, per test, the campaigns with a failed timed execut
   assert.ok(t([[s1], [s2], [{ http: [503] }]]).endsWith("; timed executions failed in TC-SER-01 on A, in TC-SER-02 on B and on C (HTTP 429, HTTP 503)"));
   assert.ok(t([[s1], [], []]).endsWith("; timed executions failed in TC-SER-01 on A (HTTP 503)"));
 });
+
+test("D-253 and D-259 in one title: the pair texts, then the failures per test, as compare.py (test_d256_report_accuracy6.py)", () => {
+  const f = [[{ test: "TC-SER-01", http: [503] }, { test: "TC-SER-02", http: [429] }], [{ test: "TC-SER-01", http: [] }], [{ test: "TC-SER-01", http: [503] }]];
+  const runs = ["OS 3.7", "OS 3.9, no dedicated managers", "OS 3.9, dedicated managers"].map((label, i) => ({ label, failures: f[i] }));
+  const t: any = { tier: "S", ch_name: "ClickStack", runs, view_pairs: [[1, 0], [2, 0], [2, 1]], pairs: [
+    { x: 1, y: 0, os: 1.0335, os_lo: 1.0063, os_hi: 1.0616, normalised: 1.0362, normalised_lo: 0.9960, normalised_hi: 1.0781 },
+    { x: 2, y: 0, os: 0.5, os_lo: 0.48, os_hi: 0.52, normalised: 0.5, normalised_lo: 0.49, normalised_hi: 0.51 },
+    { x: 2, y: 1, os: 1.018, os_lo: 0.9921, os_hi: 1.0444, normalised: 1.059, normalised_lo: 1.0271, normalised_hi: 1.0934 }] };
+  assert.equal(takeaway(t), "On tier S, OS 3.9, no dedicated managers is 3% slower than OS 3.7 (direct; normalised by ClickStack the same "
+    + "within spread); OS 3.9, dedicated managers is 2.0\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is the "
+    + "same within measurement spread as OS 3.9, no dedicated managers (95% CI 0.992-1.044; normalised by "
+    + "ClickStack 6% slower, 95% CI 1.027-1.093); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 "
+    + "(HTTP 429, HTTP 503, timeouts)");
+});
