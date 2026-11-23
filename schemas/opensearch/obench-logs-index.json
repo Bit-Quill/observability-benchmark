@@ -17,7 +17,7 @@
     ],
     "index.sort.order": [
       "asc",
-      "asc"
+      "desc"
     ]
   },
   "mappings": {

@@ -13,13 +13,11 @@
     ],
     "index.sort.field": [
       "service_name",
-      "span_name",
       "timestamp"
     ],
     "index.sort.order": [
       "asc",
-      "asc",
-      "asc"
+      "desc"
     ]
   },
   "mappings": {
