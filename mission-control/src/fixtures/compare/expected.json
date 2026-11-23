@@ -3392,7 +3392,7 @@
      "p99": 103.81792156959227
     }
    ],
-   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions in TC-SER-01 and TC-SER-02 failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
+   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions failed in TC-SER-01 on OS 3.9, dedicated managers and in TC-SER-02 on OS 3.9, dedicated managers (HTTP 503, timeouts)",
    "tier": "S",
    "unscored": {},
    "view_pairs": [
