@@ -247,7 +247,7 @@ def test_the_setup_block_the_concise_line_and_the_comparison_row(tmp_path):
     h = shardplacement.html({"r1": rec, "old": None}, derived={"old": "primaries per data node 2/2/2 (setup "
                                                                        "readings, D-269)"})
     assert 'id="setup-shard-placement"' in h and "4/1/1 (uneven)" in h and "set to 2; after it 2/2/2" in h
-    assert "2 to 2 shards and 20 to 20 documents per data node over 1 samples" in h
+    assert "2 to 2 shards and 20 to 20 documents per data node over 1 sample" in h
     assert "not recorded; primaries per data node 2/2/2" in h
     doc = {"runs": [{"run_id": "r1"}, {"run_id": "old"}], "systems": {"os_shard_placement": {"r1": rec}}}
     c = shardplacement.concise_html(concise._sp_recs(doc))
