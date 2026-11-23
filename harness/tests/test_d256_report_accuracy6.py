@@ -174,3 +174,22 @@ def test_a_round_page_is_re_rendered_when_only_its_texts_differ():
         bad = json.loads(json.dumps(new))
         bad[k[0]][k[1]] = v
         assert not same_values(old, bad), k
+
+
+def test_a_re_rendered_round_keeps_its_titles_and_archive_verdict(tmp_path):
+    from obench.report.model import RunModel
+    rd = _run(tmp_path, "t7", queries="Q7,Q11")
+    st = json.load(open(rd.p("state.json")))
+    st["plan"] = "/elsewhere/plans/p0-quick.yaml"                         # the plan file of another host
+    unit = next(u for u in sorted(rd.units()) if "TC-SER-01" in u)
+    step = json.load(open(rd.p(unit, "manifest.json"))).get("step", unit)
+    st["archive"] = {step: {"ok": True, "detail": "checked"}}
+    json.dump(st, open(rd.p("state.json"), "w"))
+    ad = RunModel(rd.path, recorded_gates=True).units[unit]["dir"]
+    gp = __import__("os").path.join(ad, "gates.json")
+    gs = [x for x in json.load(open(gp)) if x.get("gate") != "G-09"] + [
+        {"gate": "G-09", "status": "n/a", "detail": "not archived yet"}]
+    json.dump(gs, open(gp, "w"))
+    m = RunModel(rd.path, recorded_gates=True)
+    assert m.plan is None and m.test_title("TC-SER-01") not in ("", "TC-SER-01")
+    assert next(x for x in m.gates(unit) if x["gate"] == "G-09")["status"] == "pass"
