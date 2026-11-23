@@ -159,6 +159,7 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
             "az_id": (env or {}).get("az_id"), "az_choice": o.get("az_choice") or (env or {}).get("az_choice"),
             "ch_versions": vers.get("ch_versions") or ([str(c["version"])] if c.get("version") else []),
             "ch_git_hashes": vers.get("ch_git_hashes") or []}
+    out["domain_config"], out["domain_config_source"] = domain_config(run_path, o, gi)        # D-275
     hc = health_nodes(run_path)          # D-219: the node counts the run's own cluster health reads gave
     if hc:
         out["health"] = hc
@@ -166,6 +167,32 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
     if nr:                    # D-205: only a run that read the domain's nodes (an external domain, from D-205 on)
         out["nodes_read"] = nr
     return out
+
+
+SRC_CFG_G01 = "describe-domain at G-01 (compat/g01.json os_identity.config)"
+SRC_CFG_DEPLOY = "describe-domain when the stack's domain was ready (env.json os.domain_config)"
+SRC_CFG_LOAD = ("describe-domain after the load (os-indices.json domain; a run before D-275 records no engine mode "
+                "or use case)")
+SRC_CFG_DECLARED = "declared by the owner, not verified"
+
+
+def domain_config(run_path, o: dict, gi: dict) -> tuple:
+    """D-275: (text, source) of the domain configuration: G-01's describe-domain, else the deploy's, else the
+    capture after the load; an external domain's is its owner's declaration; (None, None) when nothing is recorded."""
+    from ..qualify.osinfo import config_text
+    if o.get("external"):
+        dec = o.get("declared") or {}
+        return ("; ".join("%s %s" % (str(k).replace("_", " "), v) for k, v in dec.items()) or "nothing declared",
+                SRC_CFG_DECLARED)
+    if isinstance(gi.get("config"), dict) and gi["config"]:
+        return config_text(gi["config"]), SRC_CFG_G01
+    if isinstance(o.get("domain_config"), dict) and o["domain_config"]:
+        return config_text(o["domain_config"]), SRC_CFG_DEPLOY
+    for p in sorted(glob.glob(os.path.join(str(run_path or ""), "*-TC-ING-01-os/a*/os-indices.json")), reverse=True):
+        d = (_rj(p) or {}).get("domain") or {}
+        if d.get("arn") or d.get("engine_version"):
+            return config_text(d), SRC_CFG_LOAD
+    return None, None
 
 
 def health_text(h: dict) -> str:
@@ -245,6 +272,9 @@ def rows(ident: dict) -> list:
                 escape(str(i.get("os_version") or "n/a")),
                 ", build %s" % escape(str(i["os_build"])[:12]) if i.get("os_build") else "")],
             ["OpenSearch build (GET /)", escape(build_text(i))],
+            ["OpenSearch domain configuration", "%s (%s)" % (escape(str(i.get("domain_config") or "not recorded")),
+                                                              escape(str(i.get("domain_config_source") or
+                                                                         "a run before D-275")))],
             ["OpenSearch topology", "%s data nodes; %s (%s)" % (escape(str(i.get("data_nodes"))),
                                                                escape(str(i.get("masters"))),
                                                                escape(str(i.get("topology_source"))))],

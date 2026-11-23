@@ -10,9 +10,9 @@ documents are the ones `osdocs.docs` builds from the same rows, in the same orde
 Manifest `<prefix>/manifest.json` (dataset-manifest shaped, so `campaign.dscopy` copies and verifies it):
 `files` [{path, sha256 (compressed object), bytes, target, source (parquet path), source_sha256, docs, raw_bytes,
 raw_sha256 (concatenated raw bodies), bodies: [[offset, comp_len, raw_len, docs], ...]}], `parquet_manifest_sha256`,
-`bulk_mb`, `code` (SHA-256 of osdocs.py, placement.py, this file, osmapping.py and the logs index body; the loader
-refuses bodies whose `code` differs from its own tree's, so bodies built before a document change are rebuilt, as
-those of tier M are for the target schemas: docs/operations.md section 7).
+`bulk_mb`, `code` (SHA-256 of osdocs.py, placement.py, this file, osmapping.py and both layouts' index bodies; the
+loader refuses bodies whose `code` differs from its own tree's, so bodies built before a document change are rebuilt,
+as those of tier M are for the target schemas: docs/operations.md section 7).
 
     python -m obench.loaders.prebuilt build --env ENV --tier M --targets logs,spans --part K/N --out DIR
                                            [--procs 30] [--bulk-mb 10] [--s3 s3://bucket/prefix/]

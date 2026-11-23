@@ -277,7 +277,8 @@ def floors(doc) -> dict:
 IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
               "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
               "nodes_read", "health",   # D-205: an external domain's nodes; D-219: the run's cluster health
-              "os_build", "os_build_date", "os_lucene_version")   # D-271: the build GET / answered
+              "os_build", "os_build_date", "os_lucene_version",   # D-271: the build GET / answered
+              "domain_config", "domain_config_source")             # D-275: the domain configuration
 SRC_VERSION = "read from the domain (GET /)"
 SRC_DECLARED = "declared by the domain owner, not verified"
 # D-242: as obench.report.osident.AZ_NOTE: the AZ choice is the deploy configuration's note, not a measurement
@@ -382,7 +383,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
         "failures": failures(doc), "warmups": warmups(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
-        "timed": timed(doc), "cluster_settings": cluster_settings(doc),
+        "timed": timed(doc), "cluster_settings": cluster_settings(doc), "shard_placement": shard_placement(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -639,6 +640,14 @@ def cluster_settings(doc) -> dict | None:
     rid = next((r.get("run_id") for r in doc.get("runs") or []), None)
     rec = _dict(_dict(_dict(doc.get("systems")).get("os_cluster_settings")).get(rid))
     return rec or None
+
+
+def shard_placement(doc) -> str:
+    """D-274: the shard placement line of the campaign's first round (obench.report.shardplacement.line, stored in
+    its record), "not recorded" when the report holds none."""
+    rid = next((r.get("run_id") for r in doc.get("runs") or []), None)
+    rec = _dict(_dict(_dict(doc.get("systems")).get("os_shard_placement")).get(rid))
+    return rec.get("line") if isinstance(rec.get("line"), str) else "not recorded"
 
 
 def cluster_settings_diff(runs: list) -> list:

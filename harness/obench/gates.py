@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Gate evaluators G-01..G-22 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
+"""Gate evaluators G-01..G-23 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
 is run-level, the run directory) and returns {"gate", "status": pass|fail|warn|n/a, "blocking", "detail",
 "evidence"}. Evidence files are written by the conductor's unit hooks and by the executors; the evaluators never
 talk to an engine."""
@@ -27,7 +27,7 @@ TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row check", 
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
           "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants",
           "G-19": "Text index used (CH)", "G-20": "Empty answers", "G-21": "Segment merges (OS-OPT)",
-          "G-22": "Attribute mapping (OS-OPT)"}
+          "G-22": "Attribute mapping (OS-OPT)", "G-23": "Shard placement (OS-OPT)"}
 
 
 def g(gate, status, detail="", evidence=None, **kw):
@@ -566,6 +566,11 @@ EVALUATORS = [
     # gives, too many fields) holds other data than the file describes (written by drivers/ingest.py)
     ("G-22", lambda ad, man, run: _hook_gate("G-22", ad, "mapping-check.json")
      if man.get("type") in ("ingest", "scaling") else None),
+    # D-274: the round's OS-OPT shards balanced over the data nodes, after TC-ING-01 created the indexes (written by
+    # obench.shardplace.check; an index still uneven failed the load before any bulk) and at the start of the timed
+    # pass (written by obench.setupcap)
+    ("G-23", lambda ad, man, run: _hook_gate("G-23", ad, "shard-placement.json")
+     or _hook_gate("G-23", ad, "timed-placement-start.json")),
 ]
 
 

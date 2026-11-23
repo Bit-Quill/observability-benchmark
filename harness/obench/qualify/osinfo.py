@@ -25,6 +25,7 @@ def _domain(ds: dict) -> dict:
     cc, ebs = ds.get("ClusterConfig") or {}, ds.get("EBSOptions") or {}
     dep, su = ds.get("DomainEndpointOptions") or {}, ds.get("SoftwareUpdateOptions") or {}
     return {"arn": ds.get("ARN"), "domain_name": ds.get("DomainName"), "engine_version": ds.get("EngineVersion"),
+            "engine_mode": ds.get("EngineMode"), "use_case": ds.get("UseCase"),           # D-275
             "service_software": (ds.get("ServiceSoftwareOptions") or {}).get("CurrentVersion"),
             "data_nodes": {"instance_type": cc.get("InstanceType"), "count": cc.get("InstanceCount")},
             "masters": ({"instance_type": cc.get("DedicatedMasterType"), "count": cc.get("DedicatedMasterCount")}
@@ -41,6 +42,29 @@ def _domain(ds: dict) -> dict:
             "auto_software_update": su.get("AutoSoftwareUpdateEnabled"),
             "blue_green_latest_software": su.get("UseLatestServiceSoftwareForBlueGreen"),
             "vpc_availability_zones": (ds.get("VPCOptions") or {}).get("AvailabilityZones")}
+
+
+def domain_config(ds: dict) -> dict:
+    """D-275: the domain configuration the reports show, from a describe-domain answer (the fields of `_domain`)."""
+    return _domain(ds or {})
+
+
+def config_text(c: dict) -> str:
+    """D-275: one line of the configuration fields: ARN, engine, mode and use case, service software, nodes,
+    storage, encryption, HTTPS and TLS policy, automatic software update; a field the record lacks reads n/a."""
+    def yn(v):
+        return "n/a" if v is None else "on" if v else "off"
+    dn, m, e = c.get("data_nodes") or {}, c.get("masters") or None, c.get("ebs") or {}
+    return ("%s; %s, engine mode %s, use case %s, service software %s; %s x %s data nodes, %s, zone awareness %s; "
+            "%s %s GiB / %s IOPS / %s MiB/s per data node; node-to-node encryption %s, encryption at rest %s, "
+            "HTTPS enforced %s, TLS policy %s; automatic software update %s" % (
+                c.get("arn") or "ARN n/a", c.get("engine_version") or "n/a", c.get("engine_mode") or "n/a",
+                c.get("use_case") or "n/a", c.get("service_software") or "n/a", dn.get("count"),
+                dn.get("instance_type"), ("%s x %s dedicated cluster managers" % (m.get("count"), m.get("instance_type"))
+                                          if m else "no dedicated cluster managers"), yn(c.get("zone_awareness")),
+                e.get("type") or "n/a", e.get("gb"), e.get("iops"), e.get("throughput"),
+                yn(c.get("node_to_node_encryption")), yn(c.get("encryption_at_rest")), yn(c.get("enforce_https")),
+                c.get("tls_policy") or "n/a", yn(c.get("auto_software_update"))))
 
 
 def build(ds: dict, cat: list, settings: dict, mappings: dict, indices: list) -> dict:

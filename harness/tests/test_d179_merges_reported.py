@@ -240,8 +240,11 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # link (before it: 43571cbe9ebc... and 3295a4a1ad10..., D-266)
 # D-270 and D-271 the schema file list, the identity's build row, the cluster settings block of the setup appendix,
 # the concise table and their decision entries (before them: 0dbe5863f02a... and e553f6a3fa93..., D-267)
-PRE_D179 = {"clean": "a651395ab56d49f854bf166dc63b8c1642288fffd38064a9e8eae15015f6059b",   # D-270, D-271
-            "invalid-without-records": "944d19c61abfcc1d194b6f9c7d929da35321d52772d4605b311abefb88f2810e"}
+# D-273..D-276 the logs index file, its description and the M-Q layout text, the D-248 and D-272 marks, the shard
+# placement block of the setup appendix and its concise table, the identity's domain configuration row, G-23 and the
+# decision entries (before them: a651395ab56d... and 944d19c61abf..., D-270 and D-271)
+PRE_D179 = {"clean": "339e052af8d0d213e5f49e67f81ca8bb26d8cd36f0e17e26691c7cc0e68efaa9",   # D-273..D-276
+            "invalid-without-records": "7091d860f4c2e52ed0a047070c1289f7491cea8f473f27eead3f3f657742f94b"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

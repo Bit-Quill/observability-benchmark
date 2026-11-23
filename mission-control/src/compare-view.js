@@ -684,13 +684,16 @@ function contextBlock(t, P) {
       ...(d.nodes_read ? [["Nodes the domain reported", d.nodes_read.text, `read from the domain at ${d.nodes_read.read_at} (GET _cat/nodes)`]] : []),
       ["Region / AZ ID", `${d.region || "n/a"}; ${d.az_text || d.az_id || "n/a"}`, d.az_source],
       ["Domain ARN", d.arn || "not known", d.arn_source || "not recorded"],
+      ["Domain configuration", d.domain_config || "not recorded", d.domain_config_source || "a run before D-275"],   // D-275
       ...(su.endpoint ? [["Endpoint", `${su.endpoint}${su.endpoint_kind ? ` \u2014 ${su.endpoint_kind}` : ""}`, `the run\u2019s env.json (the endpoint every request went to)${su.endpoint_kind ? "; the environment inferred from the endpoint\u2019s host name (env.json URL)" : ""}`]] : []),
       ["Engine mode", su.engine_mode || "not recorded", su.engine_mode_source],
       ...(diffKeys(t, ri) ? [["Index settings that differ between the campaigns", diffKeys(t, ri), su.index_settings_source]] : []),
       ["ClickHouse version", (d.ch_versions || []).join(", ") || "n/a", "read from every node (G-01)"],
       ...(j0(d, r) ? [["ClickHouse nodes / clients", `${(r.stack_hw || {}).ch || "n/a"} / ${(r.stack_hw || {}).clients || "n/a"}`, su.hw_source],
         ["Dataset", `tier ${su.dataset && su.dataset.tier}, ${su.dataset && su.dataset.rows ? `${fint(su.dataset.rows.logs)} log rows + ${fint(su.dataset.rows.spans)} span rows` : "rows n/a"}, manifest ${String((su.dataset && su.dataset.manifest) || "n/a").slice(0, 12)}`, su.dataset && su.dataset.source],
-        ["Code tree", su.code_tree || "n/a", su.code_tree_source]] : []),
+        ["Code tree", su.code_tree || "n/a", su.code_tree_source],
+        // D-274: shards per data node of the first round's OS-OPT indexes
+        ["Shard placement", r.shard_placement || "not recorded", "the first round's shard-placement.json and setup readings (D-274)"]] : []),
     ].filter(([, v]) => v !== null && v !== undefined);
     // the source in its own column; on a phone under the value (the column is hidden there)
     return items.map(([k, v, s], j) => `<tr${j === 0 ? ' class="grp"' : ""}><td class="nw">${j === 0 ? who : ""}</td><td class="it">${esc(k)}</td><td class="brk${k === "Domain ARN" ? " sm" : ""}">${esc(v)}<div class="xs mut mob">${esc(s || "")}</div></td><td class="sm mut dsk">${esc(s || "")}</td></tr>`);
