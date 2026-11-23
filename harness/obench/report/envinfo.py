@@ -767,8 +767,10 @@ def os_live_campaign_html(infos, repo_root) -> str:
     note = ("Every round with a capture (%d of %d) had the same domain configuration and the same index settings and "
             "mappings." % (len(have), len(recs)) if len(sigs) == 1
             else "<b>The rounds' domains or indices differ</b>: compare the rows below.")
-    drows = [[escape(rid), "<code>%s</code>" % escape(str(r["domain"].get("arn"))),
-              escape(str(r["domain"].get("service_software"))),
+    def rec(v):                        # D-260: a value the capture holds none of says so, not "None"
+        return "not recorded" if v is None else None
+    drows = [[escape(rid), rec(r["domain"].get("arn")) or "<code>%s</code>" % escape(str(r["domain"].get("arn"))),
+              rec(r["domain"].get("service_software")) or escape(str(r["domain"].get("service_software"))),
               escape(", ".join(r["domain"].get("vpc_availability_zones") or []))] for rid, r in have]
     drows += [[escape(rid), "not captured", "", ""] for rid, r in recs if not r.get("domain")]
     irows = []
