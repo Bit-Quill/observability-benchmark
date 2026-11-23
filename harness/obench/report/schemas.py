@@ -56,8 +56,8 @@ PURPOSE = {
                                            "attribute maps as disable_objects objects with the typed attribute keys "
                                            "declared before ingest (%s) and every string key discovered at load "
                                            "through the keyword dynamic template, the span events as a nested field, "
-                                           "sorted by service ascending, then start time descending (the "
-                                           "published template's order, D-248)"
+                                           "sorted by service, then span name, then start time, ascending "
+                                           "(the order of ClickStack's spans key, D-266)"
                                            % osmapping.typed_summary("spans"),
                                            "TC-ING-01 creates and loads it for a dataset with attribute types; every "
                                            "timed OS-OPT trace query reads it"),
