@@ -64,7 +64,7 @@ def test_load_times_say_which_are_readings(tmp_path):
     tm = data["TC-ING-01"]["os"]["timings"]["1"]
     assert tm["logs"]["settled_measured"] is False and tm["logs"]["watch_began_s"] == 400.0
     assert tm["spans"]["settled_measured"] is True and tm["spans"]["queryable_polls"] == 6
-    assert "settled before the watch began (it began at the load unit's end, 400 s after the last write)" in html
+    assert "settled before the watch began (it began at the load unit&#x27;s end, 400 s after the last write)" in html
     assert "queryable by the first poll, 291 s after the last write (upper bound)" in html
     assert "two polls 5 s apart; the watch starts when the load unit ends" in html
 
