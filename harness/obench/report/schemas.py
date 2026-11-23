@@ -71,9 +71,6 @@ PURPOSE = {
                                                                                                      "legacy"),
                                                   "TC-ING-01 creates it for a dataset without attribute types (seed "
                                                   "v3)"),
-    "opensearch/cluster-settings.json": ("the persistent OS-OPT cluster settings the benchmark sets "
-                                         "(search.concurrent.max_slice_count)",
-                                         "set at prepare time; gate G-14 checks them before every OS-OPT unit"),
     "opensearch/otel-logs-template.json": ("the AWS-documented OTel logs index template, unmodified",
                                            "gate G-15 re-tests it on the build under test every run"),
     "opensearch/otel-traces-template.json": ("the AWS-documented OTel traces index template, unmodified",
@@ -126,6 +123,21 @@ def _recorded(lock, name):
     if name.startswith("clickhouse/") and name.count("/") == 1:
         return (((lock or {}).get("ch_schema") or {}).get("files") or {}).get(name.split("/", 1)[1])
     return None
+
+
+def gone_text(repo_root, locks) -> str:
+    """D-270: "; the runs also recorded X (sha256 ...), which this tree no longer has" for every schema file a run's
+    versions.lock.json names that the repository no longer holds (opensearch/cluster-settings.json, removed by D-270),
+    else ""."""
+    have = {n for n, _ in schema_files(repo_root)}
+    old = {}
+    for lk in locks:
+        for n, h in ((lk or {}).get("schema_files") or {}).items():
+            if n not in have:
+                old.setdefault(n, h)
+    return "".join("; the run(s) also recorded <code>%s</code> (sha256 %s), which this tree no longer has%s" % (
+        escape(n), escape(str(h))[:16], " (removed by D-270: no cluster setting is set)"
+        if n == "opensearch/cluster-settings.json" else "") for n, h in sorted(old.items()))
 
 
 def _purpose(name, text):
@@ -1060,8 +1072,9 @@ def run_section(run_path, repo_root) -> str:
     files, frows = files_html(repo_root, i["lock"])
     rec_bad = sum(1 for r in frows if "mismatch" in r[-1])
     items = [
-        ("repository schema files", "%d files; %s" % (len(frows), "every hash the run recorded matches" if not rec_bad
-                                                      else "<b>%d recorded hash(es) differ</b>" % rec_bad)),
+        ("repository schema files", "%d files; %s%s" % (len(frows), "every hash the run recorded matches" if not rec_bad
+                                                        else "<b>%d recorded hash(es) differ</b>" % rec_bad,
+                                                        gone_text(repo_root, [i["lock"]]))),
         ("every ClickHouse node holds the same tables and settings", _yn(chk and chk["nodes_same"]) if chk else
          "not captured"),
         ("live ClickHouse tables equal the repository DDL", (_yn(not chk["differences"]) + (
@@ -1115,8 +1128,9 @@ def campaign_section(run_paths, repo_root) -> tuple:
          _yn(not any(c["differences"] for c in checks.values())) if checks else "not captured"),
         ("identical live OS-OPT domain configuration, index settings and mappings in every captured round",
          _yn(os_same)),
-        ("repository schema files", "%d files; %s" % (len(frows), "every hash the rounds recorded matches"
-                                                      if not rec_bad else "<b>%d recorded hash(es) differ</b>" % rec_bad)),
+        ("repository schema files", "%d files; %s%s" % (len(frows), "every hash the rounds recorded matches"
+                                                        if not rec_bad else "<b>%d recorded hash(es) differ</b>" % rec_bad,
+                                                        gone_text(repo_root, [i["lock"] for i in infos]))),
         ("field map complete", _yn(not fm["issues"], "yes", "%d issue(s)" % len(fm["issues"]))),
         ("same rows on both systems (G-03)", escape(_g03_text(g03))),
         ("AWS OTel templates (G-15)", ", ".join("%s %s" % (escape(i["id"]), _yn(_g15_ok(i["path"]), "pass", "fail"))

@@ -47,8 +47,13 @@ class FakeS3:
 def run(tmp_path, monkeypatch):
     """prepare() against a fake S3 holding the objects given; returns (result env, fake S3)."""
     import boto3
-    from obench.loaders import os_bulk
-    monkeypatch.setattr(os_bulk, "apply_cluster_settings", lambda env: {"ok": True})
+    from obench.backends import ppl
+
+    class _Os:                     # D-270: prepare only reads GET / (it sets no cluster setting)
+        def json(self, m, p, *a, **k):
+            assert (m, p) == ("GET", "/")
+            return 200, {}
+    monkeypatch.setattr(ppl, "os_http", lambda env: _Os())
     envp = tmp_path / "env.json"
     envp.write_text(json.dumps({"run_id": "stack1", "region": "us-west-2", "data_bucket": BUCKET,
                                 "os": {"count": 2}, "ch": {"count": 3}}))

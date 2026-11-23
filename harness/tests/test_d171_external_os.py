@@ -96,7 +96,7 @@ def test_os_http_picks_the_mode_from_external_and_auth_only(tmp_path, monkeypatc
 @pytest.mark.parametrize("method,path,ok", [
     ("GET", "/", True), ("GET", "/_cat/indices?format=json", True), ("HEAD", "/their-index", True),
     ("POST", "/_plugins/_ppl", True), ("POST", "/_plugins/_ppl/_explain", True), ("POST", "/_bulk", True),
-    ("PUT", "/_cluster/settings", True), ("PUT", "/obench-logs-r1", True), ("DELETE", "/obench-spans-r1", True),
+    ("PUT", "/_cluster/settings", False), ("PUT", "/obench-logs-r1", True), ("DELETE", "/obench-spans-r1", True),
     ("POST", "/obench-logs-r1/_bulk?filter_path=errors", True), ("POST", "/obench-logs-r1/_refresh", True),
     ("PUT", "/otel-logs-g15-1763640000", True), ("DELETE", "/otel-traces-g15-1763640000", True),
     ("POST", "/obench-logs-r1,obench-spans-r1/_refresh", True),
@@ -403,25 +403,6 @@ def test_osinfo_external_records_declared(tmp_path, monkeypatch):
     e = ext_env(tmp_path, declared={"data_nodes": "3 x or2.4xlarge.search"}, instance_type="or2.4xlarge.search")
     rec = osinfo.capture(e, ["obench-logs-r1"], str(tmp_path / "os-indices.json"))
     assert rec["domain"]["external"] and "not verified" in rec["domain"]["note"]
-
-
-def test_g14_refused_setting_on_external_is_recorded(tmp_path, monkeypatch):
-    from obench.qualify import hooks
-
-    class H:
-        def json(self, m, p, *a, **k):
-            return 200, {"defaults": {"analytics.shard_bucket_oversampling_factor": "1",
-                                      "search.concurrent.max_slice_count": "0"}}
-    monkeypatch.setattr("obench.backends.ppl.os_http", lambda env: H())
-    out = tmp_path / "runs" / "r" / "u" / "a1"
-    out.mkdir(parents=True)
-    e = ext_env(tmp_path)
-    e["os_cluster_settings"] = {"status": 403, "ok": False, "refused_on_external": True}
-    r = hooks.g14(e, str(out))
-    assert r["status"] == "pass" and r["not_applied_external"]
-    e2 = {k: v for k, v in e.items() if k != "os_cluster_settings"}
-    e2["os"] = dict(e["os"], external=False)
-    assert hooks.g14(e2, str(out))["status"] == "fail"           # unchanged for a domain of our own
 
 
 # ------------------------------------------------------------------ reports

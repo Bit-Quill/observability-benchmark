@@ -276,7 +276,8 @@ def floors(doc) -> dict:
 
 IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
               "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
-              "nodes_read", "health")   # D-205: an external domain's nodes; D-219: the run's cluster health
+              "nodes_read", "health",   # D-205: an external domain's nodes; D-219: the run's cluster health
+              "os_build", "os_build_date", "os_lucene_version")   # D-271: the build GET / answered
 SRC_VERSION = "read from the domain (GET /)"
 SRC_DECLARED = "declared by the domain owner, not verified"
 # D-242: as obench.report.osident.AZ_NOTE: the AZ choice is the deploy configuration's note, not a measurement
@@ -381,7 +382,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
         "failures": failures(doc), "warmups": warmups(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
-        "timed": timed(doc),
+        "timed": timed(doc), "cluster_settings": cluster_settings(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -630,6 +631,28 @@ def setup(doc) -> dict:
             "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the "
                                 "run's files)",
             "hw_source": "the stack's deploy config (env.json)"}
+
+
+def cluster_settings(doc) -> dict | None:
+    """D-271: the cluster settings record (obench.report.clustersettings.run_record) of the campaign's first round,
+    None when the report holds none (built before D-271, or the round has no G-14 record)."""
+    rid = next((r.get("run_id") for r in doc.get("runs") or []), None)
+    rec = _dict(_dict(_dict(doc.get("systems")).get("os_cluster_settings")).get(rid))
+    return rec or None
+
+
+def cluster_settings_diff(runs: list) -> list:
+    """D-271: one row per tracked key whose reading differs between the campaigns, and the ALWAYS keys; each reading
+    as clustersettings.cell gives it ("value (source)", "absent in this build", "not recorded")."""
+    from .clustersettings import ALWAYS, cell
+    keys = sorted({k for r in runs for k in _dict(_dict(r.get("cluster_settings")).get("settings"))} - set(ALWAYS))
+    out = []
+    for k in list(ALWAYS) + keys:
+        vals = [cell(r.get("cluster_settings"), k) for r in runs]
+        differs = len(set(vals)) > 1
+        if differs or k in ALWAYS:
+            out.append({"key": k, "values": vals, "differs": differs})
+    return out
 
 
 def stack_hw(doc) -> dict:
@@ -985,7 +1008,7 @@ def tier_compare(docs: list, names: list) -> dict:
             if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
                 idiff.append({"index": k, "key": key, "values": vals})
     out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
-           "unscored": uns, "index_settings_diff": idiff,
+           "unscored": uns, "index_settings_diff": idiff, "cluster_settings_diff": cluster_settings_diff(runs),
            "categories": cats, "queries": queries, "warnings": warnings,
            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
            "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}

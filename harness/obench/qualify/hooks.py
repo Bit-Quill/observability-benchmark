@@ -10,25 +10,61 @@
   G-05 host parity (CH) the audit of every CH host equals the first audit of this run on the parity fields
   G-08 no restart       process start times (OS JVM start per node name, CH server start per host), in seconds
                         rounded down to 10 s so the reading is stable between two calls
-  G-14 OS-OPT settings  the effective values of the recorded settings; pass when recorded, fail when a value changed
-                        since the first unit of the same round (the service defaults cannot be changed by customers),
-                        and fail when a setting the benchmark pins (schemas/opensearch/cluster-settings.json, applied
-                        at prepare time: search.concurrent.max_slice_count) does not have its pinned value
+  G-14 OS-OPT settings  D-270, D-271: the benchmark sets no cluster setting. Before every OS-OPT unit the gate reads
+                        `GET _cluster/settings?include_defaults&flat_settings` and records, of the keys in
+                        G14_TRACKED only, the effective value and its source (`default`, `persistent` or
+                        `transient`); an entry no key of the answer matches is recorded as absent. Pass when recorded;
+                        fail when a value, a source or a key's presence changed since the first unit of the same round
+                        (the domain's own settings, which the run must not see change)
 """
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
+# the four settings G-14 recorded before D-271 (a run's record then holds only these; the reports say "not recorded"
+# for any other tracked key of such a run)
 G14_SETTINGS = ("analytics.shard_bucket_oversampling_factor", "plugins.ppl.join.subsearch_maxout",
                 "plugins.query.size_limit", "search.concurrent.max_slice_count")
+# D-271: what G-14 records of the domain's own cluster settings: every key starting with an entry that ends with a dot,
+# and the entries without one as exact names. Nothing else of the answer is kept (it also holds certificate names and
+# the owner's endpoints).
+G14_TRACKED = ("search.concurrent.", "search.concurrent_segment_search.", "analytics.", "dsl.query_executor.",
+               "plugins.query.", "plugins.ppl.", "plugins.calcite.", "plugins.sql.", "indices.queries.cache.",
+               "indices.requests.cache.", "plugins.intelligence.enabled", "cluster.ignore_dot_indexes")
+# D-271: a tracked key whose name or value may carry a secret, an ARN, an account id or an address keeps its source
+# but not its value (for example plugins.query.datasources.encryption.masterkey, the async query engine's config)
+G14_WITHHELD = "withheld (the value may name a credential, an account or an address)"
+_SECRET_WORDS = {"masterkey", "password", "passwd", "secret", "secrets", "credential", "credentials", "token", "key",
+                 "arn", "role", "endpoint", "endpoints", "uri", "url", "host", "hosts", "config", "auth"}
+_SECRET_VALUE = re.compile(r"(arn:aws|\b\d{12}\b|https?://|\b(?:\d{1,3}\.){3}\d{1,3}\b|amazonaws\.com)", re.I)
+SOURCES = {"transient": "transient", "persistent": "persistent", "defaults": "default"}
 
 
-def pinned_os_settings() -> dict:
-    """The persistent cluster settings the benchmark sets (schemas/opensearch/cluster-settings.json)."""
-    from ..env import REPO
-    return dict(json.loads((REPO / "schemas" / "opensearch" / "cluster-settings.json").read_text())["persistent"])
+def tracked_entry(key: str) -> str | None:
+    """The G14_TRACKED entry a key belongs to, else None."""
+    for e in G14_TRACKED:
+        if (key.startswith(e) if e.endswith(".") else key == e):
+            return e
+    return None
+
+
+def tracked_settings(answer) -> dict:
+    """D-271: {"tracked": {key: {"value", "source"}}, "absent": [entries]} of a `_cluster/settings?include_defaults&
+    flat_settings` answer: the effective value of every tracked key (transient over persistent over default) and the
+    G14_TRACKED entries no key matches. Nothing outside G14_TRACKED is kept."""
+    j = answer if isinstance(answer, dict) else {}
+    out = {}
+    for sec in ("defaults", "persistent", "transient"):          # the later section wins
+        for k, v in sorted((j.get(sec) or {}).items() if isinstance(j.get(sec), dict) else ()):
+            if tracked_entry(k):
+                if _SECRET_WORDS & set(re.split(r"[._]", k.lower())) or _SECRET_VALUE.search(json.dumps(v)):
+                    v = G14_WITHHELD
+                out[k] = {"value": v, "source": SOURCES[sec]}
+    seen = {tracked_entry(k) for k in out}
+    return {"tracked": dict(sorted(out.items())), "absent": [e for e in G14_TRACKED if e not in seen]}
 
 
 def _run_dir(out_dir: str) -> Path:
@@ -139,40 +175,33 @@ def g05(env: dict, out_dir: str) -> dict:
 def g14(env: dict, out_dir: str) -> dict:
     from ..backends.ppl import os_http
     code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
-    got = {}
-    for k in G14_SETTINGS:
-        for sec in ("transient", "persistent", "defaults"):
-            if k in (j.get(sec) or {}):
-                got[k] = {"value": j[sec][k], "from": sec}
-                break
-    base_p = _run_dir(out_dir) / "compat" / f"g14-baseline-r{env.get('round', 0)}.json"
+    rec = tracked_settings(j) if code == 200 else {"tracked": {}, "absent": list(G14_TRACKED)}
+    got = rec["tracked"]
+    base_p = _run_dir(out_dir) / "compat" / f"g14-tracked-r{env.get('round', 0)}.json"
     problems = []
-    if G14_SETTINGS[0] not in got:
-        problems.append(f"{G14_SETTINGS[0]} not readable (http {code})")
-    pinned = pinned_os_settings()
-    # D-171: on an external domain that refused the PUT at prepare time, the pinned setting's effective value is the
-    # result: recorded, not a problem (a change during the round still is one, below)
-    refused = bool(env["os"].get("external") and (env.get("os_cluster_settings") or {}).get("refused_on_external"))
-    not_applied = []
-    for k, v in pinned.items():
-        if k not in got:
-            problems.append(f"{k} not readable (pinned {v})")
-        elif str(got[k]["value"]) != str(v) or got[k]["from"] != "persistent":
-            (not_applied if refused else problems).append(
-                f"{k} = {got[k]['value']} ({got[k]['from']}), pinned {v} (persistent)")
+    if code != 200 or not got:
+        problems.append(f"cluster settings not readable (http {code})")
     if base_p.exists():
         base = json.loads(base_p.read_text())
-        for k, v in got.items():
-            if k in base and base[k]["value"] != v["value"]:
-                problems.append(f"{k} changed {base[k]['value']} -> {v['value']} during round {env.get('round')}")
+        bt = base.get("tracked") or {}
+        for k in sorted(set(bt) | set(got)):
+            a, b = bt.get(k), got.get(k)
+            if a != b:
+                problems.append("%s changed %s -> %s during round %s" % (
+                    k, "absent" if a is None else "%s (%s)" % (a["value"], a["source"]),
+                    "absent" if b is None else "%s (%s)" % (b["value"], b["source"]), env.get("round")))
     elif got:
         base_p.parent.mkdir(parents=True, exist_ok=True)
-        base_p.write_text(json.dumps(got, indent=1, sort_keys=True))
-    return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": got,
-            "detail": "; ".join(problems) or "recorded: " + ", ".join(f"{k}={v['value']}" for k, v in got.items()),
-            "pinned": pinned, **({"not_applied_external": not_applied} if not_applied else {}),
-            "note": "record gate: the service defaults are used and recorded (customers cannot change them); the "
-                    "pinned settings must hold their pinned value"}
+        base_p.write_text(json.dumps(rec, indent=1, sort_keys=True))
+    # the four keys G-14 recorded before D-271, in their old form, for readers of older records
+    old = {k: {"value": got[k]["value"], "from": {"default": "defaults"}.get(got[k]["source"], got[k]["source"])}
+           for k in G14_SETTINGS if k in got}
+    return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": old,
+            "tracked": got, "absent": rec["absent"], "tracked_entries": list(G14_TRACKED),
+            "detail": "; ".join(problems) or "recorded %d tracked settings (%d entries absent)" % (
+                len(got), len(rec["absent"])),
+            "note": "record gate (D-270, D-271): the benchmark sets no cluster setting; the domain's own values and "
+                    "their sources are recorded and must not change within a round"}
 
 
 def run_hook(env: dict, gate: str, system: str, params: dict, out_dir: str) -> dict:
