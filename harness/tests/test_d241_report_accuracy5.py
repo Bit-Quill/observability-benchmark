@@ -34,7 +34,9 @@ def test_the_merged_reading_leaves_out_what_the_round_left_out_for_another_gate(
     assert sv["geomean"] == pytest.approx(own["overall"]["geomean"])          # the round's own value, as per round
     h = campaign.sensitivity_html(sv)
     assert "over 4 queries" in h and "(Q38)" in h and "so not added: Q9." in h
-    doc = {"serial_failures": [{"run": "a", "query": "Q38"}], "merged": {"sensitivity": sv}}
+    row = {"run": "a", "round": 1, "query": "Q38", "system": "os", "test": "TC-SER-01", "failed": 5, "total": 5,
+           "kinds": {"timeout": 5}, "http": [], "reasons": ["no answer within 60 s"], "probe": "not probed"}
+    doc = {"serial_failures": [row], "merged": {"sensitivity": sv}}
     assert "Not added, left out by another gate in some round as well: Q9." in concise.serial_failures_html(doc)
 
 
