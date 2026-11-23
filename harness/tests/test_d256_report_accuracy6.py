@@ -69,8 +69,9 @@ def test_the_texts_name_the_headline_and_its_queries():
     assert "The queries left out for failed executions are in neither: the sensitivity reading adds them back." in card
     assert "every timed execution):" not in card
     cav = _text("".join(RH.caveats(ex)))
-    assert ("the second reading times ClickHouse again with its query condition cache off (TC-SER-04) (2.39 overall "
-            "against 2.27 published, both over the 40 scored queries)") in cav
+    assert ("the second reading times ClickHouse again with its query condition cache off (TC-SER-04): 2.39 overall "
+            "against 2.27 published, both over the 40 scored queries.") in cav
+    assert ") (" not in cav
     exp = _text(RH.headline_explain(ex))
     assert "Published: the headline, every timed execution of TC-SER-01 over the 40 scored queries, 2.27 overall." in exp
     assert "over the same queries, 2.39 overall." in exp

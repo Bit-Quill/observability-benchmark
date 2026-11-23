@@ -317,7 +317,7 @@ def caveats(ex) -> list:
         what = ("times ClickHouse again with its query condition cache off (TC-SER-04)" if sec.get("source") ==
                 "TC-SER-04" else "keeps first executions only")
         out.append('<p><b>Repeated texts.</b> Most timed executions repeat a text already run on the load; the second '
-                   'reading %s (%s overall against %s published, both over %s). <a href="#readings">Both '
+                   'reading %s: %s overall against %s published, both over %s. <a href="#readings">Both '
                    'readings</a>.</p>' % (what, ex.v(_p("headline", "merged", "second", "overall")),
                                           ex.v(_p("headline", "merged", "published", "overall")), _qn(ex)))
     fl = (r.get("empty") or {}).get("flagged") or {}
