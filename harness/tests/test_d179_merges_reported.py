@@ -230,8 +230,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # explainer entries (before them: c320a9b137ec... and 15b7e48886c2..., D-191's EC2 note)
 # D-222 extended the cost note (before it: 71890059a496... and fd588b3264b5...); D-226 the load note (before it:
 # 8b96c3b297eb... and 19877601d614...)
-PRE_D179 = {"clean": "42bf1b6cb6fe17c4634134764bca1ca34b5e277ed03eb20d356cab43365befb8",   # D-226: the load note
-            "invalid-without-records": "790a6f61d569acdbd4408beff57d0cd98be581b1c74f6b0bd098fbe76138cc9b"}
+# D-248, D-250 and D-251 changed the two OS-OPT index files and their descriptions in the schema section, the PPL
+# distinct-count texts and the M-Q layout text (before them: 42bf1b6cb6fe... and 790a6f61d569..., D-226's load note)
+PRE_D179 = {"clean": "330bc76140568c946d2434071622261e5ed503f693fc5cbdfaf338b846fc6da9",   # D-248, D-250, D-251
+            "invalid-without-records": "c0652ce183314e1b7873a8463a2e10e77d8be2e82220208f8fc7f48b2fafc74b"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
