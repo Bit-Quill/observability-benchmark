@@ -208,7 +208,7 @@ def sensitivity_label(ov, headline, used: dict) -> str:
         return "no figure: no query left out for failed executions was compared on both systems"
     parts = []
     for q, u in used.items():
-        parts.append("%s (%s)" % (q, "; ".join(u) if u else "no failed TC-SER-01 execution: its samples as timed"))
+        parts.append("%s (%s)" % (q, "; ".join(u) if u else "no failed timed TC-SER-01 execution: its samples as timed"))
     return ("%.2f [%.2f, %.2f] over %d queries, against the headline %s: every query left out for failed executions "
             "added back, each failed TC-SER-01 execution counted at the value named: %s" % (
                 ov["geomean"], ov["lo"], ov["hi"], ov["n"],
@@ -385,7 +385,7 @@ class Report:
                 "not_compared": [q for q in order if q not in cmp_s and q in elig and not self.cat.unscored(q)],
                 "other_gate": [q for q in order if q not in elig],
                 "per_query": {q: cmp_s[q]["ratio"] for q in cmp_s},
-                "values": {q: used.get(q) or ["no failed TC-SER-01 execution: its TC-SER-01 samples as timed"]
+                "values": {q: used.get(q) or ["no failed timed TC-SER-01 execution: its TC-SER-01 samples as timed"]
                            for q in order if q in cmp_s},
                 "label": sensitivity_label(ov, overall, {q: used.get(q) for q in order if q in cmp_s})}
 

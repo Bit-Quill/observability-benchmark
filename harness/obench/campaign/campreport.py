@@ -207,6 +207,7 @@ def attempts_of(js: dict) -> list:
     its end when the job has ended, its phase). Nothing else of the state (no log tail, no archive path)."""
     out = []
     ab = [a for a in js.get("aborted") or [] if isinstance(a, dict)]
+    rs = restarts_of(js)
     for a in ab:
         c = a.get("conductor") if isinstance(a.get("conductor"), dict) else {}
         h = c.get("halted") if isinstance(c.get("halted"), dict) else {}
@@ -217,10 +218,30 @@ def attempts_of(js: dict) -> list:
                     "ended_by": ("automatic restart" if a.get("auto") else "restart by %s" % (
                         a.get("signal") or "an operator signal")) + (" at %s" % a["requested"] if a.get("requested")
                                                                     else ""),
-                    "auto": bool(a.get("auto"))})
+                    "auto": bool(a.get("auto")),
+                    # D-234: the engine's restart of it, from its phase history
+                    **({"restart": rs[len(out)]} if len(out) < len(rs) else {})})
     out.append({"attempt": int(js.get("attempt") or len(ab) + 1), "conductor_run": js.get("conductor_run"),
                 "start": js.get("run_started"), "end": js.get("ended") if js.get("phase") in REPORT_TERMINAL else None,
                 "outcome": js.get("phase"), "ended_by": None, "auto": False, "current": True})
+    return out
+
+
+def restarts_of(js: dict) -> list:
+    """D-234: the restarts of a round job from its phase history (the engine's record), oldest first: {start, end,
+    states}: from the transition into `aborting` to the next one into `running`, and the phases between."""
+    out, cur = [], None
+    for h in js.get("history") or []:
+        if not isinstance(h, dict):
+            continue
+        if h.get("to") == "aborting" and cur is None:
+            cur = {"start": h.get("t"), "end": None, "states": ["aborting"]}
+        elif cur is not None and h.get("to") == "running":
+            cur["end"] = h.get("t")
+            out.append(cur)
+            cur = None
+        elif cur is not None and h.get("to") and h.get("to") not in cur["states"]:
+            cur["states"].append(h["to"])
     return out
 
 

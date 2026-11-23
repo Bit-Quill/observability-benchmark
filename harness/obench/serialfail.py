@@ -83,12 +83,12 @@ def _rows(ad: str) -> list:
     return pq.read_table(p, columns=cols).to_pylist()
 
 
-def by_query(rows: list, limit_s: float | None = None) -> dict:
+def by_query(rows: list, limit_s: float | None = None, purposes=SCORED_PURPOSES) -> dict:
     """{qid: {failed, total, kinds {kind: n}, http [statuses], reasons [<= 2 distinct], engine (all engine-side)}}
-    over the scored executions of one serial unit; only queries with a failed scored execution."""
+    over the scored executions of one serial unit (or the given purposes); only queries with a failed one."""
     total, out = {}, {}
     for r in rows:
-        if r.get("purpose") not in SCORED_PURPOSES:
+        if r.get("purpose") not in purposes:
             continue
         q = r.get("qid")
         total[q] = total.get(q, 0) + 1
@@ -165,6 +165,34 @@ def run_failures(m, rounds=None) -> list:
         rec = unit_record(u, m.gates(name))
         if rec:
             out.append(rec)
+    return out
+
+
+def warmup_failures(m) -> dict:
+    """D-233: the failed warm-up executions of a RunModel's TC-SER-01 units that ended done (recorded, not scored):
+    {qid: [{system, test, round, failed, total, kinds, http}]}, from each unit's requests.parquet (purpose
+    `warmup`); a unit without one counts the failed entries (null) of its result.json warm-up lists, kind and HTTP
+    status unknown."""
+    out = {}
+    for name in sorted(m.units):
+        u = m.units[name]
+        man = u.get("manifest") or {}
+        if man.get("test") != "TC-SER-01" or u.get("status") != "done" or not u.get("dir"):
+            continue
+        sysn = man.get("system") or u["unit"].rsplit("-", 1)[1]
+        if os.path.exists(os.path.join(u["dir"], "requests.parquet")):
+            bq = by_query(_rows(u["dir"]), _limit_of(man), purposes=("warmup",))
+        else:
+            bq = {}
+            for q, v in ((u.get("result") or {}).get("queries") or {}).items():
+                w = (v or {}).get("warmup") if isinstance(v, dict) else None
+                k = sum(1 for x in w or [] if x is None)
+                if k:
+                    bq[q] = {"failed": k, "total": len(w), "kinds": {}, "http": []}
+        for q, e in bq.items():
+            if e.get("failed"):
+                out.setdefault(q, []).append({"system": sysn, "test": "TC-SER-01", "round": int(man.get("round") or 0),
+                                              **{k: e.get(k) for k in ("failed", "total", "kinds", "http")}})
     return out
 
 

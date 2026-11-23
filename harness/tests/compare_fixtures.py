@@ -285,6 +285,7 @@ def trim(doc: dict) -> dict:
                         n: pick(x, ["settings"]) for n, x in (v.get("indices") or {}).items()}}
                         for rid, v in ((doc.get("systems") or {}).get("os_live") or {}).items()}},
         "serial_failures": doc.get("serial_failures") or [], "ch_system": doc.get("ch_system"),
+        **({"warmup_failures": doc["warmup_failures"]} if "warmup_failures" in doc else {}),      # D-233
         "catalog": doc.get("catalog") or {},
     }
 
