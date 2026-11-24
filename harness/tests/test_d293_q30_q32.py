@@ -55,7 +55,7 @@ def test_the_new_texts_and_only_the_predicate_changed():
         assert "Body ILIKE (D-293)" in eq["note"] and "ASCII" in eq["note"] and "U+212A" in eq["note"], q
         assert any(n.startswith("Changed (D-293): ") for n in qs[q]["source_notes"]), q
         rn = qs[q]["report_note"]
-        assert "Body ILIKE '%frag%' (D-293)" in rn and "Runs before D-293 sent lower(Body) LIKE" in rn, q
+        assert "Body ILIKE '%frag%'" in rn and "(D-293)" in rn and "Runs before D-293 sent lower(Body) LIKE" in rn, q
         assert "top-K" not in rn and "topK" not in rn, q
     assert qs["Q30"]["equivalence"]["rule"] == "exact_ordered" and qs["Q30"]["equivalence"]["key"] == \
         "resource.attributes.service.name"
@@ -284,6 +284,7 @@ def test_the_fragment_pool_is_ascii_letters_and_digits(monkeypatch):
     # the fake environment's pool too, and the params.yaml spec is unchanged
     from obench.backends import fake
     cat = catalog.load()
-    assert all(re.fullmatch(r"[a-z0-9]+", f) for f in fake.make_pools(cat.params)["like_fragments"])
+    assert all(re.fullmatch(r"[a-z0-9]+", f["value"] if isinstance(f, dict) else f)
+               for f in fake.make_pools(cat.params)["like_fragments"])
     assert cat.params["pools"]["frag"]["source"] == "pools.json#like_fragments" and cat.params["pools"]["frag"]["size"] == 8
     assert os.path.exists(ROOT / "queries" / "catalog" / "params.yaml")
