@@ -49,6 +49,11 @@ def test_catalog_explanations_with_the_runs_numbers_only_for_outcomes_that_occur
     assert 'class="xpl"' not in row("Q1") and 'class="xpl"' not in row("Q20")
 
 
+# the Q25 text a run before D-292 sent (match_phrase inside eval): its HTTP 400 explanation is shown
+Q25_BEFORE = ("source = obench-logs-r1 | where `@timestamp` >= '2026-01-01 00:00:00' | eval is_error = "
+              "IF(match_phrase(body, '\"level\":\"ERROR\"'), 1, 0) | stats count() as total")
+
+
 def _val_unit(run, rnd):
     """A TC-VAL-01 unit with one mismatch (Q9), one approx (Q19), one error (Q25) and one match (Q1)."""
     name = "r%d-TC-VAL-01-both" % rnd
@@ -60,15 +65,15 @@ def _val_unit(run, rnd):
     (d / "manifest.json").write_text(json.dumps({"type": "validation", "test": "TC-VAL-01", "params": {}}))
     side = {"status": "ok", "n_rows": 1, "error": None, "http_status": 200, "latency_ms": 5.0}
 
-    def e(q, o, details=None, check=None, ch_err=False):
+    def e(q, o, details=None, check=None, ch_err=False, os_text="source=x"):
         return {"qid": q, "literal_set": 0, "literal_key": "k-" + q, "literals": {"t0": "2026-01-01 00:00:00"},
                 "rule": "exact", "outcome": o, "reason": "row 0 differs" if o == "mismatch" else "",
-                "details": details or {}, "g13": {"status": "pass"}, "texts": {"os": "source=x", "ch": "SELECT 1"},
+                "details": details or {}, "g13": {"status": "pass"}, "texts": {"os": os_text, "ch": "SELECT 1"},
                 "os": dict(side, status="error", error="MATCH_PHRASE is not supported") if ch_err else side,
                 "ch": side, "check": check or {}}
     ents = [e("Q9", "mismatch", check=Q9_DIFF),
             e("Q19", "approx", {"groups": 7, "worst_rel_err": {"os": 0.03, "ch": 0.01}}),
-            e("Q25", "error", ch_err=True), e("Q1", "match")]
+            e("Q25", "error", ch_err=True, os_text=Q25_BEFORE), e("Q1", "match")]
     summ = {q: {"outcome": o, "scored": o in ("match", "approx")} for q, o in
             (("Q9", "mismatch"), ("Q19", "approx"), ("Q25", "error"), ("Q1", "match"))}
     (d / "validation.json").write_text(json.dumps({"ch_system": "ch", "entries": ents, "summary": summ}))

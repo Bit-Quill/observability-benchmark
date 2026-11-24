@@ -135,7 +135,7 @@ def test_headline_plan_covers_section7(cat):
     assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
     assert p.test("TC-SCL-02").optional
     assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
-    assert len(p.test("TC-SER-01").queries) == 43     # Q25 and Q36 are marked unsupported: not timed; Q0 unscored
+    assert len(p.test("TC-SER-01").queries) == 45     # all 45 (Q0 unscored); D-292: Q25, Q36 are timed
     assert len(p.test("TC-AA-01").queries) == 20 and len(p.test("TC-SER-03").queries) == 12
     assert p.test("TC-SER-01").params["max_iter"] == 20
 
