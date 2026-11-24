@@ -334,7 +334,7 @@ texts:
   data: logs
   cs: |
     SELECT ServiceName AS `resource.attributes.service.name`, count() AS n FROM otel_logs
-    WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
+    WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND Body ILIKE '%${frag}%'
     GROUP BY `resource.attributes.service.name` ORDER BY `resource.attributes.service.name`
   cs_changes: []
   note: 'unchanged: the text reads only columns the ClickStack table has under the same name'
@@ -350,8 +350,8 @@ texts:
   cs: |
     SELECT Timestamp AS ts, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
     FROM otel_logs
-    WHERE lower(Body) LIKE lower('%${frag}%') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-    ORDER BY Timestamp DESC LIMIT 100
+    WHERE Body ILIKE '%${frag}%' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+    ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
   cs_changes: []
   note: 'unchanged: the text reads only columns the ClickStack table has under the same name'
 - id: Q44

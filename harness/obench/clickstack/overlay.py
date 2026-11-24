@@ -16,7 +16,8 @@ The rules, from HyperDX's query renderer at the pinned commit (common-utils rend
   tables        otel_spans / otel_spans_local -> otel_traces / otel_traces_local
 Everything else is unchanged: other operators (ranges, LIKE, numeric comparisons, inequality) and map lookups in
 select and group-by lists stay map lookups, full-text predicates on lower(Body) stay (ClickStack has the same
-idx_lower_body), ServiceName stays a column.
+idx_lower_body), Body ILIKE and Q32's ClickStack order (D-293, already in the catalog text, as the exporter table has
+the same sorting key) stay, ServiceName stays a column.
 
 The file is generated from the catalog by `python tools/clickstack_overlay.py` (`--check` reports a stale file), so a
 catalog text change shows up as a stale overlay instead of a silently different query.
