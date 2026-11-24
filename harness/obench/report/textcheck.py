@@ -21,7 +21,8 @@ explain.as_run). These revisions name their queries and are not pooling forms (`
 never ran on OpenSearch, so no timed measurement of it exists to pool with the current one.
 
 D-293 changed the ClickHouse predicate of Q30 and Q32 from `lower(Body) LIKE lower('%frag%')` (the text-index form of
-D-88) to `Body ILIKE '%frag%'`; the PPL texts are unchanged. A round that sent the earlier form keeps its own
+D-88) to `Body ILIKE '%frag%'`, and Q32's order from `Timestamp DESC` to `(toStartOfFiveMinutes(Timestamp), Timestamp)
+DESC` (the same order); the PPL texts are unchanged. A round that sent the earlier form keeps its own
 measurements of its own text (its report shows that text, explain.as_run with the ClickHouse texts the run recorded).
 Both forms were timed, so rounds that ran different forms must not be pooled either: `ch_form` tells which one a
 recorded ClickHouse text of these queries is, `run_forms` lists it under the side "ch", and `mixed` leaves such a
@@ -59,15 +60,21 @@ def _rep(old):
     return (lambda m: m.expand(old.repl)) if isinstance(old, Earlier) else (lambda _m: old)
 
 
-# D-293: Body ILIKE '<pattern>' now; lower(Body) LIKE lower('<pattern>') before
+# D-293: Body ILIKE '<pattern>' now; lower(Body) LIKE lower('<pattern>') before (Q30). Q32 also orders by
+# (toStartOfFiveMinutes(Timestamp), Timestamp) DESC, ORDER BY Timestamp DESC before: one revision for both parts, so
+# the earlier text is the two changes together
 ILIKE_BODY = re.compile(r"\bBody ILIKE '([^']*)'")
 LOWER_LIKE = Earlier("lower(Body) LIKE lower('", r"lower(Body) LIKE lower('\1')")
+Q32_ORDER = "ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC"
+ILIKE_BODY_Q32 = re.compile(r"\bBody ILIKE '([^']*)'(.*?)" + re.escape(Q32_ORDER), re.S)
+LOWER_LIKE_Q32 = Earlier("lower(Body) LIKE lower('", r"lower(Body) LIKE lower('\1')\2ORDER BY Timestamp DESC")
 REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count("), None),
              ("D-292", "os", re.compile(re.escape(Q25_PPL)), ("IF(match_phrase(body, '\"level\":\"ERROR\"'), 1, 0)",), ("Q25",)),
              ("D-292", "ch", re.compile(re.escape(Q25_CH)), ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0)",),
               ("Q25",)),
              ("D-292", "os", re.compile(re.escape(Q36_PPL)), ("spath input=body",), ("Q36",)),
-             ("D-293", "ch", ILIKE_BODY, (LOWER_LIKE,), ("Q30", "Q32")))
+             ("D-293", "ch", ILIKE_BODY, (LOWER_LIKE,), ("Q30",)),
+             ("D-293", "ch", ILIKE_BODY_Q32, (LOWER_LIKE_Q32,), ("Q32",)))
 # the query-scoped revisions whose earlier form was timed: rounds of the two forms are not pooled (D-293)
 TIMED_EARLIER = {"D-293"}
 
