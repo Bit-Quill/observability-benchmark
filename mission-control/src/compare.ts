@@ -849,13 +849,41 @@ function catDoc(docs: Doc[]): [Doc, string | null] {
   return [{ categories: {}, titles: {}, labels: {}, order: [] }, null];
 }
 
+// D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
+export const CH_TEXT_QUERIES = ["Q30", "Q32"];
+const CH_FORM_LABEL: Record<string, string> = { "D-293": "lower(Body) LIKE lower('%frag%') (before D-293)", current: "Body ILIKE '%frag%'" };
+
+// {qid: forms} of the ClickHouse texts of Q30 and Q32 a campaign's runs sent (campaign-report.json ch_text_forms); a
+// report without the field was built before D-293, so its runs sent the earlier form
+export function chTextForms(doc: Doc): Record<string, string[]> {
+  const f = doc.ch_text_forms;
+  if (f && typeof f === "object" && !Array.isArray(f)) return Object.fromEntries(Object.entries(f).map(([q, v]) => [q, [...((v as string[]) || [])]]));
+  return Object.fromEntries(CH_TEXT_QUERIES.map((q) => [q, ["D-293"]]));
+}
+
+// {qid: reason} of the queries whose campaigns sent different ClickHouse texts (or one campaign both): out of the
+// common set, row marked (obench.report.compare.ch_text_differs)
+export function chTextDiffers(docs: Doc[], names: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const q of CH_TEXT_QUERIES) {
+    const fs = docs.map((d) => chTextForms(d)[q] || []);
+    const known = new Set(fs.filter((f) => f.length).map((f) => JSON.stringify(f)));
+    if (known.size > 1 || fs.some((f) => f.length > 1)) {
+      out[q] = "ClickHouse text differs (D-293): " + names.map((n, i) => [n, fs[i]] as [string, string[]]).filter(([, f]) => f.length)
+        .map(([n, f]) => `${n} sent ${f.map((x) => CH_FORM_LABEL[x] || x).join(" and ")}`).join("; ");
+    }
+  }
+  return out;
+}
+
 function tierCompare(docs: Doc[], names: string[]): Doc {
   let common: string[] | null = null;
   for (const d of docs) {
     const s = new Set<string>(ownSet(d));
     common = common === null ? [...s] : (common as string[]).filter((x: string) => s.has(x));
   }
-  const cm = [...new Set<string>(common || [])].sort(qkeyCmp);
+  const differs = chTextDiffers(docs, names);     // D-293: not compared like for like, out of the common set
+  const cm = [...new Set<string>(common || [])].filter((x) => !(x in differs)).sort(qkeyCmp);
   const runs = docs.map((d, i) => campaignEntry(d, names[i], cm));
   runLabels(runs).forEach(([lg, sh], i) => Object.assign(runs[i], { label: lg, short: sh, colour: i % SHAPES.length, shape: SHAPES[i % SHAPES.length] }));
   const [cat, catSrc] = catDoc(docs);
@@ -876,6 +904,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
     if (r.flavour.mixed) warnings.push(`${r.name}: its rounds ran on different OpenSearch flavours.`);
     if (r.missing.length) warnings.push(`${r.name}: its campaign-report.json lacks ${r.missing.join(", ")} (built before D-189 or D-188); rebuild its merged report for the full comparison.`);
   }
+  for (const [x, why] of Object.entries(differs)) warnings.push(`${x} left out of the common set: ${why}.`);
   if (!catSrc) warnings.push("No report carries the query categories: the level and use-case tables are left out.");
   if (runs.length > SHAPES.length) warnings.push(`More than ${SHAPES.length} campaigns in this tier: colours and markers repeat.`);
   const chs_ = sortStr([...new Set(docs.map((d) => String(d.ch_system || "ch")))]);
@@ -913,6 +942,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       vs_ref: per.slice(1).map((p) => ({ os: ratio(p.os_ms, per[0].os_ms), ch: ratio(p.ch_ms, per[0].ch_ms), normalised: ratio(p.ratio, per[0].ratio) })),
       view: vp.map(([a, b]) => ratio(per[a].os_ms, per[b].os_ms)),
       detail: queryView(docs, x, runs),
+      ...(x in differs ? { ch_text_differs: differs[x] } : {}),                    // D-293
     };
   });
   const chs = queries.filter((q) => q.common && q.ch_spread).map((q) => q.ch_spread as number);

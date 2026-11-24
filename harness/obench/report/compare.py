@@ -13,7 +13,8 @@ tested against.
 Runs are grouped by dataset tier. Per tier, with the campaigns in the order given (the first is the reference):
 
 - the common set: the queries every compared campaign of the tier scored (each campaign's own common set, D-114,
-  intersected);
+  intersected), less Q30 and Q32 where the campaigns sent different ClickHouse texts of them (D-293: their rows are
+  marked "ClickHouse text differs (D-293)" and a warning names the texts);
 - per campaign: its flavour (OS version, ours or external, dedicated cluster managers or not, region and AZ IDs, from
   the identity block D-188, else the hardware record), code tree and plan, the headline OS/CH geometric mean over the
   common set with a 95% CI and over its own set (its published headline);
@@ -1107,12 +1108,41 @@ def _cat_doc(docs):
     return {"categories": {}, "titles": {}, "labels": {}, "order": []}, None
 
 
+# D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
+CH_TEXT_QUERIES = ("Q30", "Q32")
+CH_FORM_LABEL = {"D-293": "lower(Body) LIKE lower('%frag%') (before D-293)", "current": "Body ILIKE '%frag%'"}
+
+
+def ch_text_forms(doc) -> dict:
+    """{qid: forms} of the ClickHouse texts of Q30 and Q32 a campaign's runs sent (campaign-report.json
+    `ch_text_forms`, D-293); a report without the field was built before D-293, so its runs sent the earlier form."""
+    f = doc.get("ch_text_forms")
+    if isinstance(f, dict):
+        return {q: list(v or []) for q, v in f.items()}
+    return {q: ["D-293"] for q in CH_TEXT_QUERIES}
+
+
+def ch_text_differs(docs: list, names: list) -> dict:
+    """{qid: reason} of the queries of CH_TEXT_QUERIES whose campaigns sent different ClickHouse texts (or one campaign
+    both): such a query is no like-for-like comparison, so it leaves the common set (every score, ratio and chart of
+    the tier) and its row is marked. A campaign that recorded no text of the query is not counted."""
+    out = {}
+    for q in CH_TEXT_QUERIES:
+        fs = [tuple(ch_text_forms(d).get(q) or ()) for d in docs]
+        known = {f for f in fs if f}
+        if len(known) > 1 or any(len(f) > 1 for f in known):
+            out[q] = "ClickHouse text differs (D-293): %s" % "; ".join(
+                "%s sent %s" % (n, " and ".join(CH_FORM_LABEL.get(x, x) for x in f)) for n, f in zip(names, fs) if f)
+    return out
+
+
 def tier_compare(docs: list, names: list) -> dict:
     common = None
     for d in docs:
         s = set(own_set(d))
         common = s if common is None else common & s
-    common = sorted(common or (), key=qkey)
+    differs = ch_text_differs(docs, names)          # D-293: not compared like for like, out of the common set
+    common = sorted((x for x in common or () if x not in differs), key=qkey)
     runs = [campaign_entry(d, n, common) for d, n in zip(docs, names)]
     for i, (r, (lg, sh)) in enumerate(zip(runs, run_labels(runs))):       # D-197
         r.update(label=lg, short=sh, colour=i % len(SHAPES), shape=SHAPES[i % len(SHAPES)])
@@ -1143,6 +1173,8 @@ def tier_compare(docs: list, names: list) -> dict:
         if r["missing"]:
             warnings.append("%s: its campaign-report.json lacks %s (built before D-189 or D-188); rebuild its merged "
                             "report for the full comparison." % (r["name"], ", ".join(r["missing"])))
+    for x, why in differs.items():
+        warnings.append("%s left out of the common set: %s." % (x, why))
     if not cat_src:
         warnings.append("No report carries the query categories: the level and use-case tables are left out.")
     if len(runs) > len(SHAPES):
@@ -1187,6 +1219,8 @@ def tier_compare(docs: list, names: list) -> dict:
                                     "normalised": ratio(per[i]["ratio"], per[0]["ratio"])} for i in range(1, len(docs))],
                         "view": [ratio(per[a]["os_ms"], per[b]["os_ms"]) for a, b in vp],
                         "detail": query_view(docs, x, runs)})
+        if x in differs:
+            queries[-1]["ch_text_differs"] = differs[x]                             # D-293
     chs = [q["ch_spread"] for q in queries if q["common"] and q["ch_spread"]]
     cq = [q for q in queries if q["common"]]
     tails = [{k: geo([(q["per_run"][i]["os_ms"] if k == "p50" else q["detail"][i]["os_" + k]) for q in cq])
