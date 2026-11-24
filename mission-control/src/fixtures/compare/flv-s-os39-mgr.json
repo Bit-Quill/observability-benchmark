@@ -646,6 +646,33 @@
      }
     },
     "os": {
+     "load_errors": {
+      "1": {
+       "status": "done",
+       "targets": {
+        "obench-logs-r1": {
+         "groups": [
+          {
+           "accepted_after_resend": 10,
+           "count": 12,
+           "kind": "item",
+           "resent": 12,
+           "status": "500",
+           "type": "i_o_exception",
+           "unresolved": 2
+          },
+          {
+           "count": 2,
+           "kind": "bulk",
+           "status": "no response (connection closed)",
+           "type": "-",
+           "unresolved": 2
+          }
+         ]
+        }
+       }
+      }
+     },
      "mean_rows_per_s": 321100.362,
      "rounds": {
       "1": {

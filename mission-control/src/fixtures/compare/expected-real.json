@@ -1084,6 +1084,8 @@
     {
      "differs": false,
      "key": "search.concurrent.max_slice_count",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -1093,6 +1095,8 @@
     {
      "differs": false,
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -1102,6 +1106,8 @@
     {
      "differs": false,
      "key": "analytics.query.distributed_engine",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -11759,6 +11765,11 @@
        "start": "2026-11-21T20:03:18Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -11920,6 +11931,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 2511335.3332,
         "seconds": 79.673,
@@ -11945,6 +11957,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 153069.7784,
         "seconds": 1307.153,
@@ -11972,7 +11985,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.7",
+     "label": "OS 3.7 own domain",
      "load": {
       "ch": 2511335.33317435,
       "os": 153069.7783656542
@@ -12088,7 +12101,7 @@
      },
      "shape": "circle",
      "shard_placement": "not recorded",
-     "short": "3.7",
+     "short": "3.7 own",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -12199,6 +12212,11 @@
        "start": "2026-11-21T20:02:33Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -12348,6 +12366,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 2528153.09,
         "seconds": 79.143,
@@ -12373,6 +12392,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 198789.3149,
         "seconds": 1006.521,
@@ -12400,7 +12420,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, no dedicated managers",
+     "label": "OS 3.9 test, no dedicated managers",
      "load": {
       "ch": 2528153.0899763717,
       "os": 198789.31487768263
@@ -12522,7 +12542,7 @@
      },
      "shape": "tri",
      "shard_placement": "not recorded",
-     "short": "3.9 no mgr",
+     "short": "3.9 test",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -12629,6 +12649,11 @@
        "start": "2026-11-21T20:01:33Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -12778,6 +12803,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 2579021.1647,
         "seconds": 77.582,
@@ -12803,6 +12829,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 183761.0255,
         "seconds": 1088.836,
@@ -12830,7 +12857,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, dedicated managers",
+     "label": "OS 3.9 test, dedicated managers",
      "load": {
       "ch": 2579021.164703153,
       "os": 183761.02553552602
@@ -12952,7 +12979,7 @@
      },
      "shape": "sq",
      "shard_placement": "not recorded",
-     "short": "3.9 mgr",
+     "short": "3.9 test mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -13074,7 +13101,7 @@
      "p99": 110.47645651821838
     }
    ],
-   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.0\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 7% slower than OS 3.9, no dedicated managers",
+   "takeaway": "On tier S, OS 3.9 test, no dedicated managers is 2.1\u00d7 faster than OS 3.7 own domain; OS 3.9 test, dedicated managers is 2.0\u00d7 faster than OS 3.7 own domain; OS 3.9 test, dedicated managers is 7% slower than OS 3.9 test, no dedicated managers",
    "tier": "S",
    "unscored": {
     "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"
@@ -14170,6 +14197,8 @@
     {
      "differs": false,
      "key": "search.concurrent.max_slice_count",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -14179,6 +14208,8 @@
     {
      "differs": false,
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -14188,6 +14219,8 @@
     {
      "differs": false,
      "key": "analytics.query.distributed_engine",
+     "known": 0,
+     "one_only": false,
      "values": [
       "not recorded",
       "not recorded",
@@ -24696,6 +24729,11 @@
        "start": "2026-11-21T21:42:18Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -24890,6 +24928,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 1459899.9409,
         "seconds": 1371.11,
@@ -24915,6 +24954,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 168603.832,
         "seconds": 11872.111,
@@ -24942,7 +24982,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.7",
+     "label": "OS 3.7 own domain",
      "load": {
       "ch": 1459899.9409237772,
       "os": 168603.83195541214
@@ -25088,7 +25128,7 @@
      },
      "shape": "circle",
      "shard_placement": "not recorded",
-     "short": "3.7",
+     "short": "3.7 own",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -25233,6 +25273,11 @@
        "start": "2026-11-22T02:32:35Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -25438,6 +25483,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 1463716.4007,
         "seconds": 1367.535,
@@ -25463,6 +25509,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 239650.5826,
         "seconds": 8352.508,
@@ -25490,7 +25537,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, no dedicated managers",
+     "label": "OS 3.9 test, no dedicated managers",
      "load": {
       "ch": 1463716.4006771306,
       "os": 239650.58255556296
@@ -25640,7 +25687,7 @@
      },
      "shape": "tri",
      "shard_placement": "not recorded",
-     "short": "3.9 no mgr",
+     "short": "3.9 test",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -25761,6 +25808,11 @@
        "start": "2026-11-21T21:34:33Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -25983,6 +26035,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 1478593.8638,
         "seconds": 1353.775,
@@ -26008,6 +26061,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 2001683408,
         "rows_per_s": 197567.9904,
         "seconds": 10131.618,
@@ -26035,7 +26089,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, dedicated managers",
+     "label": "OS 3.9 test, dedicated managers",
      "load": {
       "ch": 1478593.8638252295,
       "os": 197567.9904236421
@@ -26205,7 +26259,7 @@
      },
      "shape": "sq",
      "shard_placement": "not recorded",
-     "short": "3.9 mgr",
+     "short": "3.9 test mgr",
      "stack_hw": {
       "ch": "3 x r8g.4xlarge",
       "clients": "2 x c7g.8xlarge"
@@ -26352,7 +26406,7 @@
      "p99": 241.5977804322853
     }
    ],
-   "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 and OS 3.9, dedicated managers (HTTP 429, HTTP 503, timeouts)",
+   "takeaway": "On tier M, OS 3.9 test, no dedicated managers is 2.4\u00d7 faster than OS 3.7 own domain; OS 3.9 test, dedicated managers is 2.3\u00d7 faster than OS 3.7 own domain; OS 3.9 test, dedicated managers is 3% slower than OS 3.9 test, no dedicated managers (direct; normalised by ClickStack the same within spread); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 own domain and OS 3.9 test, dedicated managers (HTTP 429, HTTP 503, timeouts)",
    "tier": "M",
    "unscored": {
     "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"
