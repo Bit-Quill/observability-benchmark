@@ -54,7 +54,7 @@ def test_differs_only_where_two_campaigns_have_a_value():
     runs = [_run("p", {"opensearch/x.json": "ab"}, NEW)] + [_run("f%d" % i, {C.PIN_FILE: PIN}) for i in range(3)]
     rows = {x["key"]: x for x in C.cluster_settings_diff(runs)}
     ms = rows["search.concurrent.max_slice_count"]
-    assert ms["values"] == ["16 (persistent)"] + ["8 (persistent, set by the benchmark at prepare, D-133)"] * 3
+    assert ms["values"] == ["16 (persistent)"] + ["8 (persistent, set by the benchmark, D-133)"] * 3
     assert ms["differs"] and ms["known"] == 4 and not ms["one_only"]
     de = rows["analytics.query.distributed_engine"]
     assert de["values"] == ["true (persistent)"] + ["not recorded"] * 3 and de["one_only"] and not de["differs"]

@@ -705,7 +705,7 @@ def shard_placement(doc) -> str:
 PIN_FILE = "opensearch/cluster-settings.json"
 PIN_FILES = {"9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896":
              {"persistent": {"search.concurrent.max_slice_count": 8}}}
-BY_BENCHMARK = "set by the benchmark at prepare, D-133"
+BY_BENCHMARK = "set by the benchmark, D-133"
 
 
 def benchmark_settings(doc) -> dict:

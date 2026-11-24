@@ -716,7 +716,7 @@ function contextBlock(t, P) {
   // D-280: "differs" only where at least two campaigns have a value; a value known for one campaign only is counted apart
   const nd = csd.filter((x) => x.differs).length, n1only = csd.filter((x) => x.one_only).length;
   const cbadge = (x) => (x.differs ? ' <span class="badge">differs</span>' : x.one_only ? ' <span class="xs mut">one campaign only</span>' : "");
-  const crow = csd.map((x) => `<tr${x.differs ? ' class="csd"' : ""}><td class="brk ck"><code>${esc(x.key)}</code>${cbadge(x)}</td>${(x.values || []).map((v) => `<td class="nw">${esc(v)}</td>`).join("")}</tr>`).join("");
+  const crow = csd.map((x) => `<tr${x.differs ? ' class="csd"' : ""}><td class="brk ck"><code>${esc(x.key)}</code>${cbadge(x)}</td>${(x.values || []).map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("");
   const bset = P.runs.map((r) => `${esc(r.short)}: ${esc((r.benchmark_settings || {}).text || "not recorded")}`).join("; ");
   const csCard = `<div class="card span2 csets"><h3>OpenSearch build and cluster settings</h3>${hs(`<table class="sm"><tr><th></th><th>Version</th><th>Build date</th><th>Build hash</th><th>Lucene</th></tr>${brows}</table>`)}`
     + (csd.length ? hs(`<table class="sm"><tr><th>Setting</th>${P.runs.map((r) => `<th>${key(r)} ${esc(r.short)}</th>`).join("")}</tr>${crow}</table>`) : "")
