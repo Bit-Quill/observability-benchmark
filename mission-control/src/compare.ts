@@ -315,6 +315,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
     failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp), cluster_settings: clusterSettings(doc), shard_placement: shardPlacement(doc),
+    cluster_settings_in_report: isObj(doc.systems) && isObj(doc.systems.os_cluster_settings),   // D-287
     benchmark_settings: benchmarkSettings(doc),   // D-280
     missing,
   };
@@ -583,38 +584,76 @@ const PIN_FILE = "opensearch/cluster-settings.json";
 const PIN_FILES: Record<string, Doc> = { "9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896": { persistent: { "search.concurrent.max_slice_count": 8 } } };
 const BY_BENCHMARK = "set by the benchmark, D-133";
 const valueText = (v: any) => (typeof v === "string" ? v : pyJson(v));
-function benchmarkSettings(doc: Doc): Doc {
-  const sc = isObj(doc.systems) && isObj(doc.systems.schemas) ? doc.systems.schemas : {};
-  const sf = isObj(sc.schema_files) ? sc.schema_files : {};
-  if (!Object.keys(sf).length) return { recorded: false, set: null, text: "not recorded (the report names no schema file)" };
-  const h = sf[PIN_FILE];
-  if (!h) return { recorded: true, set: {}, text: "none (its code tree has no cluster-settings file, D-270)" };
+const RUNS_SRC = "the schema files its runs recorded (versions.lock.json, D-286)";
+const TREE_SRC = "the schema files of the tree that built its merged report (a report built before D-286)";
+const FORM_SRC = "the form of its G-14 record (D-271 came with the code that removed the cluster-settings file)";
+const NONE_TEXT = "none (its code tree has no cluster-settings file, D-270)";
+const NOT_IN_REPORT = "not in this merged report (built before D-271)";
+function pinSettings(h: any, source: string): Doc {
+  if (!h) return { recorded: true, set: {}, source, text: NONE_TEXT };
   const body = PIN_FILES[String(h)];
-  if (!body) return { recorded: true, set: null, text: `the settings of ${PIN_FILE} (sha256 ${String(h).slice(0, 16)}) at prepare, checked by G-14 (D-133); their values are not known to this code` };
+  if (!body) return { recorded: true, set: null, source, text: `the settings of ${PIN_FILE} (sha256 ${String(h).slice(0, 16)}) at prepare, checked by G-14 (D-133); their values are not known to this code` };
   const st: Doc = {};
   for (const sec of sortStr(Object.keys(body))) {
     const kv = isObj(body[sec]) ? body[sec] : {};
     for (const k of sortStr(Object.keys(kv))) st[k] = { value: kv[k], source: sec };
   }
-  return { recorded: true, set: st, text: `${Object.keys(st).map((k) => `${k}: ${valueText(st[k].value)} (${pyStr(st[k].source)})`).join(", ")} at prepare, checked by G-14 (${PIN_FILE}, sha256 ${String(h).slice(0, 16)}, D-133)` };
+  return { recorded: true, set: st, source, text: `${Object.keys(st).map((k) => `${k}: ${valueText(st[k].value)} (${pyStr(st[k].source)})`).join(", ")} at prepare, checked by G-14 (${PIN_FILE}, sha256 ${String(h).slice(0, 16)}, D-133)` };
+}
+// D-286: from the schema files the runs recorded; a merged report built before D-286 names only its build tree's
+function benchmarkSettings(doc: Doc): Doc {
+  const sc = isObj(doc.systems) && isObj(doc.systems.schemas) ? doc.systems.schemas : {};
+  if (isObj(sc.run_schema_files)) {
+    const by = isObj(sc.run_schema_files.by_run) ? sc.run_schema_files.by_run : {};
+    const hs: [string, any][] = Object.keys(by).map((rid) => [String(rid), isObj(by[rid]) ? (by[rid][PIN_FILE] ?? null) : false]);
+    if (!hs.length || hs.every(([, v]) => v === false)) return { recorded: false, set: null, source: RUNS_SRC, text: "not recorded (its runs recorded no schema file)" };
+    if (new Set(hs.map(([, v]) => (v === false ? "False" : v === null ? "None" : String(v)))).size > 1) {
+      const each = [...hs].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([rid, v]) => `${rid}: ${v === false ? "no schema file recorded" : pinSettings(v, RUNS_SRC).text}`);
+      return { recorded: true, set: null, source: RUNS_SRC, text: "differs between its rounds: " + each.join("; ") };
+    }
+    return pinSettings(hs[0][1], RUNS_SRC);
+  }
+  const sf = isObj(sc.schema_files) ? sc.schema_files : {};
+  if (!Object.keys(sf).length) return { recorded: false, set: null, source: TREE_SRC, text: "not recorded (the report names no schema file)" };
+  if (sf[PIN_FILE]) {
+    const out = pinSettings(sf[PIN_FILE], TREE_SRC);
+    return { ...out, text: out.text + "; from the tree that built its merged report (built before D-286)" };
+  }
+  const cs = clusterSettings(doc);
+  if (cs && cs.recorded_by === "D-271") return { ...pinSettings(null, FORM_SRC), text: NONE_TEXT.slice(0, -1) + "; its G-14 record is of the D-271 form)" };
+  return { recorded: false, set: null, source: TREE_SRC, text: "not recorded (its merged report, built before D-286, names only the schema files of the tree that built it, which has no cluster-settings file)" };
 }
 function csCellOf(r: Doc, key: string): [string, string | null] {
   const c = csCell(r.cluster_settings, key);
-  if (c !== "not recorded") return [c, c];
   const set = isObj(r.benchmark_settings) && isObj(r.benchmark_settings.set) ? r.benchmark_settings.set : {};
-  const b = isObj(set[key]) ? set[key] : null;
-  if (b && Object.keys(b).length) return [`${valueText(b.value ?? null)} (${pyStr(b.source)}, ${BY_BENCHMARK})`, `${valueText(b.value ?? null)} (${pyStr(b.source)})`];
+  const b = isObj(set[key]) && Object.keys(set[key]).length ? set[key] : null;
+  const v = b ? `${valueText(b.value ?? null)} (${pyStr(b.source)})` : null;
+  const by = b ? `${valueText(b.value ?? null)} (${pyStr(b.source)}, ${BY_BENCHMARK})` : null;
+  if (c !== "not recorded") return c === v ? [by as string, c] : [c, c];
+  if (b) return [by as string, v];
+  if (r.cluster_settings_in_report === false) return [NOT_IN_REPORT, null];
   return [c, null];
 }
-function clusterSettingsDiff(runs: Doc[]): Doc[] {
+function csKeys(runs: Doc[]): string[] {
   const st = (r: Doc) => (isObj(r.cluster_settings) && isObj(r.cluster_settings.settings) ? r.cluster_settings.settings : {});
   const bs = (r: Doc) => (isObj(r.benchmark_settings) && isObj(r.benchmark_settings.set) ? r.benchmark_settings.set : {});
-  const keys = sortStr([...new Set(runs.flatMap((r) => [...Object.keys(st(r)), ...Object.keys(bs(r))]))].filter((k) => !CS_ALWAYS.includes(k)));
+  return [...CS_ALWAYS, ...sortStr([...new Set(runs.flatMap((r) => [...Object.keys(st(r)), ...Object.keys(bs(r))]))].filter((k) => !CS_ALWAYS.includes(k)))];
+}
+function clusterSettingsDiff(runs: Doc[]): Doc[] {
   const out: Doc[] = [];
-  for (const k of [...CS_ALWAYS, ...keys]) {
+  for (const k of csKeys(runs)) {
     const cs = runs.map((r) => csCellOf(r, k));
     const vals = cs.map((c) => c[0]), known = cs.map((c) => c[1]).filter((x) => x !== null);
-    if (new Set(vals).size > 1 || CS_ALWAYS.includes(k)) out.push({ key: k, values: vals, known: known.length, differs: known.length > 1 && new Set(known).size > 1, one_only: known.length === 1 && runs.length > 1 });
+    if (new Set(vals).size > 1 || CS_ALWAYS.includes(k)) out.push({ key: k, values: vals, known: known.length, differs: known.length > 1 && new Set(known).size > 1, same: known.length > 1 && new Set(known).size === 1, one_only: known.length === 1 && runs.length > 1 });
+  }
+  return out;
+}
+// D-286: as compare.py cluster_settings_same()
+function clusterSettingsSame(runs: Doc[]): Doc[] {
+  const out: Doc[] = [];
+  for (const k of csKeys(runs)) {
+    const cs = runs.map((r) => csCellOf(r, k));
+    if (runs.length > 1 && !CS_ALWAYS.includes(k) && new Set(cs.map((c) => c[0])).size === 1 && cs.every((c) => c[1] !== null)) out.push({ key: k, value: cs[0][0] });
   }
   return out;
 }
@@ -895,7 +934,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
     r.untimed = r.excluded.map((e: Doc) => e.qid).filter((q: string) => !r.timed.includes(q));
   });
   const out: Doc = {
-    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns, index_settings_diff: indexDiff(runs), cluster_settings_diff: clusterSettingsDiff(runs),
+    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns, index_settings_diff: indexDiff(runs), cluster_settings_diff: clusterSettingsDiff(runs), cluster_settings_same: clusterSettingsSame(runs),
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
     ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };

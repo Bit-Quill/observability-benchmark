@@ -384,6 +384,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
         "failures": failures(doc), "warmups": warmups(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
         "timed": timed(doc), "cluster_settings": cluster_settings(doc), "shard_placement": shard_placement(doc),
+        "cluster_settings_in_report": isinstance(_dict(doc.get("systems")).get("os_cluster_settings"), dict),  # D-287
         "benchmark_settings": benchmark_settings(doc),                                              # D-280
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
@@ -708,61 +709,124 @@ PIN_FILES = {"9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896":
 BY_BENCHMARK = "set by the benchmark, D-133"
 
 
-def benchmark_settings(doc) -> dict:
-    """D-280: the OpenSearch cluster settings the benchmark itself set on the campaign's domain, from the schema files
-    its runs recorded (systems.schemas.schema_files, from versions.lock.json, D-125): a tree that held
-    opensearch/cluster-settings.json set that file's settings at prepare and G-14 checked them (D-133); a tree without
-    it set none (D-270). {"recorded", "set": {key: {"value", "source"}} ({} for none, None when the file's content is
-    not known), "text"}."""
-    sf = _dict(_dict(_dict(doc.get("systems")).get("schemas")).get("schema_files"))
-    if not sf:
-        return {"recorded": False, "set": None, "text": "not recorded (the report names no schema file)"}
-    h = sf.get(PIN_FILE)
+RUNS_SRC = "the schema files its runs recorded (versions.lock.json, D-286)"
+TREE_SRC = "the schema files of the tree that built its merged report (a report built before D-286)"
+FORM_SRC = "the form of its G-14 record (D-271 came with the code that removed the cluster-settings file)"
+NONE_TEXT = "none (its code tree has no cluster-settings file, D-270)"
+NOT_IN_REPORT = "not in this merged report (built before D-271)"
+
+
+def _pin_settings(h, source: str) -> dict:
+    """D-280: what the benchmark set, from the hash its tree had for opensearch/cluster-settings.json (None: no
+    file)."""
     if not h:
-        return {"recorded": True, "set": {}, "text": "none (its code tree has no cluster-settings file, D-270)"}
+        return {"recorded": True, "set": {}, "source": source, "text": NONE_TEXT}
     body = PIN_FILES.get(str(h))
     if body is None:
-        return {"recorded": True, "set": None, "text": "the settings of %s (sha256 %s) at prepare, checked by G-14 "
-                "(D-133); their values are not known to this code" % (PIN_FILE, str(h)[:16])}
+        return {"recorded": True, "set": None, "source": source, "text": "the settings of %s (sha256 %s) at prepare, "
+                "checked by G-14 (D-133); their values are not known to this code" % (PIN_FILE, str(h)[:16])}
     st = {k: {"value": v, "source": sec} for sec in sorted(body) for k, v in sorted(_dict(body[sec]).items())}
     from .clustersettings import value_text
-    return {"recorded": True, "set": st, "text": "%s at prepare, checked by G-14 (%s, sha256 %s, D-133)" % (
-        ", ".join("%s: %s (%s)" % (k, value_text(v["value"]), v["source"]) for k, v in st.items()), PIN_FILE,
-        str(h)[:16])}
+    return {"recorded": True, "set": st, "source": source, "text": "%s at prepare, checked by G-14 (%s, sha256 %s, "
+            "D-133)" % (", ".join("%s: %s (%s)" % (k, value_text(v["value"]), v["source"]) for k, v in st.items()),
+                        PIN_FILE, str(h)[:16])}
+
+
+def benchmark_settings(doc) -> dict:
+    """D-280, D-286: the OpenSearch cluster settings the benchmark itself set on the campaign's domain: a tree that held
+    opensearch/cluster-settings.json set that file's settings at prepare and G-14 checked them (D-133); a tree without
+    it set none (D-270). Read from the schema files the campaign's round runs recorded (systems.schemas.
+    run_schema_files, their versions.lock.json, D-286); rounds that recorded different hashes for the file are named
+    each. A merged report built before D-286 names only the schema files of the tree that built it (`schema_files`):
+    they are used when that tree has the file; else a G-14 record of the D-271 form shows a tree without it (the same
+    commit); else "not recorded". {"recorded", "set": {key: {"value", "source"}} ({} for none, None when not known),
+    "source", "text"}."""
+    sc = _dict(_dict(doc.get("systems")).get("schemas"))
+    rs = sc.get("run_schema_files")
+    if isinstance(rs, dict):
+        by = _dict(rs.get("by_run"))
+        hs = {str(rid): (_dict(f).get(PIN_FILE) if isinstance(f, dict) else False) for rid, f in by.items()}
+        if not hs or all(v is False for v in hs.values()):
+            return {"recorded": False, "set": None, "source": RUNS_SRC,
+                    "text": "not recorded (its runs recorded no schema file)"}
+        if len({str(v) for v in hs.values()}) > 1:
+            each = ["%s: %s" % (rid, "no schema file recorded" if v is False else _pin_settings(v, RUNS_SRC)["text"])
+                    for rid, v in sorted(hs.items())]
+            return {"recorded": True, "set": None, "source": RUNS_SRC,
+                    "text": "differs between its rounds: " + "; ".join(each)}
+        return _pin_settings(next(iter(hs.values())), RUNS_SRC)
+    sf = _dict(sc.get("schema_files"))
+    if not sf:
+        return {"recorded": False, "set": None, "source": TREE_SRC,
+                "text": "not recorded (the report names no schema file)"}
+    if sf.get(PIN_FILE):
+        out = _pin_settings(sf[PIN_FILE], TREE_SRC)
+        out["text"] += "; from the tree that built its merged report (built before D-286)"
+        return out
+    from .clustersettings import NEW
+    if _dict(cluster_settings(doc)).get("recorded_by") == NEW:
+        return dict(_pin_settings(None, FORM_SRC), text=NONE_TEXT[:-1] + "; its G-14 record is of the D-271 form)")
+    return {"recorded": False, "set": None, "source": TREE_SRC,
+            "text": "not recorded (its merged report, built before D-286, names only the schema files of the tree that "
+                    "built it, which has no cluster-settings file)"}
 
 
 def cluster_settings_cell(r: dict, key: str) -> tuple:
-    """D-280: (text, reading) of one campaign's value of a tracked cluster setting: G-14's reading (D-271) as
-    clustersettings.cell gives it; for a campaign without that reading, the value the benchmark set at prepare
-    (benchmark_settings), named as such; else "not recorded". `reading` is the value and source alone (None when not
-    recorded), the part two campaigns are compared on."""
+    """D-280, D-286: (text, reading) of one campaign's value of a tracked cluster setting: G-14's reading (D-271; a run
+    before D-271 read four settings) as clustersettings.cell gives it, named as the benchmark's own when it equals
+    what the benchmark set at prepare (benchmark_settings); for a campaign without that reading, the value the
+    benchmark set, named as such; else "not recorded", or "not in this merged report (built before D-271)" when the
+    merged report holds no G-14 reading at all (its runs may). `reading` is the value and source alone (None when not
+    known), the part two campaigns are compared on."""
     from .clustersettings import NOT_RECORDED, cell, value_text
     c = cell(r.get("cluster_settings"), key)
-    if c != NOT_RECORDED:
-        return c, c
     b = _dict(_dict(_dict(r.get("benchmark_settings")).get("set")).get(key))
+    v = "%s (%s)" % (value_text(b.get("value")), b.get("source")) if b else None
+    by = "%s (%s, %s)" % (value_text(b.get("value")), b.get("source"), BY_BENCHMARK) if b else None
+    if c != NOT_RECORDED:
+        return (by, c) if c == v else (c, c)
     if b:
-        v = "%s (%s)" % (value_text(b.get("value")), b.get("source"))
-        return "%s (%s, %s)" % (value_text(b.get("value")), b.get("source"), BY_BENCHMARK), v
+        return by, v
+    if r.get("cluster_settings_in_report") is False:
+        return NOT_IN_REPORT, None
     return c, None
 
 
-def cluster_settings_diff(runs: list) -> list:
-    """D-271, D-280: one row per tracked key whose reading is not the same text on every campaign, and the ALWAYS
-    keys; each value as cluster_settings_cell gives it. `known`: the campaigns with a value; `differs`: at least two
-    campaigns have one and they are not all the same; `one_only`: only one campaign has a value (nothing to compare
-    it with)."""
+def _cs_keys(runs: list) -> list:
     from .clustersettings import ALWAYS
-    keys = sorted(({k for r in runs for k in _dict(_dict(r.get("cluster_settings")).get("settings"))} |
-                   {k for r in runs for k in _dict(_dict(r.get("benchmark_settings")).get("set"))}) - set(ALWAYS))
+    return list(ALWAYS) + sorted(({k for r in runs for k in _dict(_dict(r.get("cluster_settings")).get("settings"))} |
+                                  {k for r in runs for k in _dict(_dict(r.get("benchmark_settings")).get("set"))})
+                                 - set(ALWAYS))
+
+
+def cluster_settings_diff(runs: list) -> list:
+    """D-271, D-280, D-286: one row per tracked key whose reading is not the same text on every campaign, and the
+    ALWAYS keys; each value as cluster_settings_cell gives it. `known`: the campaigns with a value; `differs`: at
+    least two campaigns have one and they are not all the same; `same`: at least two have one and all of them are the
+    same; `one_only`: only one campaign has a value (nothing to compare it with). A key with the same value on every
+    campaign is not a row: cluster_settings_same lists it."""
+    from .clustersettings import ALWAYS
     out = []
-    for k in list(ALWAYS) + keys:
+    for k in _cs_keys(runs):
         cs = [cluster_settings_cell(r, k) for r in runs]
         vals, known = [c[0] for c in cs], [c[1] for c in cs if c[1] is not None]
         if len(set(vals)) > 1 or k in ALWAYS:
             out.append({"key": k, "values": vals, "known": len(known),
                         "differs": len(known) > 1 and len(set(known)) > 1,
+                        "same": len(known) > 1 and len(set(known)) == 1,
                         "one_only": len(known) == 1 and len(runs) > 1})
+    return out
+
+
+def cluster_settings_same(runs: list) -> list:
+    """D-286: the tracked keys (not ALWAYS) every campaign has a value for, the same on every one: {"key", "value"}
+    (the value as cluster_settings_cell gives it); none for a single campaign."""
+    from .clustersettings import ALWAYS
+    out = []
+    for k in _cs_keys(runs):
+        cs = [cluster_settings_cell(r, k) for r in runs]
+        if len(runs) > 1 and k not in ALWAYS and len({c[0] for c in cs}) == 1 and all(c[1] is not None for c in cs):
+            out.append({"key": k, "value": cs[0][0]})
     return out
 
 
@@ -1149,6 +1213,7 @@ def tier_compare(docs: list, names: list) -> dict:
                 idiff.append({"index": k, "key": key, "values": vals})
     out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
            "unscored": uns, "index_settings_diff": idiff, "cluster_settings_diff": cluster_settings_diff(runs),
+           "cluster_settings_same": cluster_settings_same(runs),                                   # D-286
            "categories": cats, "queries": queries, "warnings": warnings,
            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
            "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}
