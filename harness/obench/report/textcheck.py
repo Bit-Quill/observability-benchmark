@@ -19,6 +19,13 @@ D-292 rewrote the Q25 and Q36 texts (PPL, and the ClickHouse error count of Q25)
 a round that sent the earlier form keeps its own records (its report shows that text and the error it got,
 explain.as_run). These revisions name their queries and are not pooling forms (`form`, `touched`): the earlier form
 never ran on OpenSearch, so no timed measurement of it exists to pool with the current one.
+
+D-293 changed the ClickHouse predicate of Q30 and Q32 from `lower(Body) LIKE lower('%frag%')` (the text-index form of
+D-88) to `Body ILIKE '%frag%'`; the PPL texts are unchanged. A round that sent the earlier form keeps its own
+measurements of its own text (its report shows that text, explain.as_run with the ClickHouse texts the run recorded).
+Both forms were timed, so rounds that ran different forms must not be pooled either: `ch_form` tells which one a
+recorded ClickHouse text of these queries is, `run_forms` lists it under the side "ch", and `mixed` leaves such a
+query out (obench.report.campaign), as for D-250.
 """
 from __future__ import annotations
 
@@ -34,11 +41,35 @@ Q25_PPL = "IF(LIKE(LOWER(body), '%\"level\":\"error\"%') OR LIKE(LOWER(body), '%
 Q25_CH = ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0 OR "
           "positionCaseInsensitive(Body, '\"log_level\":\"error\"') > 0)")
 Q36_PPL = "spath input=body path=LOG_LEVEL output=LOG_LEVEL"
+
+
+class Earlier(str):
+    """An earlier form whose replacement keeps a part of the current text: the string is the literal that marks a
+    recorded text in that form, `repl` the re.Match.expand() template that builds it from a match of the current
+    pattern (D-293: the fragment between the quotes)."""
+
+    def __new__(cls, mark: str, repl: str):
+        s = super().__new__(cls, mark)
+        s.repl = repl
+        return s
+
+
+def _rep(old):
+    """The re.sub replacement that writes the earlier form `old` in place of a match of the current pattern."""
+    return (lambda m: m.expand(old.repl)) if isinstance(old, Earlier) else (lambda _m: old)
+
+
+# D-293: Body ILIKE '<pattern>' now; lower(Body) LIKE lower('<pattern>') before
+ILIKE_BODY = re.compile(r"\bBody ILIKE '([^']*)'")
+LOWER_LIKE = Earlier("lower(Body) LIKE lower('", r"lower(Body) LIKE lower('\1')")
 REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count("), None),
              ("D-292", "os", re.compile(re.escape(Q25_PPL)), ("IF(match_phrase(body, '\"level\":\"ERROR\"'), 1, 0)",), ("Q25",)),
              ("D-292", "ch", re.compile(re.escape(Q25_CH)), ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0)",),
               ("Q25",)),
-             ("D-292", "os", re.compile(re.escape(Q36_PPL)), ("spath input=body",), ("Q36",)))
+             ("D-292", "os", re.compile(re.escape(Q36_PPL)), ("spath input=body",), ("Q36",)),
+             ("D-293", "ch", ILIKE_BODY, (LOWER_LIKE,), ("Q30", "Q32")))
+# the query-scoped revisions whose earlier form was timed: rounds of the two forms are not pooled (D-293)
+TIMED_EARLIER = {"D-293"}
 
 
 def _old_rx(old: str):
@@ -71,7 +102,7 @@ def as_earlier(qid: str, text: str, side: str = "os", dec: str = "D-292") -> str
     out = text or ""
     for d, sd, cur, olds, qids in REVISIONS:
         if d == dec and qids and qid in qids and sd == side:
-            out = cur.sub(lambda _m, o=olds[0]: o, out)
+            out = cur.sub(_rep(olds[0]), out)
     return out
 
 
@@ -128,7 +159,7 @@ def changed(cat, validation: dict | None) -> dict:
             tpl = q.text(system, lang)
             ok = tpl is not None and (matches(tpl, q.macros, lit, texts[side]) or any(
                 sd == side and (qids is None or qid in qids) and cur.search(tpl)
-                and matches(cur.sub(lambda _m, o=old: o, tpl), q.macros, lit, texts[side])
+                and matches(cur.sub(_rep(old), tpl), q.macros, lit, texts[side])
                 for _, sd, cur, olds, qids in REVISIONS for old in olds))
             if not ok:
                 diff.append({"os": "OS-OPT", "ch": "CH exporter", "cs": "ClickHouse (ClickStack)"}[system])
@@ -138,9 +169,37 @@ def changed(cat, validation: dict | None) -> dict:
     return out
 
 
+def ch_form(qid: str, recorded: str | None) -> str | None:
+    """D-293: for a query whose ClickHouse text a timed revision changed (Q30, Q32), the form a recorded ClickHouse
+    text of it uses: the decision ("D-293") for the earlier form, "current" for the current one; None for any other
+    query or text."""
+    t = str(recorded or "")
+    for dec, sd, cur, olds, qids in REVISIONS:
+        if dec in TIMED_EARLIER and sd == "ch" and qids and qid in qids and t:
+            if cur.search(t):
+                return "current"
+            if any(o in t for o in olds):
+                return dec
+    return None
+
+
+def entry_forms(e: dict) -> set:
+    """The pooling forms of one recorded validation entry: form() of its PPL text (D-250) when a revision touches it,
+    and ch_form() of its ClickHouse text (D-293) as "ch:<form>"."""
+    out = set()
+    texts = e.get("texts") or {}
+    if texts.get("os") and touched(texts["os"]):
+        out.add(form(texts["os"]) or "current")
+    f = ch_form(e.get("qid"), texts.get("ch"))
+    if f:
+        out.add("ch:" + f)
+    return out
+
+
 def run_forms(run_path: str) -> dict:
     """{qid: {form}} over every TC-VAL-01 entry the run recorded (latest attempt of each unit; every comparison):
-    form() of the PPL text, "current" for the current form. Only queries that a revision touches are listed."""
+    form() of the PPL text, "current" for the current form, and for D-293 the ClickHouse form as "ch:<form>"
+    (entry_forms). Only queries that a revision touches are listed."""
     import glob
     import json
     import os
@@ -157,10 +216,15 @@ def run_forms(run_path: str) -> dict:
         groups = [v.get("entries") or []] + [(x or {}).get("entries") or [] for x in (v.get("systems") or {}).values()]
         for es in groups:
             for e in es:
-                t = (e.get("texts") or {}).get("os")
-                if t and touched(t):
-                    out.setdefault(e.get("qid"), set()).add(form(t) or "current")
+                fs = entry_forms(e)
+                if fs:
+                    out.setdefault(e.get("qid"), set()).update(fs)
     return out
+
+
+def _form_label(f) -> str:
+    return {"D-250": "dc / distinct_count before D-250", "ch:D-293": "lower(Body) LIKE before D-293",
+            "ch:current": "Body ILIKE"}.get(f, "distinct_count_approx")
 
 
 def mixed(runs_forms: list) -> dict:
@@ -169,6 +233,15 @@ def mixed(runs_forms: list) -> dict:
     for rf in runs_forms:
         for q, fs in (rf or {}).items():
             seen.setdefault(q, set()).update(fs)
-    return {q: "the rounds ran different PPL texts (%s): not pooled" % ", ".join(
-        "dc / distinct_count before D-250" if f == "D-250" else "distinct_count_approx" for f in sorted(fs, key=str))
-        for q, fs in sorted(seen.items()) if len(fs) > 1}
+    out = {}
+    for q, fs in sorted(seen.items()):
+        ppl = sorted((f for f in fs if not str(f).startswith("ch:")), key=str)
+        chf = sorted((f for f in fs if str(f).startswith("ch:")), key=str)
+        why = []
+        if len(ppl) > 1:
+            why.append("the rounds ran different PPL texts (%s)" % ", ".join(_form_label(f) for f in ppl))
+        if len(chf) > 1:
+            why.append("the rounds ran different ClickHouse texts (%s)" % ", ".join(_form_label(f) for f in chf))
+        if why:
+            out[q] = "; ".join(why) + ": not pooled"
+    return out

@@ -445,8 +445,8 @@ class Report:
             for q, why in textcheck.changed(cat, v).items():
                 changed.setdefault(q, why)
         # D-250: rounds of this run that ran different forms of a text are not pooled
-        forms = [{e.get("qid"): {textcheck.form(e["texts"]["os"]) or "current"}
-                  for e in v.get("entries") or [] if textcheck.touched((e.get("texts") or {}).get("os"))}
+        # D-293: likewise the ClickHouse texts of Q30 and Q32 (textcheck.entry_forms)
+        forms = [{e.get("qid"): textcheck.entry_forms(e) for e in v.get("entries") or [] if textcheck.entry_forms(e)}
                  for v in vals]
         for q, why in textcheck.mixed(forms).items():
             changed.setdefault(q, why)
