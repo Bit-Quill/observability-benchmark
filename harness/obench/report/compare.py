@@ -512,13 +512,13 @@ def load_errors_text(le) -> str | None:
                 continue
             how = []
             if rs:
-                how.append("%s re-sent%s" % ("{:,}".format(rs), "" if acc is None else ", {:,} accepted after the "
-                                             "re-send".format(int(_num(acc) or 0))))
+                how.append("%s re-sent%s" % ("{:,}".format(rs), "" if acc is None else " ({:,} accepted after the "
+                                             "re-send)".format(int(_num(acc) or 0))))
             if un:
                 how.append("{:,} unresolved".format(un))
             if ns:
                 how.append("{:,} not stored".format(ns))
-            gs.append(head + (" (%s)" % "; ".join(how) if how else ""))
+            gs.append(head + (": %s" % ", ".join(how) if how else ""))
         if gs:
             parts.append("%s: %s" % (m.group(1) if m else tgt, "; ".join(gs)))
     return "; ".join(parts) or None

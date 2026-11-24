@@ -405,10 +405,10 @@ export function loadErrorsText(le: any): string | null {
       const un = Math.trunc(num(g.unresolved) || 0), ns = Math.trunc(num(g.not_stored) || 0);
       if (kind !== "item" && rs === c && acc === c) { gs.push(`${what} re-sent after ${http ? "HTTP " + st : st}, ${c === 1 ? "accepted" : "all accepted"}`); continue; }
       const how: string[] = [];
-      if (rs) how.push(`${fint3(rs)} re-sent${acc === null ? "" : `, ${fint3(Math.trunc(num(acc) || 0))} accepted after the re-send`}`);
+      if (rs) how.push(`${fint3(rs)} re-sent${acc === null ? "" : ` (${fint3(Math.trunc(num(acc) || 0))} accepted after the re-send)`}`);
       if (un) how.push(`${fint3(un)} unresolved`);
       if (ns) how.push(`${fint3(ns)} not stored`);
-      gs.push(head + (how.length ? ` (${how.join("; ")})` : ""));
+      gs.push(head + (how.length ? `: ${how.join(", ")}` : ""));
     }
     if (gs.length) parts.push(`${m ? m[1] : t}: ${gs.join("; ")}`);
   }

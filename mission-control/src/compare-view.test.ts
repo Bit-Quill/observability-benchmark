@@ -112,7 +112,7 @@ test("D-207..D-214: sources of the setup, the answer check, n, the CS label, one
   assert.ok(h.includes("Setup and where each value comes from") && !h.includes("What was measured"));
   assert.ok(h.includes("declared by the domain owner, not verified") && h.includes("read from the domain (GET /)"));
   assert.ok(h.includes("our stack: euw1-az2 (domain AZ not known)"));
-  assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("Mismatched: 3.7 r1: Q4; 3.7 r2: Q4; 3.9 no mgr: Q4") && h.includes("add up to the queries checked"));
+  assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("Mismatched: 3.7 own r1: Q4; 3.7 own r2: Q4; 3.9 test: Q4") && h.includes("add up to the queries checked"));
   assert.ok(h.includes("up to 20 timed executions within the 120 s budget per query and system"));
   assert.ok(h.includes("geo mean of the stacks"));
   assert.ok(h.includes("not settled 847 s after its last write (settle.json, the engine\u2019s record; watch ended at its 600 s limit)"));   // D-221, D-247
@@ -179,7 +179,7 @@ test("D-232..D-240: answer-check sets, timed and warm-up failures, the restart, 
   assert.equal(why(S, "Q9"), "answers differ in 3 of 3 sets");
   assert.equal(why(S, "Q19"), "answers differ in 1 of 3 sets, the other 2 approx");
   assert.ok(h.includes("Failed timed executions (left out of the score)") && !h.includes("Failed executions in timed units"));   // D-233
-  assert.ok(h.includes("failed warm-ups: 3.7: Q9 3 of 10 (HTTP 429), Q38 10 of 10 (timeouts); 3.9 no mgr: Q23 2 of 10 (HTTP 503); 3.9 mgr: Q9 2 of 10 (HTTP 503), Q38 10 of 10 (timeouts)."));
+  assert.ok(h.includes("failed warm-ups: 3.7 own: Q9 3 of 10 (HTTP 429), Q38 10 of 10 (timeouts); 3.9 test: Q23 2 of 10 (HTTP 503); 3.9 test mgr: Q9 2 of 10 (HTTP 503), Q38 10 of 10 (timeouts)."));
   assert.ok(h.includes("failed warm-ups: none."));
   assert.ok(h.includes("no failed timed TC-SER-01 execution"));
   assert.ok(h.includes("2.4 h halted ($13.55) and 0.3 h restarting until the next attempt ($1.79; aborting, checking, preparing, ready from 11-22 02:13:32 UTC"));   // D-234
@@ -189,7 +189,7 @@ test("D-232..D-240: answer-check sets, timed and warm-up failures, the restart, 
   assert.ok(h.includes("that the data nodes are cluster-manager eligible is the domain owner&#x27;s declaration") || h.includes("that the data nodes are cluster-manager eligible is the domain owner's declaration"));   // D-237
   assert.ok(h.includes("none failed, nothing to add back") && h.includes("not in this report") === h.includes("not in this report"));   // D-238
   assert.ok(h.includes("OS queryable logs / spans") && h.includes("OS settled logs / spans"));             // D-239
-  assert.ok(M.takeaway.includes("3% slower than OS 3.9, no dedicated managers (direct; normalised by ClickStack the same within spread)"));   // D-240
+  assert.ok(M.takeaway.includes("3% slower than OS 3.9 test, no dedicated managers (direct; normalised by ClickStack the same within spread)"));   // D-240
   // a report built before D-233 records no warm-ups: no note, and its card keeps "not in this report"
   const old = compare([fx("old-m-os37")], ["old"]);
   const ho = renderCompare(old);
@@ -220,7 +220,7 @@ test("D-259: the title names, per test, the campaigns with a failed timed execut
   const rd = ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-M`);
   const m = compare(rd.map((n) => fx(`real/${n}`)), rd);
   const [M] = m.tiers;
-  assert.ok(M.takeaway.endsWith("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 and OS 3.9, dedicated managers (HTTP 429, HTTP 503, timeouts)"), M.takeaway);
+  assert.ok(M.takeaway.endsWith("; timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 own domain and OS 3.9 test, dedicated managers (HTTP 429, HTTP 503, timeouts)"), M.takeaway);
   assert.ok(!M.takeaway.includes("TC-SER-02 failed on every campaign"));
   const h = renderCompare(m);
   assert.ok(h.includes(M.takeaway.replace(/'/g, "&#x27;")));
@@ -242,4 +242,19 @@ test("D-253 and D-259 in one title: the pair texts, then the failures per test, 
     + "same within measurement spread as OS 3.9, no dedicated managers (95% CI 0.992-1.044; normalised by "
     + "ClickStack 6% slower, 95% CI 1.027-1.093); timed executions failed in TC-SER-01 on every campaign and in TC-SER-02 on OS 3.7 "
     + "(HTTP 429, HTTP 503, timeouts)");
+});
+
+test("D-280, D-283, D-284: settings the benchmark set, every load error, labels that say which domain", () => {
+  const h = renderCompare(compare(docs, NAMES));
+  check(h, "synthetic D-280");
+  // D-280: the 3.7 campaign's tree held the cluster-settings file (the synthetic fixture); the 3.9 one's did not
+  assert.ok(h.includes("Settings the benchmark itself set, per campaign (from the schema files its runs recorded, D-280): 3.7 own: search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14"));
+  assert.ok(h.includes("3.9 test: none (its code tree has no cluster-settings file, D-270)") && !h.includes("The benchmark sets none of these settings (D-270)"));
+  // D-283: the load errors on the card and under the load table
+  assert.ok(h.includes("; load errors: r1 OS spans: 1 bulk re-sent after HTTP 502, accepted"));
+  assert.ok(h.includes("3.9 test mgr: OS logs: 12 items at status 500 i_o_exception: 12 re-sent (10 accepted after the re-send), 2 unresolved; 2 bulks got no response (connection closed): 2 unresolved"));
+  assert.ok(h.includes("Load errors (every one the clients recorded, D-283):"));
+  // D-284: the short labels differ right after the version
+  const t = compare(docs, NAMES).tiers[0];
+  assert.deepEqual(t.runs.map((r: any) => r.short), ["3.7 own", "3.9 test", "3.9 test mgr"]);
 });
