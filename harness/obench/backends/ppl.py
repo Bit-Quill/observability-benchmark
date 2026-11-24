@@ -18,7 +18,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import requests
 
-from . import pool
+from . import conninfo, pool
 from .base import Result
 
 # "rejected execution of": PPL wraps a full search thread-pool queue in an HTTP 500 "internal problem" whose details
@@ -170,6 +170,7 @@ class OsHttp:
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read.
         Whether the request opened a connection, and its connect time, are left in pool.last() for this thread."""
         pool.begin()
+        conninfo.begin()                # D-279: this request's connection identity, conninfo.last()
         t0 = time.monotonic_ns()
         try:
             r = self.s.send(prep, timeout=timeout_s)

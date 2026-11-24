@@ -32,6 +32,8 @@ import json
 import os
 import re
 
+from . import conndiag
+
 CAP_ROWS = 200                     # request rows shown in a report; the evidence file has every one
 CAP_RECORDS = 200_000              # records in a report directory's per-item file
 GROUP_HEAD = ["system", "round", "target", "kind", "HTTP / item status", "error type", "count", "first (UTC)",
@@ -246,7 +248,8 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
                          "elapsed_ms": round(float(lat) * 1000, 1) if lat is not None else None,
                          "http_status": code, "file": r.get("file"),
                          "bulk": r.get("slice") if ch else r.get("bulk"), "attempt": r.get("attempt"),
-                         "count": r.get("rows") if ch else r.get("docs"), "outcome": outcome, "error": _clean(err)})
+                         "count": r.get("rows") if ch else r.get("docs"), "outcome": outcome, "error": _clean(err),
+                         **conndiag.fields(r)})                 # D-279: the request's connection
         # a re-sent bulk accepted later: the 200 line of the same file and bulk with resend "502" (D-176) or the
         # no-response kind (D-278)
         acc = {(r.get("file"), r.get("bulk")) for r in os_recs if r.get("resend") in RESEND_KEYS and
@@ -271,7 +274,8 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
             gl.append({k: v for k, v in e.items() if v is not None})
         ent = {"groups": gl, "requests": rows[:CAP_ROWS], "requests_total": len(rows), "per_item": bool(its),
                "flag": flag_of_records(os_recs, its) if os_recs else None,
-               "resent_no_response": resent_no_response(os_recs, acc) or None}
+               "resent_no_response": resent_no_response(os_recs, acc) or None,
+               "conn_spread": conndiag.spread([r for r in os_recs if _failed_req(r)], os_recs)}     # D-279
         rc = (row_check or {}).get(_short(tgt)) or (row_check or {}).get(tgt)
         if rc:
             ent["rowcheck"] = rc
@@ -351,7 +355,7 @@ def evidence(ad: str, unit: str, run: str) -> dict:
     reqs, items = _read(os.path.join(ad, "load"))
     keep = ("t", "index", "target", "file", "bulk", "item", "attempt", "status", "type", "reason", "action", "first",
             "code", "docs", "rows", "failures", "items_429", "items_retry", "items_err", "items_unresolved", "lat",
-            "wait_s", "resend", "outcome", "error", "slice")
+            "wait_s", "resend", "outcome", "error", "slice") + conndiag.FIELDS        # D-279
     sel = items if items else [r for r in reqs if r.get("failures") or _failed_req(r)]
     if items:
         sel = sel + [r for r in reqs if _failed_req(r)]
@@ -479,6 +483,8 @@ def mc_line(summ: dict) -> str:
             gs.append("%s x %s (%s)" % ("{:,}".format(e["count"]), what.strip(), how))
         if v.get("rowcheck", {}).get("rows_more") is not None:
             gs.append("row check %+d rows" % v["rowcheck"]["rows_more"])
+        if gs and v.get("conn_spread"):
+            gs.append(conndiag.spread_text(v["conn_spread"]))     # D-279: counts only, no address
         if gs:
             parts.append("%s: %s" % (_short(tgt), "; ".join(gs)))
     return "load errors: " + " | ".join(parts) if parts else ""

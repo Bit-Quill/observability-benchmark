@@ -3515,7 +3515,7 @@ pass when every node answers and, at phase start, merges and unfinished mutation
 
 No restart (G-08), before and after every phase that restarts nothing: OS-OPT `GET /_nodes/stats/jvm`, start = `jvm.timestamp - jvm.uptime_in_millis` per data node; ClickHouse `SELECT toUnixTimestamp(now()) - uptime()` per node; equal within 5 s.
 
-Telemetry during every phase: OS-OPT `GET /_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker` every 1 s from the client; ClickHouse `system.metric_log`, `system.asynchronous_metric_log`, `system.query_log` of the phase window and `system.parts` / `system.merges` snapshots per node; a 1 s host sampler on every EC2 host; CloudWatch `AWS/ES` metrics of the domain after the round (G-10).
+Telemetry during every phase: OS-OPT `GET /_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker,http` every 1 s from the client; ClickHouse `system.metric_log`, `system.asynchronous_metric_log`, `system.query_log` of the phase window and `system.parts` / `system.merges` snapshots per node; a 1 s host sampler on every EC2 host; CloudWatch `AWS/ES` metrics of the domain after the round (G-10).
 
 Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized engine has no `_count` API:
 

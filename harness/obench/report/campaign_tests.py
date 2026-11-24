@@ -25,7 +25,7 @@ import time
 from html import escape
 
 from . import viz
-from .. import failedexec, loaderrors, mergefail
+from .. import conndiag, failedexec, loaderrors, mergefail
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -465,6 +465,10 @@ def load_errors_of(us) -> dict:
                                                    "evidence": loaderrors.evidence_name(u["round"], u["system"],
                                                                                         u.get("run")),
                                                    "status": u.get("status"), "dir": u["dir"], "unit": u.get("unit")}
+                ls_ = loaderrors.load_stop(u["dir"])            # D-279: the nodes' HTTP connections at a stop
+                hs = conndiag.http_around(u["dir"], ls_.get("at_t")) if ls_ else None
+                if hs:
+                    out[(u["system"], u["round"])]["http_at_stop"] = hs
     return out
 
 
@@ -496,13 +500,16 @@ def le_group_rows(s, r, tgt, v) -> list:
     return out
 
 
-def le_req_rows(s, r, tgt, v) -> list:
+def le_req_rows(s, r, tgt, v, conn: bool = False) -> list:
+    """`conn` (D-279, the full report only): a last cell with the request's connection (address, local port, reused
+    or new); the concise report names no address."""
     return [[NAME.get(s, s), r, escape(tgt), escape(str(x.get("client") or "-")), escape(x.get("started_utc") or "-"),
              fmt(x["elapsed_ms"]) if x.get("elapsed_ms") is not None else "-", escape(str(x.get("http_status"))),
              escape(str(x.get("file") or "-")), escape(str(x.get("bulk") if x.get("bulk") is not None else "-")),
              escape(str(x.get("attempt") if x.get("attempt") is not None else "-")),
              fmt(x["count"]) if x.get("count") is not None else "-", escape(x.get("outcome") or "-"),
-             "<code>%s</code>" % escape(x["error"]) if x.get("error") else "-"] for x in v.get("requests") or []]
+             "<code>%s</code>" % escape(x["error"]) if x.get("error") else "-"] + (
+                 [escape(conndiag.cell(x))] if conn else []) for x in v.get("requests") or []]
 
 
 def _nores_note(v) -> str:
@@ -537,7 +544,9 @@ def le_html(les: dict, href_prefix: str = "") -> str:
         g, q = [], []
         for tgt, v in sorted(le["targets"].items()):
             g += le_group_rows(s, r, tgt, v)
-            q += le_req_rows(s, r, tgt, v)
+            q += le_req_rows(s, r, tgt, v, conn=True)
+            if v.get("conn_spread"):
+                out.append('<p class="note">%s: %s.</p>' % (escape(tgt), escape(conndiag.spread_text(v["conn_spread"]))))
             rc = v.get("rowcheck")
             if rc:
                 out.append('<p class="note"><span class="fail">Row check (G-03) of %s differs</span>: %s rows '
@@ -555,8 +564,32 @@ def le_html(les: dict, href_prefix: str = "") -> str:
         if g:
             out.append(table(loaderrors.GROUP_HEAD, g))
         if q:
-            out.append(table(loaderrors.REQ_HEAD, q))
+            out.append(table(loaderrors.REQ_HEAD + [CONN_HEAD], q))
+        out.append(http_stop_html(le.get("http_at_stop")))
     return "".join(out)
+
+
+CONN_HEAD = "connection (endpoint address, local port, new or reused)"
+
+
+def http_stop_html(hs: dict | None) -> str:
+    """D-279: per data node, the open HTTP connections at the last 1 s poll before the load stopped and the
+    connections it opened in the seconds around the stop (telemetry/os_nodes_stats.parquet)."""
+    if not hs:
+        return ""
+    head = ('<p class="note">HTTP connections of the data nodes around the load stop (%s UTC), from the 1 s '
+            '<code>_nodes/stats</code> poll: <code>http.current_open</code> at the last poll before the stop, and '
+            'the change of <code>http.total_opened</code> from %g s before to %g s after it.%s</p>' % (
+                escape(loaderrors._utc(hs.get("at_t")) or "?"), hs.get("window_s") or 0, hs.get("window_s") or 0,
+                " " + escape(hs["note"][:1].upper() + hs["note"][1:]) + "." if hs.get("note") else ""))
+    if not hs.get("nodes"):
+        return head
+    rows = [[escape(str(n.get("node"))), fmt(n["current_open"]) if n.get("current_open") is not None else "-",
+             fmt(n["opened"]) if n.get("opened") is not None else "-",
+             escape("%s to %s" % (loaderrors._hms(n.get("from")) or "?", loaderrors._hms(n.get("to")) or "?"))]
+            for n in hs["nodes"]]
+    return head + table(["data node", "http.current_open before the stop", "connections opened around the stop",
+                         "poll window (UTC)"], rows)
 
 
 def mf_html(mf: dict, href_prefix: str = "") -> str:
@@ -604,6 +637,7 @@ def sec_ingest(us, rounds, data, mf=None):
             if le:
                 js[s].setdefault("load_errors", {})[str(r)] = {
                     "targets": le["targets"], "evidence": le["evidence"], "status": le["status"],
+                    **({"http_at_stop": le["http_at_stop"]} if le.get("http_at_stop") else {}),
                     **({"with_retries": _le_flag(le)} if _le_flag(le) else {})}
         tim = {}
         udir = {u["round"]: u.get("dir") for u in us if u["system"] == s}
