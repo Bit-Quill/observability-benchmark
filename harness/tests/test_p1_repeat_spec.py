@@ -48,3 +48,28 @@ def test_the_spec_names_no_account_resource():
     assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
     assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
     assert "D-285" in txt and "campaign-add.sh" in txt
+
+
+# ------------------------------------------------------------------------------------------------ D-291
+SPEC2 = ROOT / "campaigns" / "p1-os39-repeat-2.yaml"
+
+
+def test_the_second_repeat_is_p1_os39s_s_round_alone():
+    s = load_spec(str(SPEC2))
+    ref = yaml.safe_load((ROOT / "campaigns" / "p1-os39.yaml").read_text())
+    d = s.doc
+    assert d["name"] == "p1-os39-repeat-2" and CAMPAIGN_ID.match(d["name"])
+    for k in ("schema", "topology", "region", "pins", "placements", "dataset", "frozen"):
+        assert d[k] == ref[k], k
+    [j] = s.jobs
+    o = next(x for x in ref["jobs"] if x["stack"] == "SA")
+    assert (j.id, j.stack) == ("p1-os39-repeat-2-s", "SA")
+    assert (j.kind, j.plan, j.round, j.loader_from) == (o["kind"], o["plan"], o["round"], o["loader_from"])
+    assert j.params["tiers"] == ["S"] and "run_signal" not in j.params
+    assert not j.teardown and not j.needs and j.post_plan is None
+    rid = "p1eu1sa-%s" % j.id
+    assert len(rid) <= 36 and rid not in ("p1eu1sa-p1-os39-s", "p1eu1sa-p1-os39-repeat-1-s")
+    txt = SPEC2.read_text()
+    assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
+    assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
+    assert "D-291" in txt and "campaign-add.sh" in txt
