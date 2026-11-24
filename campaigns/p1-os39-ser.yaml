@@ -1,27 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
-# Q30 and Q32 timed again with the ClickHouse texts of D-293, on the data the p1-os39 rounds loaded (D-294): round 1
-# of plans/p1-q3032-S.yaml on stack SA and round 1 of plans/p1-q3032-M.yaml on stack MA, in parallel, on the two kept
-# stacks campaigns/p1-os39.yaml deployed in AZ ID euw1-az2 (each with its own OpenSearch 3.9 domain, 3 x
+# The latency tests of the p1-os39 rounds again, every query with the current catalog's texts (D-293's ClickHouse
+# texts of Q30 and Q32 among them), on the data the last rounds on its stacks loaded, without loading again (D-294):
+# round 1 of plans/p1-ser-S.yaml on stack SA and round 1 of plans/p1-ser-M.yaml on stack MA, in parallel, on the two
+# kept stacks campaigns/p1-os39.yaml deployed in AZ ID euw1-az2 (each with its own OpenSearch 3.9 domain, 3 x
 # or2.4xlarge.search data nodes and 3 x m7g.large.search dedicated cluster managers, 3 x r8g.4xlarge ClickHouse nodes
 # and 2 x c7g.8xlarge clients). Nothing is deployed and nothing is loaded: `deploy/campaign-add.sh --spec
-# campaigns/p1-os39-q3032.yaml --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both as existing stacks
-# and starts the campaign as its own engine instance (D-170, D-173). The plans have no load step, so each round reads
-# the round-1 indexes and tables the last round on its stack loaded (tier S by p1-os39-repeat-2-s, tier M by
-# p1-os39-repeat-1-m, each job's `data_from`), after the data check (D-294) and D-249's index settings check prove
-# that they hold the tier's dataset as the current schema files create it; a difference stops the round before its
-# first unit. The engine's preparation installs the code tree and verifies the dataset files on the clients and
-# drops nothing. Topology, region, pins, placements, dataset, pre-built bodies and frozen loader settings are those of
-# campaigns/p1-os39.yaml, and so is each job's stack, round and tiers: the same round index draws the same literal
-# sets for Q30 and Q32 as the p1-os39 rounds. The merged reports say that they are a rerun of two queries on loaded
-# data and that their geometric means cover Q30 and Q32 only. No run signal: adding the campaign is the operator's
-# go. The stacks are kept after the rounds (teardown: false, D-118), and each tier gets its own merged report.
+# campaigns/p1-os39-ser.yaml --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both as existing stacks and
+# starts the campaign as its own engine instance (D-170, D-173), on the commit's own code tree. The plans are p0-S
+# and p0-M without TC-ING-01, so each round reads the round-1 indexes and tables that the job in its `data_from`
+# loaded (tier S: p1-os39-repeat-2-s, tier M: p1-os39-repeat-1-m), after the data check (D-294) and D-249's index
+# settings check prove that they hold the tier's dataset as the current schema files create it; a difference stops
+# the round before its first unit. The engine's preparation installs the code tree and verifies the dataset files
+# on the clients and drops nothing. Topology, region, pins, placements, dataset, pre-built bodies and frozen loader
+# settings are those of campaigns/p1-os39.yaml, and so is each job's stack, round and tiers: the same round index
+# draws the same literal sets and query order as the p1-os39 rounds. Each tier's merged report is a complete tier
+# latency result; it says that the data was not loaded again, which job loaded it, and that ingest and storage are
+# reported by that job's campaign. No run signal: adding the campaign is the operator's go. The stacks are kept
+# after the rounds (teardown: false, D-118).
 schema: obench-campaign/1
-name: p1-os39-q3032
+name: p1-os39-ser
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# the M job: about 10 min of setup checks, under 1 min of data check and about 10 min of tests on Q30 and Q32 (the
-# p1-os39 M round's unit times, its query tests scaled to two queries), plus preparation; the S job runs beside it
-estimate_h: 1.0
+# the M job: the p1-os39 M round's unit times without its load (about 2.5 h), the data check (about 1 min) and the
+# preparation; the S job (about 35 min of units) runs beside it
+estimate_h: 3.5
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
@@ -63,7 +65,9 @@ frozen:
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
 jobs:
-  - {id: p1-os39-q3032-s, kind: round, stack: SA, plan: plans/p1-q3032-S.yaml, round: 1, loader_from: [sweep],
-     estimate_h: 0.5, teardown: false, params: {tiers: [S], data_from: p1-os39-repeat-2-s}}
-  - {id: p1-os39-q3032-m, kind: round, stack: MA, plan: plans/p1-q3032-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
-     estimate_h: 1.0, teardown: false, params: {tiers: [M], data_from: p1-os39-repeat-1-m}}
+  - {id: p1-os39-ser-s, kind: round, stack: SA, plan: plans/p1-ser-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 1.0, teardown: false,
+     params: {tiers: [S], data_from: {campaign: p1-os39-repeat-2, job: p1-os39-repeat-2-s}}}
+  - {id: p1-os39-ser-m, kind: round, stack: MA, plan: plans/p1-ser-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     estimate_h: 3.5, teardown: false,
+     params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}}}

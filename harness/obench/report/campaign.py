@@ -1381,7 +1381,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     doc["ch_system"] = ch_system()
     doc["ch_text_forms"] = ch_text_forms(run_paths)      # D-293: which ClickHouse text of Q30, Q32 the runs sent
     from . import reused as reused_mod
-    rsc = reused_mod.scope(runs, mg["queries"])           # D-294: rounds that read data an earlier run loaded
+    rsc = reused_mod.scope(runs)                         # D-294: rounds that read data an earlier run loaded
     if rsc:
         doc["reused_data"] = rsc
     doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |

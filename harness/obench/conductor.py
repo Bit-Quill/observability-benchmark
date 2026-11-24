@@ -204,17 +204,18 @@ class Conductor:
         """D-294: {round: systems} of the rounds whose steps read data that no step of this execution loads (a plan
         without a load step, `--reuse-load`); steps already finished are left out. A resumed run whose load step
         is in its step list is not listed (its load proved the data, G-03)."""
-        loads = {by_key[r["key"]].round for r in st.get("steps") or [] if by_key.get(r["key"]) is not None and
-                 getattr(by_key[r["key"]].test, "phase", None) == "load" and
-                 getattr(by_key[r["key"]].test, "type", None) == "ingest"}
+        steps = [(rec, by_key.get(rec["key"])) for rec in st.get("steps") or []]
+        loads = {getattr(step, "round", None) for _, step in steps if step is not None and
+                 getattr(step.test, "phase", None) == "load" and getattr(step.test, "type", None) == "ingest"}
         out = {}
-        for rec in st.get("steps") or []:
-            step = by_key.get(rec["key"])
-            if step is None or rec.get("status") in ("done", "skipped", "invalid") or step.round in loads:
+        for rec, step in steps:
+            rnd = getattr(step, "round", None)
+            if step is None or rnd is None or rec.get("status") in ("done", "skipped", "invalid") or rnd in loads:
                 continue
-            if getattr(step.test, "phase", None) in NEEDS_DATA:
-                sy = out.setdefault(step.round, [])
-                sy.extend(s for s in step.systems if s in SYSTEMS and s not in sy)
+            systems = [s for s in (getattr(step, "systems", None) or ()) if s in SYSTEMS]
+            if getattr(step.test, "phase", None) in NEEDS_DATA and systems:
+                sy = out.setdefault(rnd, [])
+                sy.extend(s for s in systems if s not in sy)
         return out
 
     def data_problem(self, st, by_key) -> str | None:
