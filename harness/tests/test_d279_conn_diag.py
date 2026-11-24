@@ -123,15 +123,16 @@ def test_every_bulk_record_of_the_loader_carries_the_connection_fields(srv, monk
     job = ("f.parquet", "logs", "ix", "https://x", "us-west-2",
            {"progress": str(tmp_path), "prebuilt": {"entry": {"path": "logs/f.ndjson.zst"}, "bucket": "b",
                                                      "prefix": "p"}})
-    with pytest.raises(os_bulk.AmbiguousBulkError):
-        os_bulk._bulk_file(job)
+    os_bulk._bulk_file(job)                            # D-278: the bulk without a response is re-sent
     recs = [json.loads(x) for f in tmp_path.glob("bulks-*.jsonl") for x in f.read_text().splitlines()]
-    assert [r["code"] for r in recs] == [200, 200, 0]
     peer = "127.0.0.1:%d" % srv.port
-    assert [(r["peer"], r["lport"], r["conn_reused"], r["conn_requests"]) for r in recs] == [
+    assert [(r["peer"], r["lport"], r["conn_reused"], r["conn_requests"]) for r in recs[:3]] == [
         (peer, srv.ports[0], False, 0), (peer, srv.ports[0], True, 1), (peer, srv.ports[0], True, 2)]
+    assert recs[2]["code"] == 0 and recs[0]["code"] == recs[1]["code"] == 200
+    assert [r["code"] for r in recs[3:]] == [200, 200]
+    assert (recs[3]["lport"], recs[3]["conn_reused"], recs[3]["conn_requests"]) == (srv.ports[3], False, 0)
     assert all(isinstance(r["conn_age_s"], float) for r in recs)
-    assert recs[2]["error"].startswith("connection:")        # the no-response record as before, plus the fields
+    assert recs[2]["error"].startswith("connection:")        # the no-response record, plus the fields
 
 
 def test_the_record_file_keeps_a_field_a_line_names_and_adds_nothing_without_a_record(tmp_path):

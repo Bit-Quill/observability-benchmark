@@ -238,7 +238,7 @@ def test_load_errors_and_the_unit_line_show_the_resent_bulk(tmp_path):
                                         "first_utc": "2026-11-24T00:10:04.900Z", "resends": 1, "accepted": True}]
     doc = ingest.write_load_errors(str(tmp_path))
     assert doc["mc_line"] == ("load errors: logs: 1 x bulk no response (connection closed) RemoteDisconnected "
-                              "(1 re-sent)")
+                              "(1 re-sent); connection of the 1 failed request: not recorded")   # D-279
     assert "load_stop" not in doc                                      # nothing was left unresolved
     on_disk = json.loads((tmp_path / "load-errors.json").read_text())
     assert on_disk["targets"]["obench-logs-r2"]["resent_no_response"][0]["bulk"] == 3
