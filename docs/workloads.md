@@ -97,7 +97,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Q27 | 6 | Search / investigation | T1-15 | Newest 100 logs with a common token | 10h | logs | sorted_prefix |  | text changed |
 | Q28 | 6 | SRE / on-call, Search / investigation | S4 (+ T1-13, QB3) | Newest 100 logs matching a phrase, last 24 hours | 24h | logs | sorted_prefix | Q | text changed |
 | Q29 | 6 | SRE / on-call | S12 | Full-text term in one service, 5-minute buckets over 24 hours | 24h | logs | exact_ordered | SRE, MIX |  |
-| Q30 | 6 | Analyst / capacity, Search / investigation | L6 (+ QB15) | Wildcard (LIKE) match on body, count by service, last 24 hours | 24h | logs | exact_ordered | Q |  |
+| Q30 | 6 | Analyst / capacity, Search / investigation | L6 (+ QB15) | Wildcard (LIKE) match on body, count by service, last 24 hours | 24h | logs | exact_ordered | Q | text changed |
 | Q31 | 6 | Analyst / capacity | L7 | Regular expression on body, count, last 24 hours | 24h | logs | exact |  |  |
 | Q32 | 6 | Search / investigation | T1-16 | Newest 100 logs with an ILIKE substring | 7d | logs | sorted_prefix |  | text changed |
 | Q44 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | T1-14 | Count of logs containing every one of several terms, in any order, last hour | 1h | logs | exact |  | added (D-127) |
@@ -117,7 +117,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 
 | Topic | Pilot result (E4) | Catalog form |
 |---|---|---|
-| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (Q30, Q32); the exclusion in Q37 uses `positionCaseInsensitive`, which no index answers |
+| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse filters with `Body ILIKE '%frag%'`, the form ClickStack's search writes for a field search on Body (`ILIKE` until D-88, `lower(Body) LIKE lower(...)` from D-88 to D-293), the same rows for ASCII fragments; Q32 orders by `(toStartOfFiveMinutes(Timestamp), Timestamp) DESC`, ClickStack's default search order, which is `Timestamp DESC` (D-293) (Q30, Q32); the exclusion in Q37 uses `positionCaseInsensitive`, which no index answers |
 | Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q26, Q29); a common word such as GET also occurs inside identifiers (`get_details_callable`, `waiter.get`), which ClickHouse splits at `_` and `.` and the standard analyzer keeps whole, so Q27 matches the phrase `method=GET` instead (Q27) |
 | Several terms, any order | not in the pilot; `match(body, 'a b', operator='AND')` is documented to count a document that holds every analysed term, in any order and at any distance | one `hasToken(lower(Body), lower(term))` per term, joined with AND; the terms are a pool phrase in reverse order (D-127) (Q44) |
 | Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q28) |
@@ -187,7 +187,8 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q26 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
 | Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
 | Q28 | S4 | Changed: row_id removed. |
-| Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q30 | L6 | Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
+| Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88) and the order (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
 | Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
 | Q36 | QB11 | Changed (D-292): spath input=body without a path adds no LOG_LEVEL field on OpenSearch PPL (HTTP 400), so the text names the path: spath input=body path=LOG_LEVEL output=LOG_LEVEL. Runs before the change sent the source form and did not time it. |
 | Q37 | T1-17 | Changed: mapped to the benchmark schema; the called with userId exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
@@ -250,10 +251,12 @@ reason, and counted in TC-CAP-01.
 **Text-search equivalence.** Planted terms and phrases are `[a-z0-9]+` tokens that do not occur in the seed
 vocabulary, delimited by spaces or punctuation that the OpenSearch standard analyzer and ClickHouse token functions both
 split on. OS-OPT `match`/`match_phrase` lowercase the text, so ClickHouse matches lowercased needles against `lower(Body)`,
-the expression of its text index (`hasToken`, `hasPhrase`, `LIKE`; D-88). Before D-88 the texts used `hasTokenCaseInsensitive`,
+the expression of its text index (`hasToken`, `hasPhrase`; D-88). Before D-88 the texts used `hasTokenCaseInsensitive`,
 `positionCaseInsensitive` and `ILIKE` on `Body`, which no index answers; the new texts return the same answers for every
-pool value and window offset on tier S. TC-VAL-01 checks every term, phrase and fragment in the pools, and G-19 checks
-before timed units that the text index answers them.
+pool value and window offset on tier S. The substring searches Q30 and Q32 filter with `Body ILIKE` (D-293): the index
+answers a LIKE only by a scan of its dictionary, which for the pool fragments costs more than reading `Body`. TC-VAL-01
+checks every term, phrase and fragment in the pools, and G-19 checks before timed units that the text index answers the
+term and phrase searches.
 
 ## 4. Mixes for concurrency tests
 
