@@ -98,6 +98,12 @@ def ppl_shape(text: str):
             (added.update(new) if cols is None else cols.update(new))
         elif cmd == "patterns":
             (added.add("patterns_field") if cols is None else cols.add("patterns_field"))
+        elif cmd == "spath":             # D-292: spath with a path adds one field, named by output= (else the path)
+            m = re.search(r"\boutput=(\S+)", rest) or re.search(r"\bpath=(\S+)", rest)
+            if not m:
+                raise AssertionError("spath without a path adds no field: " + st)
+            new = {_name(m.group(1))}
+            (added.update(new) if cols is None else cols.update(new))
         else:
             raise AssertionError("PPL command %r is not modelled by ppl_shape: %s" % (cmd, st))
     return ("whole", added) if cols is None else ("projection", cols)

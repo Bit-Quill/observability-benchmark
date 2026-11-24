@@ -2056,27 +2056,26 @@ GROUP BY hour ORDER BY hour
 #### Level 6: Text search (match, match_phrase, LIKE, regex)
 
 <details>
-<summary><b>Q25</b> Error rate per namespace (phrase inside eval)</summary>
+<summary><b>Q25</b> Error rate per namespace (error test inside eval)</summary>
 
 | Item | Value |
 |---|---|
-| What it measures | Error rate per namespace (phrase inside eval) |
+| What it measures | Error rate per namespace (error test inside eval) |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Dashboard / alerting |
-| Source | QA11; Changed: head 20 in v1.2; head 10 as revised. Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
+| Source | QA11; Changed: head 20 in v1.2; head 10 as revised. Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), '%"level":"error"%'), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error" (in the LIKE pattern `log\_level`, the _ escaped so LIKE matches it literally), because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
+| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float_abs"}, "tolerance": 0.0001, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. error_rate is compared within 0.0001: OpenSearch returns errors * 100.0 / total with 5 decimal places (the literal 100.0 makes it a decimal division), ClickHouse as a double; total and errors, from which both compute it, are compared exactly. Both texts make the same case-insensitive substring test of each body for the two literals: PPL LIKE on LOWER(body) and ClickHouse positionCaseInsensitive. The _ of log_level is escaped in the PPL pattern (log\\_level), so LIKE matches it literally rather than as its one-character wildcard; the only wildcards left are the % at both ends. The substrings are counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
 | Translation | provisional |
-| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01 |
-| Mixes | M-Q 5.833% (listed, dropped: unsupported) |
-| Dashboards / alerts | alert template (window_only (listed, dropped: unsupported)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 5.833% |
+| Dashboards / alerts | alert template (window_only) |
 | Query sets | none |
-| PPL feature at risk | match_phrase used inside eval/IF rather than where |
-| Known exclusion | os: PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine |
+| PPL feature at risk | LIKE on LOWER(body) inside eval/IF on every row of the window (OpenSearch PPL refuses match_phrase there) |
 
 Limits that apply:
 
@@ -2088,13 +2087,13 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log\_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0 OR positionCaseInsensitive(Body, '"log_level":"error"') > 0) AS errors,
        `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
 FROM otel_logs WHERE ${t_ch} GROUP BY `__otel_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
 ```
@@ -2106,13 +2105,13 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log\_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
 
 ```sql
-SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0 OR positionCaseInsensitive(Body, '"log_level":"error"') > 0) AS errors,
        `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
 FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY `__hdx_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
 ```
@@ -2871,20 +2870,19 @@ GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
 | What it measures | Count by LOG_LEVEL parsed from JSON bodies (spath) |
 | Level | level 7: Parsing (rex, parse, spath, patterns) |
 | Use cases | Search / investigation |
-| Source | QB11; Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
+| Source | QB11; Changed (D-292): spath input=body without a path adds no LOG_LEVEL field on OpenSearch PPL (HTTP 400), so the text names the path: spath input=body path=LOG_LEVEL output=LOG_LEVEL. Runs before the change sent the source form and did not time it. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value"}` |
+| Answer rule | `{"rule": "exact_set", "note": "bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value (invariant I-4). JSONExtractString gives an empty string, here the null group, for a LOG_LEVEL that is not a string, where spath gives its text; the generator writes LOG_LEVEL only as a quoted string (the json-LOG_LEVEL body of generator/obgen/gen.py), so on this data both give the same groups"}` |
 | Translation | provisional |
-| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01 |
-| Mixes | M-Q 2.143% (listed, dropped: unsupported) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
 | Query sets | none |
 | PPL feature at risk | spath (experimental since 3.3) on every row of the window; null group for non-JSON bodies |
-| Known exclusion | os: PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine |
 
 Limits that apply:
 
@@ -2895,7 +2893,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body path=LOG_LEVEL output=LOG_LEVEL | stats count() as cnt by LOG_LEVEL
 ```
 
 ClickHouse SQL:
@@ -2912,7 +2910,7 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | spath input=body | stats count() as cnt by LOG_LEVEL
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | spath input=body path=LOG_LEVEL output=LOG_LEVEL | stats count() as cnt by LOG_LEVEL
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -3669,7 +3667,7 @@ Before the units of each round, per system:
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "S", "targets_suffix": "scl", "warmup": 3, "min_iter": 5, "max_iter": 5, "max_s": 120, "timeout_s": 60, "drop_after": true}` |
-| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Loads tier S into its own names (suffix `scl`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 3 warm-up and 5..5 hot iterations (120 s) over the query list, then drops the targets.
 
@@ -3842,7 +3840,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60}` |
-| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 One execution per query (all 63 except the unsupported ones), in an order shuffled with a seed derived from the test id and round, with the reserved `first_run` literal set (never used on that load before). No cache-clear command. Timeout 60 s.
 
@@ -3859,7 +3857,7 @@ One execution per query (all 63 except the unsupported ones), in an order shuffl
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true}` |
-| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -3876,7 +3874,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
-| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -3999,7 +3997,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-Q"}` |
-| Queries | `"mix:M-Q"`: Q17, Q26, Q7, Q8, Q11, Q12, Q18, Q22, Q15, Q2, Q3, Q28, Q33, Q34, Q35, Q39, Q40, Q30 |
+| Queries | `"mix:M-Q"`: Q17, Q26, Q7, Q8, Q11, Q12, Q18, Q22, Q25, Q15, Q2, Q3, Q28, Q33, Q34, Q35, Q36, Q39, Q40, Q30 |
 
 Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
@@ -4098,7 +4096,7 @@ Virtual users, half on each of D-OPS, D-APM; each refreshes its dashboard every 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "period_s": 60, "warmup_s": 60, "measure_s": 180, "window": "15m", "rules": [250, 1000, 4000, 16000], "stop_p99_ms": 10000, "stop_error_rate": 0.01, "target_p99_ms": 2000, "workers": 512}` |
-| Queries | `["Q17", "Q26", "Q25", "Q15", "Q7", "Q14"]`: Q17, Q26, Q15, Q7, Q14 |
+| Queries | `["Q17", "Q26", "Q25", "Q15", "Q7", "Q14"]`: Q17, Q26, Q25, Q15, Q7, Q14 |
 
 Rules built from the templates (window-only templates once each, per-service templates once per service of the `service` pool); rule k gets a seeded phase inside the 60 s period and evaluates every period over the 15-minute window ending at its evaluation time. Steps [250, 1000, 4000, 16000] rules, each 60 s warm-up + 180 s measured, up to 512 concurrent requests; stop at p99 > 10000 ms or errors > 0.01. Target p99 <= 2000 ms and no evaluation later than its period.
 
@@ -4224,7 +4222,7 @@ GROUP BY TraceId ORDER BY n DESC, trace_id LIMIT 10
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "L", "targets_suffix": "scl2", "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "timeout_s": 60, "then_sweep": "TC-CON-03", "drop_after": true}` |
-| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 | Optional | yes |
 
 Loads tier L into its own names (suffix `scl2`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 10 warm-up and 5..20 hot iterations (120 s) over the query list, then drops the targets.
@@ -4380,7 +4378,7 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 | `M-SRE` | 1000 ms | Q7 30%, Q11 10%, Q26 10%, Q2 25%, Q4 10%, Q10 5%, Q29 10% |
 | `M-APM` | 2000 ms | Q19 15%, Q21 15%, Q4 20%, Q5 10%, Q14 10%, Q7 10%, Q11 10%, Q20 10% |
 | `M-MIX` | 2000 ms | Q7 21%, Q11 9%, Q26 6%, Q2 15%, Q4 12%, Q10 3%, Q29 6%, Q19 4.5%, Q21 4.5%, Q5 3%, Q14 3%, Q20 3%, Q15 5%, Q17 5% |
-| `M-Q` | 2000 ms | Q17 11.666%, Q26 5.833%, Q7 5.833%, Q8 11.666%, Q11 5.833%, Q12 5.833%, Q18 5.833%, Q22 5.833%, Q15 5.837%, Q2 2.143%, Q3 4.286%, Q28 2.143%, Q33 2.143%, Q34 2.143%, Q35 4.286%, Q39 2.143%, Q40 2.143%, Q30 2.141% |
+| `M-Q` | 2000 ms | Q17 11.666%, Q26 5.833%, Q7 5.833%, Q8 11.666%, Q11 5.833%, Q12 5.833%, Q18 5.833%, Q22 5.833%, Q25 5.833%, Q15 5.837%, Q2 2.143%, Q3 4.286%, Q28 2.143%, Q33 2.143%, Q34 2.143%, Q35 4.286%, Q36 2.143%, Q39 2.143%, Q40 2.143%, Q30 2.141% |
 
 From `plans/throughput.yaml`:
 
@@ -4409,7 +4407,7 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 | `M-SRE` | 1000 ms | Q7 30%, Q11 10%, Q26 10%, Q2 25%, Q4 10%, Q10 5%, Q29 10% |
 | `M-APM` | 2000 ms | Q19 15%, Q21 15%, Q4 20%, Q5 10%, Q14 10%, Q7 10%, Q11 10%, Q20 10% |
 | `M-MIX` | 2000 ms | Q7 21%, Q11 9%, Q26 6%, Q2 15%, Q4 12%, Q10 3%, Q29 6%, Q19 4.5%, Q21 4.5%, Q5 3%, Q14 3%, Q20 3%, Q15 5%, Q17 5% |
-| `M-Q` | 2000 ms | Q17 11.666%, Q26 5.833%, Q7 5.833%, Q8 11.666%, Q11 5.833%, Q12 5.833%, Q18 5.833%, Q22 5.833%, Q15 5.837%, Q2 2.143%, Q3 4.286%, Q28 2.143%, Q33 2.143%, Q34 2.143%, Q35 4.286%, Q39 2.143%, Q40 2.143%, Q30 2.141% |
+| `M-Q` | 2000 ms | Q17 11.666%, Q26 5.833%, Q7 5.833%, Q8 11.666%, Q11 5.833%, Q12 5.833%, Q18 5.833%, Q22 5.833%, Q25 5.833%, Q15 5.837%, Q2 2.143%, Q3 4.286%, Q28 2.143%, Q33 2.143%, Q34 2.143%, Q35 4.286%, Q36 2.143%, Q39 2.143%, Q40 2.143%, Q30 2.141% |
 
 From `plans/throughput.yaml`:
 

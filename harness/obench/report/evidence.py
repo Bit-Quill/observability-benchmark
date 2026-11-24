@@ -399,6 +399,16 @@ def fill_explain(text: str, sets: list, n_of: int, os_name: str = NAME["os"], os
         return _PH.sub(lambda m: m.group(0).strip("{}"), out)
 
 
+def sent_earlier(qid: str, x: dict) -> bool:
+    """D-292: a validation set that sent the earlier form of a query-scoped revision (textcheck.REVISIONS), or whose
+    texts the unit did not store (a run before D-121 rendered them again from the current catalog)."""
+    from . import textcheck
+    t = x.get("texts") or {}
+    if t.get("source") != "stored":
+        return True
+    return bool(textcheck.earlier(qid, t.get("os"), "os"))
+
+
 def explanations(rounds: list, cat) -> dict:
     """{qid: [(outcome, text)]}: the catalog explanation of every outcome other than match that occurred in a
     validation unit, in the order mismatch, error, approx, with the run's own numbers."""
@@ -423,8 +433,11 @@ def explanations(rounds: list, cat) -> dict:
             continue
         rows = []
         ver = ", ".join(sorted(vers.get(q) or ())) or None
+        early = set((cat.get(q).meta or {}).get("explain_earlier") or ())
         for o in EXPLAIN_ORDER:
             hit = [x for x in xs if x.get("outcome") == o]
+            if o in early:              # D-292: the text explains the earlier form of the query, only its sets
+                hit = [x for x in hit if sent_earlier(q, x)]
             if hit and ex.get(o):
                 rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs), os_name, ver, all_sets=xs)))
         if rows:

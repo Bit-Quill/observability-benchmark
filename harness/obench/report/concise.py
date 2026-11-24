@@ -206,7 +206,8 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
                     "ratio": v.get("geomean"), "spread": v.get("spread"), "per": v.get("per_stack") or [],
                     "os": v.get("os_ms"), "ch": v.get("ch_ms"), "per_os": v.get("per_stack_os_ms") or [],
                     "per_ch": v.get("per_stack_ch_ms") or [], "readings": [] if uns else v.get("readings") or [],
-                    "rd": w.get("rendered") or {}, "notes": notes.get(qid) or []})
+                    "rd": w.get("rendered") or {}, "notes": notes.get(qid) or [],
+                    "text_note": str(w.get("report_note") or "").strip()})    # D-292
     return out
 
 
@@ -956,7 +957,9 @@ def query_entry(q: dict, full_ids: set) -> str:
                 (" &middot; reads <code>%s</code> on CH, <code>%s</code> on OS-OPT" % tbl) if tbl else "",
                 (" &middot; window " + escape(q["window"])) if q["window"] else "",
                 ("<p>%s</p>" % escape(q["what"])) if q["what"] else "",
-                (('<p class="warn sm">%s</p>' % escape(q["why"])) if q["why"] else "") + _notes(q, "p"), nums, rd_note,
+                (('<p class="warn sm">%s</p>' % escape(q["why"])) if q["why"] else "") + _notes(q, "p")
+                + (('<p class="sm"><b>Text change:</b> %s</p>' % escape(q["text_note"])) if q.get("text_note") else ""),
+                nums, rd_note,
                 _pair(q["rd"]), full))
 
 
