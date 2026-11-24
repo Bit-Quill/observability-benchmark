@@ -19,8 +19,9 @@ schema: obench-campaign/1
 name: p1-os39-q3032
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# the M job (the data check reads tier M on both systems before the four tests); the S job runs beside it
-estimate_h: 1.5
+# the M job: about 10 min of setup checks, under 1 min of data check and about 10 min of tests on Q30 and Q32 (the
+# p1-os39 M round's unit times, its query tests scaled to two queries), plus preparation; the S job runs beside it
+estimate_h: 1.0
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
@@ -63,6 +64,6 @@ frozen:
 
 jobs:
   - {id: p1-os39-q3032-s, kind: round, stack: SA, plan: plans/p1-q3032-S.yaml, round: 1, loader_from: [sweep],
-     estimate_h: 1.0, teardown: false, params: {tiers: [S], data_from: p1-os39-repeat-2-s}}
+     estimate_h: 0.5, teardown: false, params: {tiers: [S], data_from: p1-os39-repeat-2-s}}
   - {id: p1-os39-q3032-m, kind: round, stack: MA, plan: plans/p1-q3032-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
-     estimate_h: 1.5, teardown: false, params: {tiers: [M], data_from: p1-os39-repeat-1-m}}
+     estimate_h: 1.0, teardown: false, params: {tiers: [M], data_from: p1-os39-repeat-1-m}}
