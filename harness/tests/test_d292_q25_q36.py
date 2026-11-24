@@ -170,3 +170,28 @@ def test_the_appendix_record_carries_the_note(tmp_path):
     assert q["Q1"].get("report_note") is None
     facts = dict(q["Q25"]["facts"])
     assert "Known exclusion" not in facts and "Changed (D-292)" in facts["Source"]
+
+
+def test_an_earlier_run_lists_the_two_queries_only_in_the_tests_that_ran_them(tmp_path):
+    import json
+    import subprocess
+    import sys
+    out = tmp_path / "wa.json"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "workloads_appendix.py"), "--json", str(out)], cwd=ROOT,
+                   check=True, capture_output=True, timeout=600)
+    wa = json.loads(out.read_text())
+    cat = catalog.load()
+    old = {"Q25": _now(cat, "Q25", "os", "ppl").replace(textcheck.Q25_PPL, Q25_OLD_PPL),
+           "Q36": _now(cat, "Q36", "os", "ppl").replace(textcheck.Q36_PPL, "spath input=body")}
+    got = explain.as_run(wa, old)
+    for t in ("TC-SER-01", "TC-CON-04", "TC-ALR-01"):
+        rec = got["tests"][t]
+        assert not {"Q25", "Q36"} & set(rec["queries"]), t
+        q = [line for line in rec["markdown"].splitlines() if line.startswith("| Queries")][0]
+        assert ": " in q and "Q25," not in q.split(": ", 1)[1] and "Q36," not in q.split(": ", 1)[1], (t, q)
+    assert {"Q25", "Q36"} <= set(got["tests"]["TC-VAL-01"]["queries"])           # the answer check ran them
+    assert got["tests"]["TC-CAP-01"] == wa["tests"]["TC-CAP-01"]
+    f = dict(got["queries"]["Q25"]["facts"])
+    assert f["T0 tests"] == "TC-VAL-01, TC-VAL-02, TC-CAP-01" and "not sent" in f["Mixes"]
+    now = explain.as_run(wa, {"Q25": _now(cat, "Q25", "os", "ppl")})
+    assert now is wa and "Q25" in now["tests"]["TC-SER-01"]["queries"]               # a run of the new text
