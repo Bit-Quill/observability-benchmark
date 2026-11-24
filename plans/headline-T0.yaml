@@ -29,7 +29,7 @@ query_sets:
   cold12: [Q26, Q4, Q23, Q19, Q43, Q12, Q30, Q31, Q17, Q34, Q35, Q22]                                    # provisional
   cal_cross: [Q18, Q4, Q1]        # a logs distinct count, a logs trace lookup, a spans count (all short)
   win8: [Q7, Q18, Q34, Q30, Q26, Q19, Q2, Q11]
-  heavy: [Q30, Q31, Q35]          # Q36 (spath) is unsupported on OS-OPT; Q35 is the heavy body-parsing case
+  heavy: [Q30, Q31, Q35]          # chosen while Q36 (spath) was unsupported on OS-OPT (D-47); Q35 is the heavy body-parsing case
   limits: [LIM-TOPTRACE, LIM-DEDUPBODY, Q8, Q42, Q35]
 
 extra_queries:

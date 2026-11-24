@@ -687,7 +687,7 @@ def query_block(q, params, pools_doc, mem, ans):
     capture("queries", qid, {
         "id": qid, "title": q["title"], "level": q.get("level"), "use_cases": q.get("use_cases") or [],
         "data": q.get("data"), "source": q.get("source"), "file": "queries/catalog/" + q["_file"],
-        "facts": facts, "limits": limits_of(q),
+        "facts": facts, "limits": limits_of(q), "report_note": q.get("report_note"),
         "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"],
                      "clickstack_sql": (CS_TEXTS.get(qid) or {}).get("cs")},
         "rendered": {"round": 1, "literal_set": 0, "literals": shown, "ppl": expand(q["ppl"], lit, q["_macros"]),

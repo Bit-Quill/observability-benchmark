@@ -14,6 +14,11 @@ rounds that ran it: D-250 wrote the PPL distinct counts `distinct_count_approx(x
 shows that text, explain.as_run). The rounds of one report must not pool the two forms: `form` tells which one a
 recorded text is, and the campaign report leaves out a query whose rounds ran different forms
 (obench.report.campaign).
+
+D-292 rewrote the Q25 and Q36 texts (PPL, and the ClickHouse error count of Q25) that OpenSearch refused with HTTP 400:
+a round that sent the earlier form keeps its own records (its report shows that text and the error it got,
+explain.as_run). These revisions name their queries and are not pooling forms (`form`, `touched`): the earlier form
+never ran on OpenSearch, so no timed measurement of it exists to pool with the current one.
 """
 from __future__ import annotations
 
@@ -22,9 +27,18 @@ import re
 from ..render import PLACEHOLDER
 
 _MARK = "\x01%d\x01"
-# (decision, the side of the recorded texts, pattern of the current form, the earlier forms): a recorded text that
-# matches the template with an earlier form in place of the current one is the query as it ran before the decision
-REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count(")),)
+# (decision, the side of the recorded texts, pattern of the current form, the earlier forms, the queries it applies to
+# or None for every query): a recorded text that matches the template with an earlier form in place of the current one
+# is the query as it ran before the decision
+Q25_PPL = "IF(LIKE(LOWER(body), '%\"level\":\"error\"%') OR LIKE(LOWER(body), '%\"log_level\":\"error\"%'), 1, 0)"
+Q25_CH = ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0 OR "
+          "positionCaseInsensitive(Body, '\"log_level\":\"error\"') > 0)")
+Q36_PPL = "spath input=body path=LOG_LEVEL output=LOG_LEVEL"
+REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count("), None),
+             ("D-292", "os", re.compile(re.escape(Q25_PPL)), ("IF(match_phrase(body, '\"level\":\"ERROR\"'), 1, 0)",), ("Q25",)),
+             ("D-292", "ch", re.compile(re.escape(Q25_CH)), ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0)",),
+              ("Q25",)),
+             ("D-292", "os", re.compile(re.escape(Q36_PPL)), ("spath input=body",), ("Q36",)))
 
 
 def _old_rx(old: str):
@@ -35,16 +49,36 @@ def form(recorded: str, side: str = "os") -> str | None:
     """The revision whose earlier form a recorded text of that side uses ("D-250"), or None (the current form or no
     revision)."""
     t = str(recorded or "")
-    for dec, sd, cur, olds in REVISIONS:
-        if sd == side and not cur.search(t) and any(_old_rx(o).search(t) for o in olds):
+    for dec, sd, cur, olds, qids in REVISIONS:
+        if qids is None and sd == side and not cur.search(t) and any(_old_rx(o).search(t) for o in olds):
             return dec
     return None
+
+
+def earlier(qid: str, recorded: str, side: str = "os") -> str | None:
+    """D-292: the decision of a query-scoped revision whose earlier form a recorded text of that side uses, or None
+    (the current form, no recorded text, or no such revision of the query)."""
+    t = str(recorded or "")
+    for dec, sd, cur, olds, qids in REVISIONS:
+        if qids and qid in qids and sd == side and t and not cur.search(t) and any(o in t for o in olds):
+            return dec
+    return None
+
+
+def as_earlier(qid: str, text: str, side: str = "os", dec: str = "D-292") -> str:
+    """A current text of a query (template or rendered) in the earlier form of its query-scoped revisions `dec`
+    of that side (the text a run before the decision sent)."""
+    out = text or ""
+    for d, sd, cur, olds, qids in REVISIONS:
+        if d == dec and qids and qid in qids and sd == side:
+            out = cur.sub(lambda _m, o=olds[0]: o, out)
+    return out
 
 
 def touched(recorded: str, side: str = "os") -> bool:
     """A recorded text of that side in the current or an earlier form of a revision."""
     t = str(recorded or "")
-    return any(sd == side and (cur.search(t) or form(t, side)) for _dec, sd, cur, _o in REVISIONS)
+    return any(qids is None and sd == side and (cur.search(t) or form(t, side)) for _dec, sd, cur, _o, qids in REVISIONS)
 
 
 def _norm(s: str) -> str:
@@ -93,8 +127,9 @@ def changed(cat, validation: dict | None) -> dict:
                 continue
             tpl = q.text(system, lang)
             ok = tpl is not None and (matches(tpl, q.macros, lit, texts[side]) or any(
-                sd == side and cur.search(tpl) and matches(cur.sub(old, tpl), q.macros, lit, texts[side])
-                for _, sd, cur, olds in REVISIONS for old in olds))
+                sd == side and (qids is None or qid in qids) and cur.search(tpl)
+                and matches(cur.sub(lambda _m, o=old: o, tpl), q.macros, lit, texts[side])
+                for _, sd, cur, olds, qids in REVISIONS for old in olds))
             if not ok:
                 diff.append({"os": "OS-OPT", "ch": "CH exporter", "cs": "ClickHouse (ClickStack)"}[system])
         if diff:

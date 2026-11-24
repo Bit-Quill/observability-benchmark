@@ -36,6 +36,11 @@
 #   explain    per validation outcome other than match (mismatch, approx, error): one or two plain sentences on why
 #              the query gets it; the reports show a text next to the verdict only when that outcome occurred in
 #              TC-VAL-01 or TC-VAL-02, with the run's own numbers in {...} (obench.report.evidence.explanations).
+#   explain_earlier  outcomes whose `explain` text is about an earlier text of the query (D-292): shown only for
+#              validation sets that sent that earlier form (obench.report.textcheck.REVISIONS), never for a run of the
+#              current text.
+#   report_note  one or two sentences both report views show beside the query: how the text differs from its
+#              source query and why, worded for runs before and after the change (D-292).
 #   translation (set by `python -m obench.qualify mark-catalog` from an all-queries run): verified = on tier S the
 #              PPL text ran on OS-OPT and the ClickHouse answer matched it under the query's rule with an informative
 #              answer; provisional = not shown yet (new or changed text, an error on either engine, an unsupported
@@ -745,7 +750,7 @@ queries:
 
   # ---------------- level 6: Text search (match, match_phrase, LIKE, regex) ----------------
   - id: Q25
-    title: Error rate per namespace (phrase inside eval)
+    title: Error rate per namespace (error test inside eval)
     level: 6
     use_cases: [dash]
     data: logs
@@ -754,18 +759,19 @@ queries:
     selectivity: high
     params: [window]
     translation: provisional
-    risk: match_phrase used inside eval/IF rather than where
-    unsupported: {os: 'PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine'}
+    risk: LIKE on LOWER(body) inside eval/IF on every row of the window (OpenSearch PPL refuses match_phrase there)
     ppl: |
-      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
     clickhouse_sql: |
-      SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+      SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0 OR positionCaseInsensitive(Body, '"log_level":"error"') > 0) AS errors,
              `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
       FROM otel_logs WHERE ${t_ch} GROUP BY `__otel_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
-    equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: 'fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88'}
+    equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: 'fewer than 20 namespaces, so no cut-off; invariant I-3. Both texts test each body for the two substrings case-insensitively: PPL LIKE on LOWER(body) (neither pattern holds a LIKE wildcard, _ or %, between its two % ends) and ClickHouse positionCaseInsensitive, so both count the same rows. The substrings are counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88'}
     explain:
-      error: "{os_name}[[, OpenSearch {os_version},]] refuses `match_phrase` inside `eval`/`IF` (MATCH_PHRASE is not supported as a scalar function). Kept as written, not timed, and listed in TC-CAP-01."
-    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400).']
+      error: "Runs before the rewrite (D-292) sent `match_phrase(body, ...)` inside `eval`/`IF`, which {os_name}[[, OpenSearch {os_version},]] refuses (MATCH_PHRASE is not supported as a scalar function, HTTP 400), so those runs did not time the query and listed it in TC-CAP-01. The catalog now tests the body with LIKE on LOWER(body), which OpenSearch runs, and counts the JSON error bodies with a LOG_LEVEL key as well, on both engines."
+    explain_earlier: [error]
+    report_note: "The PPL text differs from the source query QA11: OpenSearch PPL refuses match_phrase inside eval (HTTP 400), so the error test is LIKE on LOWER(body), the same case-insensitive substring test as the ClickHouse text. Both engines also count bodies whose LOG_LEVEL key is ERROR: the generated JSON error bodies carry the level under that key, and no generated body has a level key of error, so the source test counted 0 errors. Runs before D-292 sent the source form, which OpenSearch refused; they did not time the query."
+    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), ''%"level":"error"%''), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error", because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it.']
 
   - id: Q26
     title: Count of a full-text term, last hour
@@ -1028,16 +1034,17 @@ queries:
     params: [window]
     translation: provisional
     risk: spath (experimental since 3.3) on every row of the window; null group for non-JSON bodies
-    unsupported: {os: 'PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine'}
     ppl: |
-      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body path=LOG_LEVEL output=LOG_LEVEL | stats count() as cnt by LOG_LEVEL
     clickhouse_sql: |
       SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
       WHERE ${t_ch} GROUP BY LOG_LEVEL
-    equivalence: {rule: exact_set, note: bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value}
+    equivalence: {rule: exact_set, note: 'bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value (invariant I-4). JSONExtractString gives an empty string, here the null group, for a LOG_LEVEL that is not a string, where spath gives its text; the generator writes LOG_LEVEL only as a quoted string (the json-LOG_LEVEL body of generator/obgen/gen.py), so on this data both give the same groups'}
     explain:
-      error: "On {os_name}[[, OpenSearch {os_version},]] `spath input=body` without a path adds no field, so the `stats ... by LOG_LEVEL` that follows fails. Kept as written, not timed, and listed in TC-CAP-01."
-    source_notes: ['Not timed: on OS-OPT, spath input=body doesn''t make LOG_LEVEL a field (HTTP 400).']
+      error: "Runs before the rewrite (D-292) sent `spath input=body` without a path, which on {os_name}[[, OpenSearch {os_version},]] adds no field, so the `stats ... by LOG_LEVEL` that follows failed (HTTP 400) and those runs did not time the query and listed it in TC-CAP-01. The catalog now names the path (`spath input=body path=LOG_LEVEL output=LOG_LEVEL`), which OpenSearch runs."
+    explain_earlier: [error]
+    report_note: "The PPL text differs from the source query QB11: without a path, OpenSearch PPL spath adds no LOG_LEVEL field (HTTP 400), so the text names the path (spath input=body path=LOG_LEVEL output=LOG_LEVEL), which extracts the same value as the ClickHouse JSONExtractString. Runs before D-292 sent the source form, which OpenSearch refused; they did not time the query."
+    source_notes: ['Changed (D-292): spath input=body without a path adds no LOG_LEVEL field on OpenSearch PPL (HTTP 400), so the text names the path: spath input=body path=LOG_LEVEL output=LOG_LEVEL. Runs before the change sent the source form and did not time it.']
 
   - id: Q37
     title: Log patterns for a service
