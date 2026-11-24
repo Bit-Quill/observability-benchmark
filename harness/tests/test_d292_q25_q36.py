@@ -49,6 +49,20 @@ def test_the_new_texts_and_no_unsupported_entry():
     assert "LOG_LEVEL key is ERROR" in qs["Q25"]["report_note"]
     # in LIKE the _ of log_level matches any one character: the answer rule says why the rows are still the same
     assert "log<c>level" in qs["Q25"]["equivalence"]["note"] and "I-3" in qs["Q25"]["equivalence"]["note"]
+    # OpenSearch returns the rate with 5 decimals: compared within 0.0001, the counts exactly
+    eq = qs["Q25"]["equivalence"]
+    assert eq["metrics"] == {"total": "exact", "errors": "exact", "error_rate": "float_abs"} and eq["tolerance"] == 0.0001
+
+
+def test_the_q25_rule_passes_a_rate_with_5_decimals_and_fails_a_wrong_count():
+    from obench import rules
+    eq = catalog.load().get("Q25").equivalence
+    cols = ["total", "errors", "resource.attributes.k8s.namespace.name", "error_rate"]
+    ch = {"columns": cols, "rows": [[28450, 118, "shop-catalog", 0.4147627416520211], [1000, 0, "shop-edge", 0.0]]}
+    os_ = {"columns": cols, "rows": [[28450, 118, "shop-catalog", 0.41476], [1000, 0, "shop-edge", 0.0]]}
+    assert rules.compare(eq, os_, ch)["outcome"] == "match"
+    bad = {"columns": cols, "rows": [[28450, 117, "shop-catalog", 0.41124], [1000, 0, "shop-edge", 0.0]]}
+    assert rules.compare(eq, bad, ch)["outcome"] == "mismatch"
 
 
 def test_mixes_alert_templates_and_timed_tests_carry_both():
