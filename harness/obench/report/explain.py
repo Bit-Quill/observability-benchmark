@@ -439,8 +439,7 @@ class Explainer:
         a round report (texts only; the round's numbers are in that report's own tables and panels)."""
         from .. import catalog
         self.root, self.doc, self.ctx, self.round = root, doc, ctx or {}, round_report
-        self.timed = report_timed(doc, ctx)
-        self.wa = appendix_for(wa if wa is not None else appendix_json(root), self.timed,
+        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx),
                                (ctx or {}).get("ran_texts"))
         self.dec = decisions(root)
         self.gates = gate_rows(root)
@@ -1417,11 +1416,9 @@ class Explainer:
             if any(p.get("mix") == m for p in ps):
                 users.append(tid)
                 sent |= set(t.get("queries") or [])
-        if self.timed:                  # D-292: what the report's runs timed, not what the current plans name
-            sent &= self.timed
         rows = [[self.trig(q), escape(((self.wa.get("queries") or {}).get(q) or {}).get("title") or ""),
                  escape(str(wv)), "%.2f%%" % (100.0 * float(wv) / tot),
-                 "" if not users or q in sent else "not sent by the timed tests of these runs"]
+                 "" if not users or q in sent else "not sent by the timed tests (unsupported in the catalog these runs used, D-47)"]
                 for q, wv in wts.items()]
         slo = spec.get("slo") or {}
         body = ("<dl><dt>Persona</dt><dd>%s</dd><dt>Mix target</dt><dd>p99 &lt;= %s ms, errors &lt; %s</dd></dl>"
