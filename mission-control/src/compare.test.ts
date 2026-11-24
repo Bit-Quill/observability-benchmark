@@ -110,7 +110,7 @@ test("D-293: campaigns that sent different ClickHouse texts of Q30/Q32 leave the
   const rows = Object.fromEntries(t.queries.map((q: any) => [q.id, q]));
   for (const q of ["Q30", "Q32"]) {
     assert.equal(rows[q].common, false);
-    assert.ok(rows[q].ch_text_differs.startsWith("ClickHouse text differs (D-293): A sent Body ILIKE"));
+    assert.ok(rows[q].ch_text_differs.startsWith("ClickHouse text differs (D-293): A sent the D-293 text (Body ILIKE)"));
     assert.ok(t.warnings.some((w: string) => w.startsWith(`${q} left out of the common set: ClickHouse text differs (D-293)`)));
   }
   assert.ok(!("ch_text_differs" in rows[t.common.ids[0]]));
