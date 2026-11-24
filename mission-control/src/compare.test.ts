@@ -97,3 +97,21 @@ test("D-253: a direct interval with 1 and a normalised one without says both, as
   t.pairs[2] = { ...t.pairs[2], normalised_lo: null, normalised_hi: null };
   assert.ok(takeaway(t).endsWith(" (95% CI 0.992-1.044)"));
 });
+
+test("D-293: campaigns that sent different ClickHouse texts of Q30/Q32 leave them out of the common set, as compare.py", () => {
+  const a = fx("real/flv1-os37-S"), b = fx("real/flv1-os39-nomgr-S");
+  const base = compare([a, b], ["A", "B"]).tiers[0];
+  assert.ok(base.common.ids.includes("Q30") && base.common.ids.includes("Q32"));
+  // the same text everywhere (recorded, or inferred for a report built before D-293): unchanged
+  same(JSON.parse(JSON.stringify(compare([{ ...a, ch_text_forms: { Q30: ["D-293"], Q32: ["D-293"] } }, b], ["A", "B"]))),
+    JSON.parse(JSON.stringify(compare([a, b], ["A", "B"]))), "same");
+  const t = compare([{ ...a, ch_text_forms: { Q30: ["current"], Q32: ["current"] } }, b], ["A", "B"]).tiers[0];
+  assert.deepEqual(t.common.ids, base.common.ids.filter((x: string) => x !== "Q30" && x !== "Q32"));
+  const rows = Object.fromEntries(t.queries.map((q: any) => [q.id, q]));
+  for (const q of ["Q30", "Q32"]) {
+    assert.equal(rows[q].common, false);
+    assert.ok(rows[q].ch_text_differs.startsWith("ClickHouse text differs (D-293): A sent Body ILIKE"));
+    assert.ok(t.warnings.some((w: string) => w.startsWith(`${q} left out of the common set: ClickHouse text differs (D-293)`)));
+  }
+  assert.ok(!("ch_text_differs" in rows[t.common.ids[0]]));
+});

@@ -2410,12 +2410,12 @@ GROUP BY bucket ORDER BY bucket
 | What it measures | Substring search without tokens. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Analyst / capacity, Search / investigation |
-| Source | L6 (also covers QB15) |
+| Source | L6 (also covers QB15); Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.1%-5% |
 | Parameters | `window`, `frag` |
-| Answer rule | `{"rule": "exact_ordered", "key": "resource.attributes.service.name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}` |
+| Answer rule | `{"rule": "exact_ordered", "key": "resource.attributes.service.name", "note": "PPL like() is case-insensitive on OS-OPT; the ClickHouse text filters with Body ILIKE (D-293), the case-insensitive LIKE, the form ClickStack's search writes for a field search on Body. The two select the same rows for fragments of ASCII letters and digits (the pool fragments are lowercase ASCII words) on bodies whose letters are ASCII: they fold non-ASCII letters differently (ILIKE folds them and maps U+212A to k; OpenSearch did not match CAFÉ to café). The answer check compares every literal set of every run"}` |
 | Translation | provisional (probe L6) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -2442,7 +2442,7 @@ ClickHouse SQL:
 
 ```sql
 SELECT ServiceName AS `resource.attributes.service.name`, count() AS n FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND Body ILIKE '%${frag}%'
 GROUP BY `resource.attributes.service.name` ORDER BY `resource.attributes.service.name`
 ```
 
@@ -2461,7 +2461,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 
 ```sql
 SELECT ServiceName AS `resource.attributes.service.name`, count() AS n FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND lower(Body) LIKE lower('%t28s982z%')
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND Body ILIKE '%t28s982z%'
 GROUP BY `resource.attributes.service.name` ORDER BY `resource.attributes.service.name`
 ```
 
@@ -2542,12 +2542,12 @@ WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' A
 | What it measures | Newest rows with a case-insensitive substring. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Search / investigation |
-| Source | T1-16; Changed: mapped to the benchmark schema; '%redis%', absent from the benchmark data, became the plan's LIKE fragments (${frag}); a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Source | T1-16; Changed: mapped to the benchmark schema; '%redis%', absent from the benchmark data, became the plan's LIKE fragments (${frag}); a 7-day window, the whole dataset, stands in for the missing time filter. Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88) and the order (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 7d (offsets 0d) |
 | Selectivity | about 0.1% or 1% of logs (pooled fragment) |
 | Parameters | `window`, `frag` |
-| Answer rule | `{"rule": "sorted_prefix", "key": "ts", "n": 100, "note": "ilike and LIKE on lower(Body) match the same rows (fragments are lowercase ASCII)"}` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "ts", "n": 100, "note": "the ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-293), the order ClickStack's search uses for this sort key; the five-minute bucket rises with Timestamp, so the order is Timestamp DESC and the 100 rows are the newest, as in the PPL sort - ts (the bucket alone would not be: rows of one bucket would come in any order). PPL ilike() and the ClickHouse Body ILIKE (D-293), both case-insensitive LIKE, select the same rows for fragments of ASCII letters and digits (the pool fragments are lowercase ASCII words) on bodies whose letters are ASCII: they fold non-ASCII letters differently (ClickHouse ILIKE folds them and maps U+212A to k; OpenSearch did not match CAFÉ to café). The answer check compares every literal set of every run"}` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -2572,8 +2572,8 @@ ClickHouse SQL:
 ```sql
 SELECT Timestamp AS ts, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
-WHERE lower(Body) LIKE lower('%${frag}%') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC LIMIT 100
+WHERE Body ILIKE '%${frag}%' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 **Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): frag=`hy9gj4qh`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
@@ -2589,8 +2589,8 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 ```sql
 SELECT Timestamp AS ts, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
-WHERE lower(Body) LIKE lower('%hy9gj4qh%') AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC LIMIT 100
+WHERE Body ILIKE '%hy9gj4qh%' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are returned.

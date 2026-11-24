@@ -3,7 +3,8 @@
 `idx_lower_body` answering each of them, for every pool value the unit can draw. Otherwise the unit fails with the
 query and literal named, instead of timing a full scan.
 
-A catalog CH text is a full-text query here when it filters on `lower(Body)`, the text index expression (D-88). The
+A catalog CH text is a full-text query here when it filters on `lower(Body)`, the text index expression (D-88); Q30 and
+Q32 filter with `Body ILIKE`, which reads no index, so they are not (D-293). The
 index is in use when the plan reads the virtual column ClickHouse adds for it (`__text_index_idx_lower_body_*`: a direct
 read, or a hint whose rows are then checked). The text is explained against the node's `otel_logs_local` (every node
 has the same DDL), so the evidence does not depend on how the Distributed table plans its remote shards. Both
