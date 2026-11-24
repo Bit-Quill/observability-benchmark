@@ -21,6 +21,13 @@ campaign-report.json gains `readings.headline.merged.*.n`. Nothing else differs.
 D-286 rebuilt the two campaign-report.json references: `systems.schemas.schema_files` (the build tree's hashes)
 becomes `build_tree_schema_files`, and `run_schema_files` holds what the runs recorded (none in this synthetic
 campaign); index.html and concise.html are unchanged.
+D-292 rebuilt the four HTML references: the Q25 and Q36 texts, title, source notes, answer rule and their new
+"Text change" notes (index.html's query entries and concise.html's), the two queries no longer listed as unsupported
+(concise.html's untimed rows say "Not timed in this campaign."), the test and mix query lists and the TC-SER-01 and
+TC-ALR-01 descriptions that now name them, the D-47 note, and the D-292 and D-180 explainer entries those texts link;
+campaign-report.json is unchanged (the synthetic campaign times neither query). D-292's escaped _ in Q25's LIKE
+pattern (log\\_level) rebuilt the four again: the Q25 text, its answer-rule note, source note and text-change note,
+and the D-292 entry; nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

@@ -30,17 +30,20 @@ def test_no_catalog_explanation_names_a_fixed_system_or_version():
 
 def test_q25_and_q36_read_right_for_os_opt_37_and_an_external_os_39():
     qs = _cat()
+    # D-292: the texts explain the HTTP 400 of the runs before the rewrite, with their system's name and version
+    pre25 = "Runs before the rewrite (D-292) sent `match_phrase(body, ...)` inside `eval`/`IF`, which "
+    pre36 = "Runs before the rewrite (D-292) sent `spath input=body` without a path, which on "
     a = fill_explain(qs["Q25"]["explain"]["error"], SETS, 3, "OS-OPT", "3.7.0")
-    assert a.startswith("OS-OPT, OpenSearch 3.7.0, refuses `match_phrase` inside `eval`/`IF`")
+    assert a.startswith(pre25 + "OS-OPT, OpenSearch 3.7.0, refuses (MATCH_PHRASE is not supported as a scalar function")
     b = fill_explain(qs["Q25"]["explain"]["error"], SETS, 3, "OS 3.9 (external)", "3.9.0")
-    assert b.startswith("OS 3.9 (external), OpenSearch 3.9.0, refuses `match_phrase`")
+    assert b.startswith(pre25 + "OS 3.9 (external), OpenSearch 3.9.0, refuses")
     c = fill_explain(qs["Q36"]["explain"]["error"], SETS, 3, "OS-OPT", "3.7.0")
-    assert c.startswith("On OS-OPT, OpenSearch 3.7.0, `spath input=body` without a path adds no field")
+    assert c.startswith(pre36 + "OS-OPT, OpenSearch 3.7.0, adds no field")
     d = fill_explain(qs["Q36"]["explain"]["error"], SETS, 3, "OS 3.9 (external)", "3.9.0")
-    assert d.startswith("On OS 3.9 (external), OpenSearch 3.9.0, `spath input=body`")
+    assert d.startswith(pre36 + "OS 3.9 (external), OpenSearch 3.9.0, adds no field")
     # a run that recorded no version (before G-01 kept it): the version part is left out, the sentence still reads
-    assert fill_explain(qs["Q36"]["explain"]["error"], SETS, 3).startswith("On OS-OPT `spath input=body`")
-    assert fill_explain(qs["Q25"]["explain"]["error"], SETS, 3).startswith("OS-OPT refuses `match_phrase`")
+    assert fill_explain(qs["Q36"]["explain"]["error"], SETS, 3).startswith(pre36 + "OS-OPT adds no field")
+    assert fill_explain(qs["Q25"]["explain"]["error"], SETS, 3).startswith(pre25 + "OS-OPT refuses")
     for t in (a, b, c, d):
         assert "{" not in t and "[[" not in t and "3.7 3" not in t and "(external) 3." not in t
 
@@ -60,16 +63,17 @@ def test_q23_mismatch_is_explained_like_q20_and_q43():
 def test_explanations_take_the_name_and_version_of_their_rounds():
     class Cat:
         def get(self, q):
-            return type("Q", (), {"meta": {"explain": _cat()[q]["explain"]}})()
+            return type("Q", (), {"meta": {"explain": _cat()[q]["explain"],
+                                           "explain_earlier": _cat()[q].get("explain_earlier")}})()
     rounds = [{"os_name": "OS 3.9 (external)", "os_version": "3.9.0",
                "sets": [{"qid": "Q25", "test": "TC-VAL-01", "outcome": "error", "details": {}},
                         {"qid": "Q23", "test": "TC-VAL-01", "outcome": "mismatch", "details": SETS[0]["details"]}]}]
     out = evidence.explanations(rounds, Cat())
-    assert out["Q25"][0][1].startswith("OS 3.9 (external), OpenSearch 3.9.0, refuses")
+    assert "which OS 3.9 (external), OpenSearch 3.9.0, refuses" in out["Q25"][0][1]
     assert out["Q23"][0][0] == "mismatch" and "OS 3.9 (external) differed from the exact count by up to 2.16%" in \
         out["Q23"][0][1]
     rounds[0].update(os_name="OS-OPT", os_version="3.7.0")
-    assert evidence.explanations(rounds, Cat())["Q25"][0][1].startswith("OS-OPT, OpenSearch 3.7.0, refuses")
+    assert "which OS-OPT, OpenSearch 3.7.0, refuses" in evidence.explanations(rounds, Cat())["Q25"][0][1]
 
 
 def test_report_json_is_relabelled_for_an_external_target_only():

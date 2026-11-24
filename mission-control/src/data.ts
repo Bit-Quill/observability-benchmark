@@ -139,8 +139,8 @@ export function phaseStatus(p: string | undefined): PhaseKind {
 // Known, expected outcomes that are not failures. Shown next to the data they explain.
 export const EXPECTED: Record<string, string> = {
   cold: "Cold-cache test not run: rebooting managed OpenSearch nodes is not possible on this topology, so the cold variant is skipped on both engines by design.",
-  Q25: "Query Q25 is unsupported on one engine (match_phrase inside eval, which the Optimized engine refuses); it is excluded from scoring on both sides.",
-  Q36: "Query Q36 is unsupported on one engine (spath without a path adds no field); it is excluded from scoring on both sides.",
+  Q25: "Runs before D-292: query Q25 was unsupported on one engine (match_phrase inside eval, which the Optimized engine refuses) and was not timed on either side. Its text now uses LIKE on LOWER(body).",
+  Q36: "Runs before D-292: query Q36 was unsupported on one engine (spath without a path adds no field) and was not timed on either side. Its text now names the path.",
   topn: "Top-N results are approximate on OpenSearch: the shard bucket oversampling factor is fixed at 1.5, so answers are compared with a stated tolerance.",
   joins: "Join queries are not scored at full size (tier M); they are run on the small tier only.",
   interim: "Interim, not final: these numbers come from units archived so far. They become final only when the round's gates pass and the job is done.",

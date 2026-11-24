@@ -4,7 +4,7 @@
 # ramps until each system saturates, or the unit fails). The full plan stays defined in plans/headline-T0.yaml and
 # plans/throughput.yaml; this plan runs because the environment's time is limited.
 # D-99: TC-ING-01 and TC-STO-01 score the logs target on every system (OS-OPT obench-logs against each ClickHouse
-# schema's logs table). Scope: 18 of the 20 queries are timed (Q25, Q36 are not supported on OS-OPT); the former
+# schema's logs table). Scope: all 20 queries are timed (D-292 rewrote Q25 and Q36, which OS-OPT refused as written); the former
 # qlogs queries use 15-minute windows near the dataset end, the others their own windows (15 min to 7 days). This
 # plan has no TC-WIN-01 (wider windows).
 # Not run here: the spans target and every test that reads it, the other unified queries, TC-SCL-01, TC-AA-01,

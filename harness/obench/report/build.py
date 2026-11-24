@@ -1077,7 +1077,7 @@ class Report:
                                  fmt(stats.pct(r, 90)), p99_label(r), fmt(first.get(rnd))])
             # D-262: a page re-rendered with later code shows the PPL text in the form the run sent it (D-250)
             texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(explain.as_run_ppl(qq.text("os", "ppl") or "",
-                                                                                     ran.get(q)))
+                                                                                     ran.get(q), q))
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
             # the text of the comparison's ClickHouse schema: the ClickStack text in a ClickStack run (D-158), the
@@ -1088,6 +1088,7 @@ class Report:
             ch = qq.text(chs, "chsql") or ""
             for k, v in (qq.macros or {}).items():
                 ch = ch.replace("${%s}" % k, v)
+            ch = explain.as_run_ch(ch, ran.get(q), q)        # D-292: the ClickHouse text of the same run's form
             from ..context import targets_for
             tg = targets_for(self.m.env or {}, round1 or 1, run_id=self.m.id)
             texts += "<h4>ClickHouse SQL (%s, database <code>%s</code>)</h4><pre>%s</pre>" % (

@@ -103,7 +103,10 @@ def test_g13_accepts_a_head_of_max_rows_and_nothing_more(cat):
 def test_mixes_dashboards_alerts_and_query_sets_name_catalog_queries(cat):
     for name, m in cat.mixes.items():
         assert m["weights"] and set(m["weights"]) <= set(cat.ids()), name
-    assert "Q25" not in cat.mixes["M-Q"]["weights"]             # unsupported queries are dropped at load
+    # D-292: no query is unsupported, so Q25 and Q36 keep their catalog weights in M-Q and Q25 its alert template
+    assert cat.mixes["M-Q"]["weights"]["Q25"] == 5.833 and cat.mixes["M-Q"]["weights"]["Q36"] == 2.143
+    assert abs(sum(cat.mixes["M-Q"]["weights"].values()) - 95.714) < 1e-9
+    assert cat.alerts["templates"]["window_only"] == ["Q17", "Q26", "Q25", "Q15"]
     for name in ("D-OPS", "D-APM"):
         assert set(cat.dashboards[name]) <= set(cat.ids()) and len(set(cat.dashboards[name])) == len(
             cat.dashboards[name])

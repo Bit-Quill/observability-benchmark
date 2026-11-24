@@ -243,8 +243,11 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-273..D-276 the logs index file, its description and the M-Q layout text, the D-248 and D-272 marks, the shard
 # placement block of the setup appendix and its concise table, the identity's domain configuration row, G-23 and the
 # decision entries (before them: a651395ab56d... and 944d19c61abf..., D-270 and D-271)
-PRE_D179 = {"clean": "339e052af8d0d213e5f49e67f81ca8bb26d8cd36f0e17e26691c7cc0e68efaa9",   # D-273..D-276
-            "invalid-without-records": "7091d860f4c2e52ed0a047070c1289f7491cea8f473f27eead3f3f657742f94b"}
+# D-292 the Q25 and Q36 texts, notes and query lists, the TC-SER-01 and TC-ALR-01 descriptions, the D-47 note and the
+# D-292 and D-180 entries (before it: 339e052af8d0... and 7091d860f4c2..., D-273..D-276); then the escaped _ of
+# log\_level in Q25's PPL and its notes (before it: 82bb96dd06c9... and b79709a467b2...)
+PRE_D179 = {"clean": "181ae82ca0fea13ea3db5ac1b417154d91929a7c4c751847d61d41715b74bb83",   # D-292, escaped _
+            "invalid-without-records": "d518d0a3bb5c6823e4dffb5c53628a1285cdab648a0a9cf229d2d200c8d8f407"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

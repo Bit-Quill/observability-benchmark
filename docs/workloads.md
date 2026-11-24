@@ -92,7 +92,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Q22 | 5 | SRE / on-call, Dashboard / alerting | S8 (+ QA9) | Distinct pods with errors per service, last 24 hours | 24h | logs | distinct | Q |  |
 | Q23 | 5 | Analyst / capacity | L3 (+ L11) | Daily distinct sessions over 7 days | 7d | spans | exact_set_keys |  |  |
 | Q24 | 5 | Analyst / capacity | L10 | Hourly p99 of one endpoint over 7 days | 7d | spans | exact_set_keys |  |  |
-| Q25 | 6 | Dashboard / alerting | QA11 | Error rate per namespace (phrase inside eval) | 15m | qlogs | exact_set_keys | Q, alerts | not timed: unsupported on OS-OPT; text changed |
+| Q25 | 6 | Dashboard / alerting | QA11 | Error rate per namespace (error test inside eval) | 15m | qlogs | exact_set_keys | Q, alerts | text changed (D-292) |
 | Q26 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | S3 (+ QA2) | Count of a full-text term, last hour | 1h | logs | exact | SRE, MIX, Q, alerts |  |
 | Q27 | 6 | Search / investigation | T1-15 | Newest 100 logs with a common token | 10h | logs | sorted_prefix |  | text changed |
 | Q28 | 6 | SRE / on-call, Search / investigation | S4 (+ T1-13, QB3) | Newest 100 logs matching a phrase, last 24 hours | 24h | logs | sorted_prefix | Q | text changed |
@@ -104,7 +104,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Q33 | 7 | Search / investigation | QB7 | ERROR logs with the first word extracted | 15m | qlogs | any_n | Q | text changed |
 | Q34 | 7 | Search / investigation | QB8 | ERROR logs grouped by first word | 15m | qlogs | exact_set | Q |  |
 | Q35 | 7 | Search / investigation | QB9 (+ QB10) | Access-log status per minute in us-east regions (rex parsing) | 15m | qlogs | exact_set | Q |  |
-| Q36 | 7 | Search / investigation | QB11 | Count by LOG_LEVEL parsed from JSON bodies (spath) | 15m | qlogs | exact_set | Q | not timed: unsupported on OS-OPT |
+| Q36 | 7 | Search / investigation | QB11 | Count by LOG_LEVEL parsed from JSON bodies (spath) | 15m | qlogs | exact_set | Q | text changed (D-292) |
 | Q37 | 7 | SRE / on-call | T1-17 | Log patterns for a service | 7d | logs | topn_ties |  | text changed |
 | Q38 | 7 | Developer / APM | T1-18 | Envoy latency (parse) | 7d | logs | exact_ordered |  | text changed |
 | Q39 | 8 | Search / investigation | QB12 | One ERROR log per pod, any 10 pods | 15m | qlogs | any_n | Q | text changed |
@@ -146,11 +146,11 @@ offset.
 |---|---|---|---|---|---|
 | Q3 | QB2 (+ QB4) | Any 10 logs in the window | unsorted head | any_n | |
 | Q18 | QA8 | Distinct pods in the window | distinct | distinct | |
-| Q25 | QA11 | Error rate per namespace | phrase in `eval` | exact_set_keys | `match_phrase` inside `eval`; unsupported on OS-OPT as written (D-47) |
+| Q25 | QA11 | Error rate per namespace | substring test in `eval` | exact_set_keys | `LIKE` on `LOWER(body)` inside `eval`; the source's `match_phrase` there is refused (D-292) |
 | Q33 | QB7 | ERROR logs with first word | `rex` + head | any_n | `rex` |
 | Q34 | QB8 | ERROR logs by first word | `rex` + group | exact_set | `rex` |
 | Q35 | QB9 (+ QB10) | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | `rex`; `search` wildcard |
-| Q36 | QB11 | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | `spath`; unsupported on OS-OPT as written (D-47) |
+| Q36 | QB11 | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | `spath` with a path; without one it adds no field (D-292) |
 | Q39 | QB12 | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | |
 | Q40 | QB14 | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | `eventstats` |
 
@@ -161,7 +161,7 @@ ClickHouse forms that need care:
 
 | Form | ClickHouse text | Why |
 |---|---|---|
-| `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal inside `countIf` (Q25, not timed, D-47) | the generator writes this token sequence only in that literal form (invariant I-3), so phrase and substring agree; G-17 checks it on the loaded data |
+| `LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log\_level":"error"%')` | `positionCaseInsensitive()` on each literal inside `countIf` (Q25, D-292) | both are the same case-insensitive substring test: the `_` of `log_level` is escaped (`\_`), so LIKE matches it literally rather than as its one-character wildcard; the generated JSON error bodies carry the level under the key `LOG_LEVEL`, so the second literal counts them (no generated body has `"level":"error"` in any case, invariant I-3) |
 | `dedup` + `head`, `eventstats` + `dedup` | `LIMIT 1 BY`; `GROUP BY` with `min((Timestamp, ...))` | one arbitrary row per key is what both texts ask for; the smallest tuple keeps the row consistent without a window function over every row |
 | `patterns body` (Q37) | `replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>')` | the default `simple_pattern` method replaces every run of letters and digits with `<*>` |
 | `parse body '<regex>'` (Q38) | `extractGroups(Body, '<the same regex, groups unnamed>')` | RE2 takes the pattern without group names; the pattern is anchored at the start and ends in `[\s\S]*`, so a whole-string match and a search take the same lines; a line that does not match gives an empty method, and `where method != ''` drops it on both engines |
@@ -183,13 +183,13 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q12 | L1 | Covers QA7 except its timechart command, which no query in the set uses. |
 | Q17 | L12 | Covers QA10 except its table command, which no query in the set uses. |
 | Q25 | QA11 | Changed: head 20 in v1.2; head 10 as revised. |
-| Q25 | QA11 | Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
+| Q25 | QA11 | Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), '%"level":"error"%'), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error" (in the LIKE pattern `log\_level`, the _ escaped so LIKE matches it literally), because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it. |
 | Q26 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
 | Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
 | Q28 | S4 | Changed: row_id removed. |
 | Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. |
 | Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
-| Q36 | QB11 | Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
+| Q36 | QB11 | Changed (D-292): spath input=body without a path adds no LOG_LEVEL field on OpenSearch PPL (HTTP 400), so the text names the path: spath input=body path=LOG_LEVEL output=LOG_LEVEL. Runs before the change sent the source form and did not time it. |
 | Q37 | T1-17 | Changed: mapped to the benchmark schema; the called with userId exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
 | Q38 | T1-18 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; the pattern parses the key=value access lines the generator writes (logtype=ws:access ... method= uri="..." bytes= duration_ms=) instead of the Envoy access-log format of the source, which no generated line has; path is the uri up to its query string; lines the pattern does not match are dropped. |
 | Q39 | QB12 | Changed: head 100 in v1.2; head 10 as revised. |
@@ -227,7 +227,7 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same; the OS-OPT rows run in the ClickHouse direction. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
 | sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate; the row count is min(n, number of matching rows), and the verdict is `error` when the count query fails, as for any_n |
 | any_n | for unsorted `head` (Q0, Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by the scalar fields the query returns, `columns`, D-138: no schema stores a row id); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct; with `window_column`, `window_start` and `window_end` (Q0, D-180), every returned value of that column lies in [start, end) of the execution's window |
-| float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals); two NULLs are equal; one NULL differs |
+| float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals; Q25: 0.0001, for the error rate OpenSearch returns with 5 decimals); two NULLs are equal; one NULL differs |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2%; NULL as for percentile |
@@ -278,8 +278,8 @@ Dashboards for TC-DSH-01 (all panels of a dashboard are sent at once on each ref
 | D-OPS | Q17, Q7, Q11, Q12, Q15 | dashboard p99 <= 2 s |
 | D-APM | Q19, Q21, Q14, Q7, Q20 | dashboard p99 <= 2 s |
 
-Alert templates for TC-ALR-01: Q17, Q26, Q15 (window only) and Q7, Q14 (one rule per service). Q25 is unsupported on OS-OPT
-as written and is listed in TC-CAP-01 instead (D-47).
+Alert templates for TC-ALR-01: Q17, Q26, Q25, Q15 (window only) and Q7, Q14 (one rule per service). Q25 runs in the
+templates since D-292; before, OS-OPT refused its text as written and it was listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
 the rotation rule, the same sequence on both engines. Each request moves its window with its per-query sequence number,

@@ -4,7 +4,8 @@
 # D-104: the mixes, dashboards and alert templates name queries of the unified query set. Each source query of the
 # earlier mixes is replaced by the query that runs it or covers it (catalog `source` and `covers`), and the weights
 # of sources that land on the same query are added; a source no query covers (QB6, QB13) is dropped, so M-Q's weights
-# sum to 95.714. Queries one engine cannot run (Q25, Q36) stay listed and are dropped at load, as before.
+# sum to 95.714. A query marked `unsupported` in the catalog is dropped at load (D-47); since D-292 none is, so Q25
+# and Q36 run in M-Q and Q25 in the TC-ALR-01 templates with the weights below.
 schema: obench-catalog-mixes/1
 mixes:
   M-SRE:
