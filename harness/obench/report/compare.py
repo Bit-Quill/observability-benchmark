@@ -384,6 +384,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
         "failures": failures(doc), "warmups": warmups(doc), "stack_hw": stack_hw(doc), "setup": setup(doc),
         "timed": timed(doc), "cluster_settings": cluster_settings(doc), "shard_placement": shard_placement(doc),
+        "benchmark_settings": benchmark_settings(doc),                                              # D-280
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -477,8 +478,55 @@ def attempts(doc) -> list:
     return out
 
 
+def _n(c, one, many):
+    return "{:,} {}".format(c, one if c == 1 else many)
+
+
+def load_errors_text(le) -> str | None:
+    """D-283: one line of a load's errors, from the round's load-errors record in the merged report
+    (tests.per_test["TC-ING-01"][system]["load_errors"][round], obench.loaderrors.summarize): per target every group
+    with its count and what became of it ("spans: 1 bulk re-sent after HTTP 502, accepted"); None when the load had
+    none (or the report has no such record)."""
+    parts = []
+    for tgt, v in sorted(_dict(_dict(le).get("targets")).items()):
+        m = re.match(r"^obench-([a-z]+)-", str(tgt))
+        gs = []
+        for g in _dict(v).get("groups") or []:
+            g = _dict(g)
+            c = int(_num(g.get("count")) or 0)
+            if not c:
+                continue
+            st, typ, kind = str(g.get("status")), str(g.get("type") or "-"), g.get("kind")
+            http = st.isdigit()
+            what = _n(c, *{"item": ("item", "items"), "insert": ("insert", "inserts")}.get(kind, ("bulk", "bulks")))
+            if kind == "item":
+                head = "%s at status %s%s" % (what, st, "" if typ == "-" else " " + typ)
+            else:
+                head = "%s %s" % (what, ("answered HTTP " + st) if http else ("got " + st if st.startswith("no ")
+                                                                                 else st))
+            rs, acc = int(_num(g.get("resent")) or 0), g.get("accepted_after_resend")
+            un, ns = int(_num(g.get("unresolved")) or 0), int(_num(g.get("not_stored")) or 0)
+            if kind != "item" and rs == c and acc == c:
+                gs.append("%s re-sent after %s, %s" % (what, ("HTTP " + st) if http else st,
+                                                       "accepted" if c == 1 else "all accepted"))
+                continue
+            how = []
+            if rs:
+                how.append("%s re-sent%s" % ("{:,}".format(rs), "" if acc is None else " ({:,} accepted after the "
+                                             "re-send)".format(int(_num(acc) or 0))))
+            if un:
+                how.append("{:,} unresolved".format(un))
+            if ns:
+                how.append("{:,} not stored".format(ns))
+            gs.append(head + (": %s" % ", ".join(how) if how else ""))
+        if gs:
+            parts.append("%s: %s" % (m.group(1) if m else tgt, "; ".join(gs)))
+    return "; ".join(parts) or None
+
+
 def ingest(doc) -> list:
-    """TC-ING-01 per round and system: rows, seconds, rows/s, and per target the time to queryable and to settled."""
+    """TC-ING-01 per round and system: rows, seconds, rows/s, per target the time to queryable and to settled, and the
+    load's errors (D-283)."""
     pt = _pt(doc, "TC-ING-01")
     out = {}
     for s in ("os", "ch"):
@@ -489,6 +537,7 @@ def ingest(doc) -> list:
             tk = _dict(tim.get(k))
             out.setdefault(k, {"round": int(k) if str(k).isdigit() else k, "os": None, "ch": None})[s] = {
                 "rows": _num(v.get("rows")), "seconds": _num(v.get("seconds")), "rows_per_s": _num(v.get("rows_per_s")),
+                "load_errors": load_errors_text(_dict(d.get("load_errors")).get(k)),
                 "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
                                 "settled_s": _num((x or {}).get("time_to_settled_s")),
                                 "note": (x or {}).get("note") or None,          # D-214: "not settled after N s"
@@ -650,17 +699,70 @@ def shard_placement(doc) -> str:
     return rec.get("line") if isinstance(rec.get("line"), str) else "not recorded"
 
 
+# D-280: the content opensearch/cluster-settings.json had while the repository held it (D-133; removed by D-270), by
+# its sha256 (the one version, `git log -- schemas/opensearch/cluster-settings.json`): a run whose versions.lock.json
+# names this hash set these settings at prepare, and G-14 checked them
+PIN_FILE = "opensearch/cluster-settings.json"
+PIN_FILES = {"9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896":
+             {"persistent": {"search.concurrent.max_slice_count": 8}}}
+BY_BENCHMARK = "set by the benchmark, D-133"
+
+
+def benchmark_settings(doc) -> dict:
+    """D-280: the OpenSearch cluster settings the benchmark itself set on the campaign's domain, from the schema files
+    its runs recorded (systems.schemas.schema_files, from versions.lock.json, D-125): a tree that held
+    opensearch/cluster-settings.json set that file's settings at prepare and G-14 checked them (D-133); a tree without
+    it set none (D-270). {"recorded", "set": {key: {"value", "source"}} ({} for none, None when the file's content is
+    not known), "text"}."""
+    sf = _dict(_dict(_dict(doc.get("systems")).get("schemas")).get("schema_files"))
+    if not sf:
+        return {"recorded": False, "set": None, "text": "not recorded (the report names no schema file)"}
+    h = sf.get(PIN_FILE)
+    if not h:
+        return {"recorded": True, "set": {}, "text": "none (its code tree has no cluster-settings file, D-270)"}
+    body = PIN_FILES.get(str(h))
+    if body is None:
+        return {"recorded": True, "set": None, "text": "the settings of %s (sha256 %s) at prepare, checked by G-14 "
+                "(D-133); their values are not known to this code" % (PIN_FILE, str(h)[:16])}
+    st = {k: {"value": v, "source": sec} for sec in sorted(body) for k, v in sorted(_dict(body[sec]).items())}
+    from .clustersettings import value_text
+    return {"recorded": True, "set": st, "text": "%s at prepare, checked by G-14 (%s, sha256 %s, D-133)" % (
+        ", ".join("%s: %s (%s)" % (k, value_text(v["value"]), v["source"]) for k, v in st.items()), PIN_FILE,
+        str(h)[:16])}
+
+
+def cluster_settings_cell(r: dict, key: str) -> tuple:
+    """D-280: (text, reading) of one campaign's value of a tracked cluster setting: G-14's reading (D-271) as
+    clustersettings.cell gives it; for a campaign without that reading, the value the benchmark set at prepare
+    (benchmark_settings), named as such; else "not recorded". `reading` is the value and source alone (None when not
+    recorded), the part two campaigns are compared on."""
+    from .clustersettings import NOT_RECORDED, cell, value_text
+    c = cell(r.get("cluster_settings"), key)
+    if c != NOT_RECORDED:
+        return c, c
+    b = _dict(_dict(_dict(r.get("benchmark_settings")).get("set")).get(key))
+    if b:
+        v = "%s (%s)" % (value_text(b.get("value")), b.get("source"))
+        return "%s (%s, %s)" % (value_text(b.get("value")), b.get("source"), BY_BENCHMARK), v
+    return c, None
+
+
 def cluster_settings_diff(runs: list) -> list:
-    """D-271: one row per tracked key whose reading differs between the campaigns, and the ALWAYS keys; each reading
-    as clustersettings.cell gives it ("value (source)", "absent in this build", "not recorded")."""
-    from .clustersettings import ALWAYS, cell
-    keys = sorted({k for r in runs for k in _dict(_dict(r.get("cluster_settings")).get("settings"))} - set(ALWAYS))
+    """D-271, D-280: one row per tracked key whose reading is not the same text on every campaign, and the ALWAYS
+    keys; each value as cluster_settings_cell gives it. `known`: the campaigns with a value; `differs`: at least two
+    campaigns have one and they are not all the same; `one_only`: only one campaign has a value (nothing to compare
+    it with)."""
+    from .clustersettings import ALWAYS
+    keys = sorted(({k for r in runs for k in _dict(_dict(r.get("cluster_settings")).get("settings"))} |
+                   {k for r in runs for k in _dict(_dict(r.get("benchmark_settings")).get("set"))}) - set(ALWAYS))
     out = []
     for k in list(ALWAYS) + keys:
-        vals = [cell(r.get("cluster_settings"), k) for r in runs]
-        differs = len(set(vals)) > 1
-        if differs or k in ALWAYS:
-            out.append({"key": k, "values": vals, "differs": differs})
+        cs = [cluster_settings_cell(r, k) for r in runs]
+        vals, known = [c[0] for c in cs], [c[1] for c in cs if c[1] is not None]
+        if len(set(vals)) > 1 or k in ALWAYS:
+            out.append({"key": k, "values": vals, "known": len(known),
+                        "differs": len(known) > 1 and len(set(known)) > 1,
+                        "one_only": len(known) == 1 and len(runs) > 1})
     return out
 
 
@@ -720,18 +822,42 @@ def fail_short(f: dict) -> str:
 SHAPES = ("circle", "tri", "sq", "dia", "trid", "plus")      # with the colours --f0..--f5 of the view (Okabe-Ito)
 
 
+SHORT_ENV = {"staging": "stg"}
+
+
+def where(r: dict) -> tuple:
+    """D-284: (long, short) of which domain a campaign ran on, from its records: our own (a domain of the benchmark's
+    account, deployed by its stack) or not (the identity block, else the hardware record: flavour.external), and the
+    environment of the service its endpoint is on (setup.endpoint_kind, from the endpoint's host name): an external
+    domain on a named environment is called by that name ("staging")."""
+    m = re.match(r"^a (\S+) environment of the service", str(_dict(r.get("setup")).get("endpoint_kind") or ""))
+    env = m.group(1) if m else None
+    if r["flavour"]["external"]:
+        return (env, SHORT_ENV.get(env, env)) if env else ("external domain", "ext")
+    return ("own domain, %s" % env, "own " + SHORT_ENV.get(env, env)) if env else ("own domain", "own")
+
+
+def build_of(r: dict) -> str | None:
+    """The build date the campaign's first round read from its domain (GET /, recorded from D-271 on), as a day."""
+    d = _dict((r.get("identity") or [None])[0]).get("os_build_date")
+    return str(d)[:10] if d else None
+
+
 def run_labels(runs: list) -> list:
-    """(long, short) labels per campaign from its flavour: the OpenSearch version, then only what tells campaigns of
-    the same version apart (dedicated cluster managers, our domain or external, region, AZ IDs, the campaign name)."""
+    """(long, short) labels per campaign: the OpenSearch version and which domain it is (D-284: own domain, or the
+    service environment of an external one, `where`), then only what tells campaigns of the same version and domain
+    apart (dedicated cluster managers, region, AZ IDs, the campaign name); the long label also names the build date of
+    a campaign whose same-version campaigns do not all record that same build. The short labels differ right after the
+    version ("3.9 own", "3.9 stg", "3.9 stg mgr")."""
     fl = [r["flavour"] for r in runs]
     att = [lambda f: ("dedicated managers" if f["dedicated_managers"] else "no dedicated managers",
-                      "mgr" if f["dedicated_managers"] else "no mgr"),
-           lambda f: ("external domain" if f["external"] else "our domain", "ext" if f["external"] else "own"),
+                      "mgr" if f["dedicated_managers"] else ""),
            lambda f: (f["region"], f["region"]),
            lambda f: ("/".join(f["az_ids"]) or "n/a", "/".join(f["az_ids"]) or "n/a")]
     ver = [re.sub(r"^(\d+\.\d+)\.0$", r"\1", f["os_version"]) for f in fl]     # 3.9.0 -> 3.9
-    lng = ["OS %s" % v for v in ver]
-    sht = list(ver)
+    wh = [where(r) for r in runs]
+    lng = ["OS %s %s" % (v, w[0]) for v, w in zip(ver, wh)]
+    sht = ["%s %s" % (v, w[1]) for v, w in zip(ver, wh)]
     for a in att + [None]:
         groups = {}
         for i, s in enumerate(sht):
@@ -745,13 +871,18 @@ def run_labels(runs: list) -> list:
                 continue
             for i, v in zip(g, vals):
                 lng[i] += ", " + v[0]
-                sht[i] += " " + v[1]
+                sht[i] += (" " + v[1]) if v[1] else ""
     seen = {}
     for i, s in enumerate(sht):                     # still the same (the same campaign twice): number them
         seen[s] = seen.get(s, 0) + 1
         if seen[s] > 1:
             sht[i] += " (%d)" % seen[s]
             lng[i] += " (%d)" % seen[s]
+    bd = [build_of(r) for r in runs]
+    for i, v in enumerate(ver):
+        same = {bd[j] for j in range(len(runs)) if ver[j] == v}
+        if bd[i] and len(same) > 1:
+            lng[i] += ", build %s" % bd[i]
     return list(zip(lng, sht))
 
 

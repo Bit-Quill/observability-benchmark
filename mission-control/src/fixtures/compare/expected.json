@@ -475,6 +475,8 @@
     {
      "differs": true,
      "key": "search.concurrent.max_slice_count",
+     "known": 3,
+     "one_only": false,
      "values": [
       "8 (persistent)",
       "8 (persistent)",
@@ -484,6 +486,8 @@
     {
      "differs": true,
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "1048576 (default)",
@@ -491,8 +495,10 @@
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "analytics.query.distributed_engine",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "true (persistent)",
@@ -502,6 +508,8 @@
     {
      "differs": true,
      "key": "analytics.query.distributed.window_topn",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "absent in this build",
@@ -509,8 +517,10 @@
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "cluster.ignore_dot_indexes",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "true (persistent)",
@@ -520,6 +530,8 @@
     {
      "differs": true,
      "key": "dsl.query_executor.example.enabled",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "absent in this build",
@@ -527,8 +539,10 @@
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "plugins.intelligence.enabled",
+     "known": 2,
+     "one_only": false,
      "values": [
       "not recorded",
       "false (default)",
@@ -2309,6 +2323,16 @@
     {
      "accounted": 7,
      "attempts": [],
+     "benchmark_settings": {
+      "recorded": true,
+      "set": {
+       "search.concurrent.max_slice_count": {
+        "source": "persistent",
+        "value": 8
+       }
+      },
+      "text": "search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14 (opensearch/cluster-settings.json, sha256 9203d5d71691f3bb, D-133)"
+     },
      "cal": [
       {
        "ch": {
@@ -2528,6 +2552,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 1452811.5,
         "seconds": 137.723,
@@ -2553,6 +2578,7 @@
         }
        },
        "os": {
+        "load_errors": "spans: 1 bulk re-sent after HTTP 502, accepted",
         "rows": 200085620,
         "rows_per_s": 713556.36,
         "seconds": 280.406,
@@ -2581,6 +2607,7 @@
       },
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 1452811.5,
         "seconds": 137.723,
@@ -2606,6 +2633,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 713556.36,
         "seconds": 280.406,
@@ -2633,7 +2661,7 @@
        "round": 2
       }
      ],
-     "label": "OS 3.7",
+     "label": "OS 3.7 own domain",
      "load": {
       "ch": 1452811.5,
       "os": 713556.36
@@ -2707,7 +2735,7 @@
      },
      "shape": "circle",
      "shard_placement": "not recorded",
-     "short": "3.7",
+     "short": "3.7 own",
      "stack_hw": {
       "ch": null,
       "clients": null
@@ -2772,6 +2800,11 @@
     {
      "accounted": 7,
      "attempts": [],
+     "benchmark_settings": {
+      "recorded": true,
+      "set": {},
+      "text": "none (its code tree has no cluster-settings file, D-270)"
+     },
      "cal": [
       {
        "ch": {
@@ -2956,6 +2989,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 1513345.3125,
         "seconds": 132.214,
@@ -2981,6 +3015,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 356778.18,
         "seconds": 560.812,
@@ -3008,7 +3043,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, no dedicated managers",
+     "label": "OS 3.9 test, no dedicated managers, build 2026-01-01",
      "load": {
       "ch": 1513345.3125,
       "os": 356778.18
@@ -3079,7 +3114,7 @@
      },
      "shape": "tri",
      "shard_placement": "not recorded",
-     "short": "3.9 no mgr",
+     "short": "3.9 test",
      "stack_hw": {
       "ch": null,
       "clients": null
@@ -3150,6 +3185,11 @@
        "start": "2026-01-02T02:32:35Z"
       }
      ],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -3384,6 +3424,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 1424325.0,
         "seconds": 140.478,
@@ -3409,6 +3450,7 @@
         }
        },
        "os": {
+        "load_errors": "logs: 12 items at status 500 i_o_exception: 12 re-sent (10 accepted after the re-send), 2 unresolved; 2 bulks got no response (connection closed): 2 unresolved",
         "rows": 200085620,
         "rows_per_s": 321100.362,
         "seconds": 623.125,
@@ -3436,7 +3478,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9, dedicated managers",
+     "label": "OS 3.9 test, dedicated managers, build 2026-01-02",
      "load": {
       "ch": 1424325.0,
       "os": 321100.362
@@ -3528,7 +3570,7 @@
      },
      "shape": "sq",
      "shard_placement": "logs 2/2/2, spans 2/2/2, balanced; total_shards_per_node not set",
-     "short": "3.9 mgr",
+     "short": "3.9 test mgr",
      "stack_hw": {
       "ch": null,
       "clients": null
@@ -3604,7 +3646,7 @@
      "p99": 103.81792156959227
     }
    ],
-   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions failed in TC-SER-01 on OS 3.9, dedicated managers and in TC-SER-02 on OS 3.9, dedicated managers (HTTP 503, timeouts)",
+   "takeaway": "On tier S, OS 3.9 test, no dedicated managers, build 2026-01-01 is 2.1\u00d7 faster than OS 3.7 own domain (no interval: a report built before D-199); OS 3.9 test, dedicated managers, build 2026-01-02 is 2.3\u00d7 faster than OS 3.7 own domain; OS 3.9 test, dedicated managers, build 2026-01-02 is 11% faster than OS 3.9 test, no dedicated managers, build 2026-01-01 (no interval: a report built before D-199); timed executions failed in TC-SER-01 on OS 3.9 test, dedicated managers, build 2026-01-02 and in TC-SER-02 on OS 3.9 test, dedicated managers, build 2026-01-02 (HTTP 503, timeouts)",
    "tier": "S",
    "unscored": {},
    "view_pairs": [
@@ -3922,64 +3964,80 @@
    "ch_spread_max": 1.010106837113783,
    "cluster_settings_diff": [
     {
-     "differs": true,
+     "differs": false,
      "key": "search.concurrent.max_slice_count",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "8 (persistent)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "1048576 (default)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "analytics.query.distributed_engine",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "true (persistent)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "analytics.shard_bucket_oversampling_factor",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "1.5 (default)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "cluster.ignore_dot_indexes",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "true (persistent)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "plugins.intelligence.enabled",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "false (default)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "plugins.ppl.join.subsearch_maxout",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "50000 (default)"
      ]
     },
     {
-     "differs": true,
+     "differs": false,
      "key": "plugins.query.size_limit",
+     "known": 1,
+     "one_only": true,
      "values": [
       "not recorded",
       "10000 (default)"
@@ -4563,6 +4621,11 @@
     {
      "accounted": 7,
      "attempts": [],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [],
      "checked": null,
      "cluster_settings": null,
@@ -4657,7 +4720,7 @@
       }
      ],
      "ingest": [],
-     "label": "OS 3.7",
+     "label": "OS 3.7 own domain",
      "load": {
       "ch": 1452811.5,
       "os": 891945.45
@@ -4714,7 +4777,7 @@
      },
      "shape": "circle",
      "shard_placement": "not recorded",
-     "short": "3.7",
+     "short": "3.7 own",
      "stack_hw": {
       "ch": null,
       "clients": null
@@ -4742,6 +4805,11 @@
     {
      "accounted": 7,
      "attempts": [],
+     "benchmark_settings": {
+      "recorded": false,
+      "set": null,
+      "text": "not recorded (the report names no schema file)"
+     },
      "cal": [
       {
        "ch": {
@@ -4926,6 +4994,7 @@
      "ingest": [
       {
        "ch": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 1467486.3636363638,
         "seconds": 136.346,
@@ -4951,6 +5020,7 @@
         }
        },
        "os": {
+        "load_errors": null,
         "rows": 200085620,
         "rows_per_s": 428133.816,
         "seconds": 467.344,
@@ -4978,7 +5048,7 @@
        "round": 1
       }
      ],
-     "label": "OS 3.9",
+     "label": "OS 3.9 test",
      "load": {
       "ch": 1467486.3636363638,
       "os": 428133.816
@@ -5049,7 +5119,7 @@
      },
      "shape": "tri",
      "shard_placement": "not recorded",
-     "short": "3.9",
+     "short": "3.9 test",
      "stack_hw": {
       "ch": null,
       "clients": null
@@ -5117,7 +5187,7 @@
      "p99": 155.88956374534413
     }
    ],
-   "takeaway": "On tier M, OS 3.9 is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199)",
+   "takeaway": "On tier M, OS 3.9 test is 2.1\u00d7 faster than OS 3.7 own domain (no interval: a report built before D-199)",
    "tier": "M",
    "unscored": {},
    "view_pairs": [

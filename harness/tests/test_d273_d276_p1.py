@@ -310,7 +310,7 @@ def test_the_identity_takes_g01_then_the_deploy_then_the_capture(tmp_path):
     (ing / "os-indices.json").write_text(json.dumps({"domain": dict(osinfo._domain(DS), engine_mode=None,
                                                                      use_case=None)}))
     i = osident.identity(str(run), {"os": o})
-    assert i["domain_config_source"] == osident.SRC_CFG_LOAD and "engine mode n/a" in i["domain_config"]
+    assert i["domain_config_source"] == osident.SRC_CFG_LOAD and "engine mode not recorded" in i["domain_config"]
     i = osident.identity(str(run), {"os": dict(o, domain_config=osinfo.domain_config(DS))})
     assert (i["domain_config"], i["domain_config_source"]) == (TEXT, osident.SRC_CFG_DEPLOY)
     (run / "compat" / "g01.json").write_text(json.dumps({"os_identity": {"config": osinfo.domain_config(DS)}}))

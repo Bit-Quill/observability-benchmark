@@ -197,7 +197,9 @@ def test_the_tables(tmp_path, monkeypatch):
     new = cs.run_record(_record(tmp_path / "a", monkeypatch, "B"))
     old = cs.run_record(_old_record(tmp_path / "old"))
     h = cs.html({"run-old": old, "run-new": new})
-    assert "OpenSearch cluster settings" in h and "sets none of these settings (D-270)" in h
+    # D-280: a page with a run before D-271 does not say that the benchmark set none
+    assert "OpenSearch cluster settings" in h and "From D-270 on the benchmark sets none of these settings" in h
+    assert "The benchmark sets none of these settings (D-270)" in cs.html({"run-new": new})
     assert "not recorded" in h and "run-old recorded only the four settings" in h
     assert '<tr class="bad"><td style="overflow-wrap:anywhere"><code>analytics.query.distributed.qtf.min_saved_bytes</code>' in h
     assert "0 (persistent)" in h and "highlighted row differs between the rounds (" in h
@@ -249,7 +251,10 @@ def test_comparison_rows(tmp_path, monkeypatch):
         "1048576 (default)", "0 (persistent)", "1048576 (default)", "not recorded"]
     assert rows["dsl.query_executor.calcite.enabled"]["values"][:3] == [cs.ABSENT, cs.ABSENT, "true (default)"]
     assert rows["plugins.intelligence.enabled"]["differs"] and rows["cluster.ignore_dot_indexes"]["differs"]
-    assert "plugins.query.size_limit" not in rows or rows["plugins.query.size_limit"]["differs"]
+    # D-280: a row is listed when its texts differ; "differs" only where two campaigns have values that differ
+    assert all(len(set(x["values"])) > 1 for k, x in rows.items() if k not in cs.ALWAYS)
+    assert all(x["differs"] == (x["known"] > 1 and len({v for v in x["values"] if v != cs.NOT_RECORDED}) > 1)
+               for x in rows.values())
     same = compare.cluster_settings_diff(runs[:1] + runs[:1])
     assert [x["key"] for x in same] == list(cs.ALWAYS) and not any(x["differs"] for x in same)
 
