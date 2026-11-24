@@ -246,8 +246,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-292 the Q25 and Q36 texts, notes and query lists, the TC-SER-01 and TC-ALR-01 descriptions, the D-47 note and the
 # D-292 and D-180 entries (before it: 339e052af8d0... and 7091d860f4c2..., D-273..D-276); then the escaped _ of
 # log\_level in Q25's PPL and its notes (before it: 82bb96dd06c9... and b79709a467b2...)
-PRE_D179 = {"clean": "181ae82ca0fea13ea3db5ac1b417154d91929a7c4c751847d61d41715b74bb83",   # D-292, escaped _
-            "invalid-without-records": "d518d0a3bb5c6823e4dffb5c53628a1285cdab648a0a9cf229d2d200c8d8f407"}
+# D-293 the Q30 and Q32 ClickHouse texts, answer rules, source and text-change notes, the G-19 and D-88 texts that name
+# them and the D-293 entry (before it: 181ae82ca0fe... and d518d0a3bb5c..., D-292)
+PRE_D179 = {"clean": "1afeea1fd681d4e76fbe12ec1159fea2e426f01de03415b0e3e7483fbba5355a",   # D-293
+            "invalid-without-records": "f13009c8712bcf35e59c094e4da238d193a2e738cffadae348915933f46053fa"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
