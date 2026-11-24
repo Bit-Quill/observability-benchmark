@@ -31,6 +31,10 @@ INTRO = ("The benchmark sets none of these settings (D-270): they are the domain
          "every OpenSearch unit (<code>GET _cluster/settings?include_defaults&amp;flat_settings</code>), each with its "
          "source: <code>default</code> (the build's own default), <code>persistent</code> or <code>transient</code> "
          "(set on the domain, by its owner or by an earlier run; the harness never resets a setting).")
+# D-280: a page with a run before D-271 (whose tree may predate D-270) does not say that the benchmark set none
+INTRO_OLD = INTRO.replace("The benchmark sets none of these settings (D-270): they are",
+                          "From D-270 on the benchmark sets none of these settings, and a run before it can have set "
+                          "one (see below); otherwise they are")
 
 
 def _rj(p):
@@ -194,5 +198,6 @@ def html(recs: dict, concise: bool = False, title: str = "<h3>OpenSearch cluster
         notes.insert(0, "Shown: %s, and every key whose source is not <code>default</code>; the full table is in the "
                         "full report." % ", ".join("<code>%s</code>" % k for k in ALWAYS))
     # the setting name and the round id may break anywhere on a narrow screen; a reading stays on one line
-    return (title + '<p class="note">%s</p>' % INTRO + '<table><tr><th>setting</th>%s</tr>%s</table>' % (
+    intro = INTRO_OLD if old else INTRO
+    return (title + '<p class="note">%s</p>' % intro + '<table><tr><th>setting</th>%s</tr>%s</table>' % (
         head, "".join(rows)) + "".join('<p class="note">%s</p>' % n for n in notes))

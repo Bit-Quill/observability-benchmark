@@ -341,11 +341,30 @@ def _iso_s(t) -> str | None:
         return None
 
 
+# D-282: a bulk the client got no HTTP answer to, by what its error says: the D-278 wording, else the exception
+NO_ANSWER = ((r"answered no response \(connection closed\)|RemoteDisconnected|closed connection without response|"
+              r"Connection aborted", "got no response (connection closed)"),
+             (r"answered not sent \(connection failed\)|Failed to establish a new connection|NewConnectionError|"
+              r"ConnectTimeout", "were not sent (connection failed)"))
+OTHER_CLIENT = "another client of this load could not be resolved"       # D-195: the coordinator's abort
+
+
+def no_answer_text(x: dict) -> str:
+    """D-282: how a bulk without an HTTP answer ended, in plain words, from its file record (worker.json)."""
+    t = "%s %s" % (x.get("error") or "", x.get("reason") or "")
+    for pat, text in NO_ANSWER:
+        if re.search(pat, t):
+            return text
+    return "got no response"
+
+
 def load_summary(clients: dict, le: dict) -> dict | None:
     """D-216: what a stopped load did, from its clients' worker.json and its load-errors.json: per client its
     target, files, the files whose bulks answered HTTP 200 with items inside at status 5xx (with the item counts
-    per error type and the window they came in), the files it then stopped (partly loaded: some bulks
-    acknowledged; never sent: none), the rows acknowledged item by item (D-264) and when its loader ended."""
+    per error type and the window they came in), the files whose bulk got no HTTP answer (D-282, with what the
+    client's error says), the files it then stopped (partly loaded: some bulks acknowledged; never sent: none) and
+    whether another client's stop aborted them (D-195), the rows acknowledged item by item (D-264) and when its loader
+    ended; the first failed request and the last recorded error (an item error, else any failed request)."""
     if not clients:
         return None
     out = []
@@ -364,8 +383,16 @@ def load_summary(clients: dict, le: dict) -> dict | None:
                 kinds.setdefault(k, {"status": int(m.group(1)), "type": m.group(2), "files": 0, "items": 0})
                 kinds[k]["files"] += 1
                 kinds[k]["items"] += int(x.get("docs") or 0)
+        noans = {}
+        for x in failed:
+            if not (isinstance(x.get("status"), int) and x["status"] > 0):
+                k = no_answer_text(x)
+                noans[k] = noans.get(k, 0) + 1
         out.append({"client": c, "targets": tg, "files": int(w.get("files") or len(pf)), "failed_files": len(failed),
-                    "http": sorted({int(x["status"]) for x in failed if isinstance(x.get("status"), int)}),
+                    "http": sorted({int(x["status"]) for x in failed if isinstance(x.get("status"), int)
+                                    and x["status"] > 0}),
+                    "no_answer": [{"text": k, "files": v} for k, v in sorted(noans.items())],
+                    "aborted_by_other": sum(1 for x in aborted if OTHER_CLIENT in str(x.get("error") or "")),
                     "item_errors": sorted(kinds.values(), key=lambda v: -v["items"]),
                     "partly_loaded": sum(1 for x in aborted if int(x.get("bulk") or 0) > 0),
                     "never_sent": sum(1 for x in aborted if not int(x.get("bulk") or 0)),
@@ -376,33 +403,60 @@ def load_summary(clients: dict, le: dict) -> dict | None:
            if g.get("kind") == "item"]
     starts = sorted(str(r.get("started_utc")) for r in reqs if r.get("started_utc"))
     lasts = sorted(str(g.get("last")) for g in grp if g.get("last"))
+    alls = sorted(str(g.get("last")) for t in ((le or {}).get("targets") or {}).values()
+                  for g in (t or {}).get("groups") or [] if g.get("last"))
     return {"clients": out, "first_request": starts[0][:19] + "Z" if starts else None,
             "last_item_error": lasts[-1][:19] + "Z" if lasts else None,
+            "last_error": alls[-1][:19] + "Z" if alls else None,
             "items": {g.get("type"): int(g.get("count") or 0) for g in grp}}
 
 
 def load_text(u: str, at: str | None, ls: dict) -> str:
-    """D-216: one sentence of a stopped load, in plain words: HTTP 200 bulks with items at status 5xx inside."""
+    """D-216: one sentence of a stopped load, in plain words: HTTP 200 bulks with items at status 5xx inside; D-282:
+    bulks that got no HTTP answer as such (never "HTTP 0"), the end of the window as the last recorded error, and a
+    client whose loader another client's stop aborted (D-195) as aborted, with its acknowledged rows."""
     parts = []
     for c in ls["clients"]:
         tg = "/".join(c["targets"]) or "?"
-        if c["failed_files"]:
+        acked = (", with {:,} {} rows acknowledged across {} files".format(c["acked"]["rows"], tg, c["acked"]["files"])
+                 if c.get("acked") else "")
+        na = c.get("no_answer") or []
+        if c["failed_files"] and c["item_errors"] or (c["failed_files"] and not na):
             it = c["item_errors"]
             if ls.get("items") and len(ls["clients"]) and sum(1 for z in ls["clients"] if z["failed_files"]) == 1:
                 st = sorted({k["status"] for k in it}) or [500]   # the item counts of load-errors.json, by type
                 it = [{"status": st[0], "type": t, "items": v} for t, v in sorted(ls["items"].items(), key=lambda kv: kv[1])]
             n = sum(k["items"] for k in it)
+            if not it:              # D-282: whole bulks answered with an error status, no item inside
+                parts.append("between %s and %s, bulk requests of client %s (%s) answered HTTP %s in %d of its %d %s "
+                             "files; the client then stopped its other %d files: %d partly loaded and %d never "
+                             "sent%s" % (
+                                 ls.get("first_request") or "?", ls.get("last_error") or "?", c["client"], tg,
+                                 "/".join(str(h) for h in c["http"]) or "?", c["failed_files"], c["files"], tg,
+                                 c["partly_loaded"] + c["never_sent"], c["partly_loaded"], c["never_sent"], acked))
+                continue
             parts.append("between %s and %s, bulk requests of client %s (%s) answered HTTP %s with %s items inside them "
-                         "at status %s (%s) in %d of its %d %s files; the client then stopped its other %d files: %d "
+                         "at status %s (%s) in %d of its %d %s files%s; the client then stopped its other %d files: %d "
                          "partly loaded and %d never sent%s" % (
                              ls.get("first_request") or "?", ls.get("last_item_error") or "?", c["client"], tg,
                              "/".join(str(h) for h in c["http"]) or "?", "{:,}".format(n),
                              "/".join(sorted({str(k["status"]) for k in it})),
-                             ", ".join("{:,} {}".format(k["items"], k["type"]) for k in it), c["failed_files"],
-                             c["files"], tg, c["partly_loaded"] + c["never_sent"], c["partly_loaded"],
-                             c["never_sent"],
-                             ", with {:,} {} rows acknowledged across {} files".format(
-                                 c["acked"]["rows"], tg, c["acked"]["files"]) if c.get("acked") else ""))
+                             ", ".join("{:,} {}".format(k["items"], k["type"]) for k in it),
+                             c["failed_files"] - sum(x["files"] for x in na), c["files"], tg,
+                             "".join(" and %s in %d" % (x["text"], x["files"]) for x in na),
+                             c["partly_loaded"] + c["never_sent"], c["partly_loaded"], c["never_sent"], acked))
+        elif c["failed_files"]:     # D-282: every failed bulk got no HTTP answer
+            parts.append("between %s and %s, bulk requests of client %s (%s) %s in %d of its %d %s files; the client "
+                         "then stopped its other %d files: %d partly loaded and %d never sent%s" % (
+                             ls.get("first_request") or "?", ls.get("last_error") or "?", c["client"], tg,
+                             " and ".join("%s%s" % (x["text"], "" if len(na) == 1 else " in %d" % x["files"])
+                                          for x in na), c["failed_files"], c["files"], tg,
+                             c["partly_loaded"] + c["never_sent"], c["partly_loaded"], c["never_sent"], acked))
+        elif c.get("aborted_by_other"):     # D-195: stopped because another client's outcome could not be resolved
+            parts.append("client %s's loader (%s, %d files) was aborted because another client of this load could not "
+                         "be resolved exactly (D-195): %d files stopped, %d partly loaded and %d never sent%s; it "
+                         "ended at %s" % (c["client"], tg, c["files"], c["partly_loaded"] + c["never_sent"],
+                                    c["partly_loaded"], c["never_sent"], acked, c["ended"] or "?"))
         else:
             parts.append("client %s's loader (%s, %d files) finished at %s" % (c["client"], tg, c["files"],
                                                                                c["ended"] or "?"))

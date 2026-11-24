@@ -51,15 +51,16 @@ def domain_config(ds: dict) -> dict:
 
 def config_text(c: dict) -> str:
     """D-275: one line of the configuration fields: ARN, engine, mode and use case, service software, nodes,
-    storage, encryption, HTTPS and TLS policy, automatic software update; a field the record lacks reads n/a."""
+    storage, encryption, HTTPS and TLS policy, automatic software update; a field the record lacks reads n/a, the
+    engine mode and use case "not recorded" (D-281: they apply to every domain, so n/a would misread)."""
     def yn(v):
         return "n/a" if v is None else "on" if v else "off"
     dn, m, e = c.get("data_nodes") or {}, c.get("masters") or None, c.get("ebs") or {}
     return ("%s; %s, engine mode %s, use case %s, service software %s; %s x %s data nodes, %s, zone awareness %s; "
             "%s %s GiB / %s IOPS / %s MiB/s per data node; node-to-node encryption %s, encryption at rest %s, "
             "HTTPS enforced %s, TLS policy %s; automatic software update %s" % (
-                c.get("arn") or "ARN n/a", c.get("engine_version") or "n/a", c.get("engine_mode") or "n/a",
-                c.get("use_case") or "n/a", c.get("service_software") or "n/a", dn.get("count"),
+                c.get("arn") or "ARN n/a", c.get("engine_version") or "n/a", c.get("engine_mode") or "not recorded",
+                c.get("use_case") or "not recorded", c.get("service_software") or "n/a", dn.get("count"),
                 dn.get("instance_type"), ("%s x %s dedicated cluster managers" % (m.get("count"), m.get("instance_type"))
                                           if m else "no dedicated cluster managers"), yn(c.get("zone_awareness")),
                 e.get("type") or "n/a", e.get("gb"), e.get("iops"), e.get("throughput"),

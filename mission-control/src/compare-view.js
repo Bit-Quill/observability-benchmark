@@ -172,6 +172,13 @@ function prep(t) {
 }
 
 // ------------------------------------------------------------------ 1 Result
+// D-283: every load error of the campaign's loads, per round and system, as its merged report recorded them
+function loadErr(r, P) {
+  const one = (r.ingest || []).length > 1;
+  return (r.ingest || []).flatMap((g) => [["os", "OS"], ["ch", P.cs]].filter(([s]) => (g[s] || {}).load_errors)
+    .map(([s, lab]) => `${one ? `r${g.round} ` : ""}${lab} ${g[s].load_errors}`)).join("; ");
+}
+
 function cards(t, P) {
   const lo0 = Math.min(1, ...P.runs.map((r) => r.common.lo || r.common.geomean).filter(pos));
   const hi0 = Math.max(8, ...P.runs.map((r) => r.common.hi || r.common.geomean).filter(pos));
@@ -200,7 +207,7 @@ function cards(t, P) {
       + `<div class="hrow"><span class="big">${fx(c.geomean)}</span><span class="sm mut">OpenSearch time / ${esc(P.csName)} time<br>${ci}${c.n} common queries</span></div>${bar}`
       + `<table class="sm kvt"><tr><td>Own scored set</td><td class="r b">${fx(r.own.geomean)}</td><td class="mut">${r.own.n} queries</td></tr>`
       + `<tr><td>First run (common set)</td><td class="r b">${fx(r.first_run.common.geomean)}</td><td class="mut">TC-SER-02</td></tr>`
-      + `<tr><td>OS load rate</td><td class="r b">${fint(r.load.os)}</td><td class="mut">rows/s (${esc(P.cs)} ${fint(r.load.ch)})</td></tr>`
+      + `<tr><td>OS load rate</td><td class="r b">${fint(r.load.os)}</td><td class="mut">rows/s (${esc(P.cs)} ${fint(r.load.ch)})${loadErr(r, P) ? `; load errors: ${esc(loadErr(r, P))}` : ""}</td></tr>`
       + `<tr><td>With failed queries added back</td><td class="r b">${sens.length ? sens.map((x) => fx(x.geomean)).join(" / ") : DASH}</td>`
       + `<td class="mut">${sens.length ? `${sens.map((x) => x.n).join(" / ")} queries (sensitivity)` : Array.isArray(r.warmups) && !(r.failures || []).length ? "none failed, nothing to add back" : "not in this report"}</td></tr>`
       + sens.filter((x) => (x.added || []).length || (x.other_gate || []).length).map((x) => `<tr class="sens"><td colspan="3" class="xs mut">${sensText(x)}</td></tr>`).join("")
@@ -706,13 +713,16 @@ function contextBlock(t, P) {
   const NR = "not recorded";
   const brows = P.runs.flatMap((r) => (r.identity || []).map((d) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}</td><td class="nw">${esc(d.os_version || "n/a")}</td><td class="nw">${esc(d.os_build_date || NR)}</td><td class="nw">${esc(d.os_build || NR)}</td><td class="nw">${esc(d.os_lucene_version || NR)}</td></tr>`)).join("");
   const csd = t.cluster_settings_diff || [];
-  const nd = csd.filter((x) => x.differs).length;
-  const crow = csd.map((x) => `<tr${x.differs ? ' class="csd"' : ""}><td class="brk ck"><code>${esc(x.key)}</code>${x.differs ? ' <span class="badge">differs</span>' : ""}</td>${(x.values || []).map((v) => `<td class="nw">${esc(v)}</td>`).join("")}</tr>`).join("");
+  // D-280: "differs" only where at least two campaigns have a value; a value known for one campaign only is counted apart
+  const nd = csd.filter((x) => x.differs).length, n1only = csd.filter((x) => x.one_only).length;
+  const cbadge = (x) => (x.differs ? ' <span class="badge">differs</span>' : x.one_only ? ' <span class="xs mut">one campaign only</span>' : "");
+  const crow = csd.map((x) => `<tr${x.differs ? ' class="csd"' : ""}><td class="brk ck"><code>${esc(x.key)}</code>${cbadge(x)}</td>${(x.values || []).map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("");
+  const bset = P.runs.map((r) => `${esc(r.short)}: ${esc((r.benchmark_settings || {}).text || "not recorded")}`).join("; ");
   const csCard = `<div class="card span2 csets"><h3>OpenSearch build and cluster settings</h3>${hs(`<table class="sm"><tr><th></th><th>Version</th><th>Build date</th><th>Build hash</th><th>Lucene</th></tr>${brows}</table>`)}`
     + (csd.length ? hs(`<table class="sm"><tr><th>Setting</th>${P.runs.map((r) => `<th>${key(r)} ${esc(r.short)}</th>`).join("")}</tr>${crow}</table>`) : "")
-    + `<p class="xs mut">The benchmark sets none of these settings (D-270): each is the domain\u2019s own, as G-14 read it before every OpenSearch unit of the campaign\u2019s first round, with its source: default (the build\u2019s own default), persistent or transient (set on the domain). Shown always: search.concurrent.max_slice_count, analytics.query.distributed.qtf.min_saved_bytes and analytics.query.distributed_engine; and every other tracked setting whose value, source or presence differs between the campaigns (${nd ? `${nd} marked \u201cdiffers\u201d` : "none differs"}). \u201cabsent in this build\u201d: the domain\u2019s answer has no such key; \u201cnot recorded\u201d: the run has no such record (a run before D-271 recorded four settings only). Build date and Lucene version: as GET / answered them, recorded from D-271 on.</p></div>`;
+    + `<p class="xs mut">Settings the benchmark itself set, per campaign (from the schema files its runs recorded, D-280): ${bset}. Every other value is the domain\u2019s own, as G-14 read it before every OpenSearch unit of the campaign\u2019s first round, with its source: default (the build\u2019s own default), persistent or transient (set on the domain); a campaign without that reading (a run before D-271) shows the value the benchmark set, named as such. Shown always: search.concurrent.max_slice_count, analytics.query.distributed.qtf.min_saved_bytes and analytics.query.distributed_engine; and every other tracked setting whose value, source or presence is not the same on every campaign (${nd ? `${nd} marked \u201cdiffers\u201d: at least two campaigns have a value and the values differ` : "none differs between campaigns that have a value"}${n1only ? `; ${n1only} known for one campaign only, nothing to compare them with` : ""}). \u201cabsent in this build\u201d: the domain\u2019s answer has no such key; \u201cnot recorded\u201d: the run has no such record (a run before D-271 recorded four settings only). Build date and Lucene version: as GET / answered them, recorded from D-271 on.</p></div>`;
   return '<div class="g2">'
-    + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">OS queryable logs / spans</th><th class="r">OS settled logs / spans</th></tr>${lb}</table>`)}<p class="xs mut">Queryable: polled every second once the unit\u2019s whole load had ended, so a target already complete at the first poll has an upper bound. Settled: a watch that starts when the load unit ends and polls every 5 s; a target already settled then shows when the watch began, not a time to settle (D-226).</p></div>`
+    + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">OS queryable logs / spans</th><th class="r">OS settled logs / spans</th></tr>${lb}</table>`)}<p class="xs mut">Load errors (every one the clients recorded, D-283): ${P.runs.map((r) => `${esc(r.short)}: ${esc(loadErr(r, P) || "none")}`).join("; ")}.</p><p class="xs mut">Queryable: polled every second once the unit\u2019s whole load had ended, so a target already complete at the first poll has an upper bound. Settled: a watch that starts when the load unit ends and polls every 5 s; a target already settled then shows when the watch began, not a time to settle (D-226).</p></div>`
     + `<div class="card"><h3>Request path (TC-CAL-01/02, p50 ms)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">ping OS</th><th class="r">ping ${esc(P.cs)}</th><th class="r">OS front</th><th class="r">OS engine</th><th class="r">${esc(P.cs)} front</th><th class="r">${esc(P.cs)} engine</th><th class="r">OS pull</th><th class="r">${esc(P.cs)} pull</th></tr>${cal}</table>`)}`
     + `<p class="xs mut">ping: the lightest request (TC-CAL-01). front / engine: a trivial query answered at the front end and by the query engine; their gap is the engine\u2019s fixed entry cost. pull: fetching 100 rows by id (TC-CAL-02).</p></div>`
     + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">kept</th></tr>${vrows}</table>`)}${vmis.length ? `<p class="sm">Mismatched: ${vmis.join("; ")}.</p>` : ""}`
@@ -746,6 +756,18 @@ function methodBlock(t, P) {
   if (new Set(P.runs.map((r) => (r.setup || {}).engine_mode || null)).size > 1) lim.push(`Engine mode: ${em.join("; ")}.`);
   const ik = [...new Set((t.index_settings_diff || []).map((x) => x.key))];
   if (ik.length) lim.push(`The live index settings differ in ${ik.join(", ")} (see the setup table).`);
+  // D-280: the cluster settings that differ between campaigns that have a value, each value with the campaigns that have it
+  for (const x of (t.cluster_settings_diff || []).filter((y) => y.differs)) {
+    const by = new Map();
+    (x.values || []).forEach((v0, i) => {
+      if (v0 === "not recorded") return;
+      const bs = P.runs[i].benchmark_settings || {};
+      const v = v0 + (bs.recorded && bs.set && !Object.keys(bs.set).length ? ", not set by the benchmark" : "");
+      if (!by.has(v)) by.set(v, []);
+      by.get(v).push(P.runs[i].short);
+    });
+    lim.push(`The cluster setting ${x.key} differs: ${[...by].map(([v, rs]) => `${rs.join(", ")} ${v}`).join("; ")} (see the cluster settings table).`);
+  }
   return `<details class="meth"><summary>How the numbers are made, and what they cannot tell</summary><div class="note sm">`
     + `<p><b>Hot median:</b> the median of ${P.maxIter ? `up to ${P.maxIter} timed executions${P.maxS ? ` within the ${P.maxS} s budget per query and system` : ""}${P.minIter < 1e9 ? ` (at least ${P.minIter})` : ""}` : nexec ? `up to ${nexec} timed executions` : "the timed executions"} of each query after warm-up (TC-SER-01), different literals per execution; a median from fewer executions shows its n beside it. `
     + `<b>${esc(P.cs)} ms:</b> the geometric mean of the stacks\u2019 ${esc(P.csName)} medians (each campaign runs its own); a query OpenSearch never answered keeps its ${esc(P.csName)} medians and stays out of every score. `

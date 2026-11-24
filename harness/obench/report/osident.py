@@ -185,7 +185,16 @@ def domain_config(run_path, o: dict, gi: dict) -> tuple:
         return ("; ".join("%s %s" % (str(k).replace("_", " "), v) for k, v in dec.items()) or "nothing declared",
                 SRC_CFG_DECLARED)
     if isinstance(gi.get("config"), dict) and gi["config"]:
-        return config_text(gi["config"]), SRC_CFG_G01
+        c, dep = dict(gi["config"]), o.get("domain_config") if isinstance(o.get("domain_config"), dict) else {}
+        # D-281: G-01's describe-domain answer can lack the engine mode and use case (an SDK that does not know the
+        # fields drops them); the deploy's reading of the same domain names them, and the row says where each is from
+        fill = [k for k in ("engine_mode", "use_case") if not c.get(k) and dep.get(k)]
+        if fill:
+            c.update({k: dep[k] for k in fill})
+            return config_text(c), "%s; %s from %s: G-01's answer lacks %s" % (
+                SRC_CFG_G01, " and ".join(k.replace("_", " ") for k in fill), SRC_CFG_DEPLOY,
+                "them" if len(fill) > 1 else "it")
+        return config_text(c), SRC_CFG_G01
     if isinstance(o.get("domain_config"), dict) and o["domain_config"]:
         return config_text(o["domain_config"]), SRC_CFG_DEPLOY
     for p in sorted(glob.glob(os.path.join(str(run_path or ""), "*-TC-ING-01-os/a*/os-indices.json")), reverse=True):
