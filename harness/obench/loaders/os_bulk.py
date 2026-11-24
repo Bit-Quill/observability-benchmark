@@ -29,6 +29,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from .. import osmapping
+from ..backends.conninfo import RecordFile
 from ..backends.ppl import OsHttp, os_http
 from ..ossettings import REUSE_SKIP, UNSET_UNLESS_BODY, settings_diff  # noqa: F401  (D-249; re-exported)
 from ..env import REPO, names
@@ -216,7 +217,7 @@ def _bulk_file(job):
     prog = None
     if opts.get("progress"):
         os.makedirs(opts["progress"], exist_ok=True)
-        prog = open(os.path.join(opts["progress"], "bulks-%d.jsonl" % os.getpid()), "a", buffering=1)
+        prog = RecordFile(open(os.path.join(opts["progress"], "bulks-%d.jsonl" % os.getpid()), "a", buffering=1))
     o = OsHttp(endpoint, region, **({"basic_auth_file": opts["basic_auth_file"]} if opts.get("basic_auth_file")
                                     else {}))     # D-171: an external domain's auth; else the SigV4 call as before
     abort_file = os.path.join(opts["progress"], "ABORT") if opts.get("progress") else None

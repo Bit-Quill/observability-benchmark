@@ -30,7 +30,7 @@ from html import escape
 
 from . import categories as CATS
 from . import envinfo, panel
-from .. import loaderrors, mergefail
+from .. import conndiag, loaderrors, mergefail
 from .html import CSS as BASE_CSS
 
 FILE = "concise.html"
@@ -469,6 +469,8 @@ def load_errors_html(doc: dict) -> str:
         for tgt, v in sorted((le.get("targets") or {}).items()):
             g += le_group_rows(s, r, tgt, v)
             q += le_req_rows(s, r, tgt, v)
+            if v.get("conn_spread"):         # D-279: counts only, no address
+                out.append('<p class="mut sm">%s: %s.</p>' % (escape(tgt), escape(conndiag.spread_text(v["conn_spread"]))))
             rc = v.get("rowcheck")
             if rc:
                 out.append('<p><span class="bad">Row check (G-03) of %s differs</span>: %s rows expected, %s stored '
