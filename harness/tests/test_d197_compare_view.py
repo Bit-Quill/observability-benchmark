@@ -53,15 +53,17 @@ def test_the_real_fixtures_hold_no_account_id_endpoint_or_stack_name():
 def test_labels_colours_and_shapes_follow_the_flavour_and_the_order(model, real):
     s = model["tiers"][0]
     assert [(r["label"], r["short"]) for r in s["runs"]] == [
-        ("OS 3.7", "3.7"), ("OS 3.9, no dedicated managers", "3.9 no mgr"), ("OS 3.9, dedicated managers", "3.9 mgr")]
+        ("OS 3.7 own domain", "3.7 own"), ("OS 3.9 test, no dedicated managers, build 2026-01-01", "3.9 test"),
+        ("OS 3.9 test, dedicated managers, build 2026-01-02", "3.9 test mgr")]      # D-284: the fixtures' es-test
     assert [(r["colour"], r["shape"]) for r in s["runs"]] == [(0, "circle"), (1, "tri"), (2, "sq")]
-    assert [r["short"] for r in real["tiers"][1]["runs"]] == ["3.7", "3.9 no mgr", "3.9 mgr"]
+    # the real fixtures keep the endpoint's environment as the placeholder `es-test` (compare_fixtures.scrub)
+    assert [r["short"] for r in real["tiers"][1]["runs"]] == ["3.7 own", "3.9 test", "3.9 test mgr"]
     # the same version and managers in two regions: the region tells them apart; the same campaign twice: numbered
     a, b = _load("flv-s-os39-nomgr"), copy.deepcopy(_load("flv-s-os39-nomgr"))
     for i in b["systems"]["os_identity"].values():
         i["region"] = "us-east-1"
     m = C.compare([a, b, a], ["a", "b", "c"])["tiers"][0]
-    assert [r["short"] for r in m["runs"]] == ["3.9 eu-west-1 a", "3.9 us-east-1", "3.9 eu-west-1 c"]
+    assert [r["short"] for r in m["runs"]] == ["3.9 test eu-west-1 a", "3.9 test us-east-1", "3.9 test eu-west-1 c"]
 
 
 def test_pairs_each_against_the_reference_and_the_one_before():
@@ -78,15 +80,18 @@ def test_pairs_each_against_the_reference_and_the_one_before():
 def test_the_takeaway_is_built_from_the_numbers(model, real):
     s = model["tiers"][0]
     pp = {(p["x"], p["y"]): p["os"] for p in s["pairs"]}
-    assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7 (no "
-                                    "interval: a report built before D-199); " % (1 / pp[(1, 0)]))   # D-199
-    assert ("timed executions failed in TC-SER-01 on OS 3.9, dedicated managers and in TC-SER-02 on OS 3.9, dedicated "
-            "managers (HTTP 503, timeouts)") in s["takeaway"]                                     # D-244, D-259
+    assert s["takeaway"].startswith("On tier S, OS 3.9 test, no dedicated managers, build 2026-01-01 is %.1f\u00d7 "
+                                    "faster than OS 3.7 own domain (no interval: a report built before D-199); "
+                                    % (1 / pp[(1, 0)]))   # D-199
+    mg = "OS 3.9 test, dedicated managers, build 2026-01-02"
+    assert ("timed executions failed in TC-SER-01 on %s and in TC-SER-02 on %s (HTTP 503, timeouts)" % (mg, mg)
+            ) in s["takeaway"]                                                                    # D-244, D-259
     m = real["tiers"][1]["takeaway"]
-    assert m.startswith("On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; ")
-    assert "OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers" in m
+    assert m.startswith("On tier M, OS 3.9 test, no dedicated managers is 2.4\u00d7 faster than OS 3.7 own domain; ")
+    assert "OS 3.9 test, dedicated managers is 3% slower than OS 3.9 test, no dedicated managers" in m
     one = C.compare([_load("flv-s-os37")], ["a"])["tiers"][0]
-    assert one["takeaway"] == "OS 3.7 on tier S: OpenSearch takes %.2f\u00d7 ClickStack's time over %d queries" % (
+    assert one["takeaway"] == ("OS 3.7 own domain on tier S: OpenSearch takes %.2f\u00d7 ClickStack's time over %d "
+                               "queries") % (
         one["runs"][0]["common"]["geomean"], one["common"]["n"])
     assert C._rel(1.004) == "about as fast as" and C._rel(0.5) == "2.0\u00d7 faster than"
     assert C._rel(1.3) == "1.3\u00d7 slower than" and C._rel(1.1) == "10% slower than" and C._rel(None) is None

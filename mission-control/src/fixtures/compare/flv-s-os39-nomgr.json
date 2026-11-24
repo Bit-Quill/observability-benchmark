@@ -409,6 +409,11 @@
     }
    }
   },
+  "schemas": {
+   "schema_files": {
+    "opensearch/obench-logs-index.json": "2222222222222222222222222222222222222222222222222222222222222222"
+   }
+  },
   "versions": {
    "stk1-flv-s-os39-nomgr-a": {
     "ch_versions": [

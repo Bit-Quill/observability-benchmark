@@ -245,7 +245,7 @@ def docs() -> list:
     sf503 = {"run": "stk1-flv-s-os39-mgr-a", "round": 1, "query": "Q6", "system": "os", "test": "TC-SER-02", "failed": 1,
              "total": 1, "kinds": {"engine_error": 1}, "http": [503], "reasons": ["shards unavailable to this query"],
              "probe": "not probed"}
-    return [
+    out = [
         campaign(NAMES[0], "S", 2, 4.0, 1.0, os37, ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "a", "1a", "e",
                  excl=[("Q25", [ERR, ERR])], exec_ms=True),
         campaign(NAMES[1], "S", 1, 2.0, 0.96, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q5"], "b", "1a", "e", cal02=True,
@@ -258,6 +258,22 @@ def docs() -> list:
         campaign(NAMES[4], "M", 1, 2.4, 0.99, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q6"], "b", "2b", "d", cal02=True,
                  excl=[("Q25", [ERR]), ("Q5", ["answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: row 0 differs"])]),
     ]
+    # D-280: the schema files the runs recorded (the D-133 cluster-settings file on the 3.7 campaign; none on the 3.9
+    # one); D-283: load errors (a 502 bulk re-sent and accepted; bulks without an answer, unresolved)
+    out[0]["systems"]["schemas"] = {"schema_files": {
+        "opensearch/cluster-settings.json": "9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896",
+        "opensearch/obench-logs-index.json": "1" * 64}}
+    out[1]["systems"]["schemas"] = {"schema_files": {"opensearch/obench-logs-index.json": "2" * 64}}
+    ing = out[0]["tests"]["per_test"]["TC-ING-01"]["os"]
+    ing["load_errors"] = {"1": {"status": "done", "targets": {"obench-spans-r1": {"groups": [
+        {"kind": "bulk", "status": "502", "type": "-", "count": 1, "resent": 1, "accepted_after_resend": 1,
+         "unresolved": 0, "not_stored": 0}]}}}}
+    out[2]["tests"]["per_test"]["TC-ING-01"]["os"]["load_errors"] = {"1": {"status": "done", "targets": {
+        "obench-logs-r1": {"groups": [
+            {"kind": "item", "status": "500", "type": "i_o_exception", "count": 12, "resent": 12,
+             "accepted_after_resend": 10, "unresolved": 2},
+            {"kind": "bulk", "status": "no response (connection closed)", "type": "-", "count": 2, "unresolved": 2}]}}}}
+    return out
 
 
 REAL = ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"]            # D-197: the three flavour campaigns, S then M

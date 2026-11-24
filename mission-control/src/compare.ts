@@ -315,6 +315,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
     attempts: attempts(doc), serial: serial(doc),
     failures: failures(doc), warmups: warmups(doc), stack_hw: stackHw(doc), setup: setupOf(doc), timed: Object.keys(pt(doc, "TC-SER-01")).sort(qkeyCmp), cluster_settings: clusterSettings(doc), shard_placement: shardPlacement(doc),
+    benchmark_settings: benchmarkSettings(doc),   // D-280
     missing,
   };
 }
@@ -383,6 +384,37 @@ function attempts(doc: Doc): Doc[] {
   return out;
 }
 
+// D-283: as compare.py load_errors_text()
+const nOf = (c: number, one: string, many: string) => `${c.toLocaleString("en-US")} ${c === 1 ? one : many}`;
+const fint3 = (n: number) => n.toLocaleString("en-US");
+export function loadErrorsText(le: any): string | null {
+  const tg = isObj(le) && isObj(le.targets) ? le.targets : {};
+  const parts: string[] = [];
+  for (const t of sortStr(Object.keys(tg))) {
+    const m = /^obench-([a-z]+)-/.exec(t);
+    const gs: string[] = [];
+    for (const g0 of (isObj(tg[t]) ? tg[t].groups : null) || []) {
+      const g = isObj(g0) ? g0 : {};
+      const c = Math.trunc(num(g.count) || 0);
+      if (!c) continue;
+      const st = pyStr(g.status), typ = pyStr(g.type ?? "-") || "-", kind = g.kind;
+      const http = /^[0-9]+$/.test(st);
+      const what = kind === "item" ? nOf(c, "item", "items") : kind === "insert" ? nOf(c, "insert", "inserts") : nOf(c, "bulk", "bulks");
+      const head = kind === "item" ? `${what} at status ${st}${typ === "-" ? "" : " " + typ}` : `${what} ${http ? "answered HTTP " + st : st.startsWith("no ") ? "got " + st : st}`;
+      const rs = Math.trunc(num(g.resent) || 0), acc = g.accepted_after_resend ?? null;
+      const un = Math.trunc(num(g.unresolved) || 0), ns = Math.trunc(num(g.not_stored) || 0);
+      if (kind !== "item" && rs === c && acc === c) { gs.push(`${what} re-sent after ${http ? "HTTP " + st : st}, ${c === 1 ? "accepted" : "all accepted"}`); continue; }
+      const how: string[] = [];
+      if (rs) how.push(`${fint3(rs)} re-sent${acc === null ? "" : `, ${fint3(Math.trunc(num(acc) || 0))} accepted after the re-send`}`);
+      if (un) how.push(`${fint3(un)} unresolved`);
+      if (ns) how.push(`${fint3(ns)} not stored`);
+      gs.push(head + (how.length ? ` (${how.join("; ")})` : ""));
+    }
+    if (gs.length) parts.push(`${m ? m[1] : t}: ${gs.join("; ")}`);
+  }
+  return parts.join("; ") || null;
+}
+
 function ingest(doc: Doc): Doc[] {
   const p = pt(doc, "TC-ING-01");
   const out: Record<string, Doc> = {};
@@ -395,6 +427,7 @@ function ingest(doc: Doc): Doc[] {
       const tg = isObj(tim[k]) ? tim[k] : {};
       out[k][s] = {
         rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
+        load_errors: loadErrorsText((isObj(d.load_errors) ? d.load_errors : {})[k]),   // D-283
         targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null, watch_max_s: num(tg[t].watch_max_s),
           watch_began_s: num(tg[t].watch_began_s), settled_measured: tg[t].settled_measured ?? null, queryable_polls: num(tg[t].queryable_polls) }])),   // D-226
       };
@@ -545,14 +578,43 @@ export function csCell(rec: any, key: string): string {
   if (rec.recorded_by === "D-271") return "absent in this build";
   return "not recorded";
 }
+// D-280: as compare.py PIN_FILES, benchmark_settings(), cluster_settings_cell() and cluster_settings_diff()
+const PIN_FILE = "opensearch/cluster-settings.json";
+const PIN_FILES: Record<string, Doc> = { "9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896": { persistent: { "search.concurrent.max_slice_count": 8 } } };
+const BY_BENCHMARK = "set by the benchmark at prepare, D-133";
+const valueText = (v: any) => (typeof v === "string" ? v : pyJson(v));
+function benchmarkSettings(doc: Doc): Doc {
+  const sc = isObj(doc.systems) && isObj(doc.systems.schemas) ? doc.systems.schemas : {};
+  const sf = isObj(sc.schema_files) ? sc.schema_files : {};
+  if (!Object.keys(sf).length) return { recorded: false, set: null, text: "not recorded (the report names no schema file)" };
+  const h = sf[PIN_FILE];
+  if (!h) return { recorded: true, set: {}, text: "none (its code tree has no cluster-settings file, D-270)" };
+  const body = PIN_FILES[String(h)];
+  if (!body) return { recorded: true, set: null, text: `the settings of ${PIN_FILE} (sha256 ${String(h).slice(0, 16)}) at prepare, checked by G-14 (D-133); their values are not known to this code` };
+  const st: Doc = {};
+  for (const sec of sortStr(Object.keys(body))) {
+    const kv = isObj(body[sec]) ? body[sec] : {};
+    for (const k of sortStr(Object.keys(kv))) st[k] = { value: kv[k], source: sec };
+  }
+  return { recorded: true, set: st, text: `${Object.keys(st).map((k) => `${k}: ${valueText(st[k].value)} (${pyStr(st[k].source)})`).join(", ")} at prepare, checked by G-14 (${PIN_FILE}, sha256 ${String(h).slice(0, 16)}, D-133)` };
+}
+function csCellOf(r: Doc, key: string): [string, string | null] {
+  const c = csCell(r.cluster_settings, key);
+  if (c !== "not recorded") return [c, c];
+  const set = isObj(r.benchmark_settings) && isObj(r.benchmark_settings.set) ? r.benchmark_settings.set : {};
+  const b = isObj(set[key]) ? set[key] : null;
+  if (b && Object.keys(b).length) return [`${valueText(b.value ?? null)} (${pyStr(b.source)}, ${BY_BENCHMARK})`, `${valueText(b.value ?? null)} (${pyStr(b.source)})`];
+  return [c, null];
+}
 function clusterSettingsDiff(runs: Doc[]): Doc[] {
   const st = (r: Doc) => (isObj(r.cluster_settings) && isObj(r.cluster_settings.settings) ? r.cluster_settings.settings : {});
-  const keys = sortStr([...new Set(runs.flatMap((r) => Object.keys(st(r))))].filter((k) => !CS_ALWAYS.includes(k)));
+  const bs = (r: Doc) => (isObj(r.benchmark_settings) && isObj(r.benchmark_settings.set) ? r.benchmark_settings.set : {});
+  const keys = sortStr([...new Set(runs.flatMap((r) => [...Object.keys(st(r)), ...Object.keys(bs(r))]))].filter((k) => !CS_ALWAYS.includes(k)));
   const out: Doc[] = [];
   for (const k of [...CS_ALWAYS, ...keys]) {
-    const vals = runs.map((r) => csCell(r.cluster_settings, k));
-    const differs = new Set(vals).size > 1;
-    if (differs || CS_ALWAYS.includes(k)) out.push({ key: k, values: vals, differs });
+    const cs = runs.map((r) => csCellOf(r, k));
+    const vals = cs.map((c) => c[0]), known = cs.map((c) => c[1]).filter((x) => x !== null);
+    if (new Set(vals).size > 1 || CS_ALWAYS.includes(k)) out.push({ key: k, values: vals, known: known.length, differs: known.length > 1 && new Set(known).size > 1, one_only: known.length === 1 && runs.length > 1 });
   }
   return out;
 }
@@ -598,17 +660,29 @@ export function failShort(f: Doc): string {
 
 export const SHAPES = ["circle", "tri", "sq", "dia", "trid", "plus"];
 
+// D-284: as compare.py where(), build_of() and run_labels()
+const SHORT_ENV: Record<string, string> = { staging: "stg" };
+export function where(r: Doc): [string, string] {
+  const m = /^a (\S+) environment of the service/.exec(String((isObj(r.setup) ? r.setup.endpoint_kind : null) || ""));
+  const env = m ? m[1] : null;
+  if (r.flavour.external) return env ? [env, SHORT_ENV[env] ?? env] : ["external domain", "ext"];
+  return env ? [`own domain, ${env}`, `own ${SHORT_ENV[env] ?? env}`] : ["own domain", "own"];
+}
+function buildOf(r: Doc): string | null {
+  const d = (isObj((r.identity || [])[0]) ? r.identity[0] : {}).os_build_date;
+  return d ? String(d).slice(0, 10) : null;
+}
 export function runLabels(runs: Doc[]): [string, string][] {
   const fl = runs.map((r) => r.flavour);
   const att: ((f: Doc) => [string, string])[] = [
-    (f) => [f.dedicated_managers ? "dedicated managers" : "no dedicated managers", f.dedicated_managers ? "mgr" : "no mgr"],
-    (f) => [f.external ? "external domain" : "our domain", f.external ? "ext" : "own"],
+    (f) => [f.dedicated_managers ? "dedicated managers" : "no dedicated managers", f.dedicated_managers ? "mgr" : ""],
     (f) => [f.region, f.region],
     (f) => [f.az_ids.join("/") || "n/a", f.az_ids.join("/") || "n/a"],
   ];
   const ver = fl.map((f) => String(f.os_version).replace(/^(\d+\.\d+)\.0$/, "$1"));
-  const lng = ver.map((v) => `OS ${v}`);
-  const sht = [...ver];
+  const wh = runs.map(where);
+  const lng = ver.map((v, i) => `OS ${v} ${wh[i][0]}`);
+  const sht = ver.map((v, i) => `${v} ${wh[i][1]}`);
   for (const a of [...att, null]) {
     const groups = new Map<string, number[]>();
     sht.forEach((s, i) => { if (!groups.has(s)) groups.set(s, []); groups.get(s)!.push(i); });
@@ -617,13 +691,18 @@ export function runLabels(runs: Doc[]): [string, string][] {
     for (const g of clash) {
       const vals = g.map((i) => (a ? a(fl[i]) : [runs[i].name, runs[i].name] as [string, string]));
       if (a && new Set(vals.map((v) => v[1])).size === 1) continue;
-      g.forEach((i, j) => { lng[i] += ", " + vals[j][0]; sht[i] += " " + vals[j][1]; });
+      g.forEach((i, j) => { lng[i] += ", " + vals[j][0]; sht[i] += vals[j][1] ? " " + vals[j][1] : ""; });
     }
   }
   const seen: Record<string, number> = {};
   sht.forEach((s, i) => {
     seen[s] = (seen[s] || 0) + 1;
     if (seen[s] > 1) { sht[i] += ` (${seen[s]})`; lng[i] += ` (${seen[s]})`; }
+  });
+  const bd = runs.map(buildOf);
+  ver.forEach((v, i) => {
+    const same = new Set(bd.filter((_, j) => ver[j] === v));
+    if (bd[i] && same.size > 1) lng[i] += `, build ${bd[i]}`;
   });
   return lng.map((l, i) => [l, sht[i]]);
 }
