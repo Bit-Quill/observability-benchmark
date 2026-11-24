@@ -177,16 +177,20 @@ def test_the_report_of_an_earlier_run_shows_the_clickhouse_text_it_sent():
         assert "lower(Body) LIKE lower('%${frag}%')" in r["template"]["clickhouse_sql"] and "ILIKE" not in \
             r["template"]["clickstack_sql"] and r["rendered"]["clickstack_sql"] == _r(OLD[q]).strip(), q
         assert r["template"]["ppl"] == cat.get(q).text("os", "ppl")                         # the PPL is unchanged
-        assert r["report_note"].startswith(explain.CH_SENT[("D-293",)] + " ") and r["report_note"].endswith(
+        assert r["report_note"].startswith(explain.ch_sent(q, ("D-293",)) + " ") and r["report_note"].endswith(
             qs[q]["report_note"])
         assert explain.as_run_ch(cat.get(q).text("cs", "chsql"), "x", q, ran_ch[q]).strip() == OLD[q].strip()
     assert "ILIKE" in wa["queries"]["Q30"]["template"]["clickstack_sql"]                    # not mutated
     # a run of the new text: the texts stay, the note says which text it sent
     now = explain.as_run(wa, None, {q: [_r(cat.get(q).text("cs", "chsql"))] for q in ("Q30", "Q32")})
     assert now["queries"]["Q32"]["template"] == wa["queries"]["Q32"]["template"]
-    assert now["queries"]["Q32"]["report_note"].startswith(explain.CH_SENT[("current",)])
+    assert now["queries"]["Q32"]["report_note"].startswith(
+        "These runs sent Body ILIKE '%frag%' with ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-293).")
     both = explain.as_run(wa, None, {"Q30": [_r(OLD["Q30"]), _r(cat.get("Q30").text("cs", "chsql"))]})
-    assert both["queries"]["Q30"]["report_note"].startswith(explain.CH_SENT[("D-293", "current")])
+    assert both["queries"]["Q30"]["report_note"].startswith(explain.ch_sent("Q30", ("D-293", "current")))
+    assert explain.ch_sent("Q32", ("D-293",)) == ("These runs sent the earlier ClickHouse text, lower(Body) LIKE "
+                                                  "lower('%frag%') with ORDER BY Timestamp DESC (before D-293).")
+    assert explain.ch_sent("Q28", ("D-293",)) is None
     # a report whose runs stored no ClickHouse texts: nothing claimed
     assert explain.as_run(wa, None, None) is wa and explain.ran_ch_texts(
         [{"sets": [{"qid": "Q30", "texts": {"source": "rendered", "ch": _r(OLD["Q30"])}}]}]) == {}

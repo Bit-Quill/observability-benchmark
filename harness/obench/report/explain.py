@@ -170,11 +170,26 @@ def ran_ch_texts(rounds) -> dict:
 
 
 # D-293: the line both report views put before the catalog's report_note of Q30 and Q32, by the ClickHouse forms the
-# report's runs sent (textcheck.ch_form)
-CH_SENT = {("D-293",): "These runs sent the earlier ClickHouse text, lower(Body) LIKE lower('%frag%') (before D-293).",
-           ("current",): "These runs sent Body ILIKE '%frag%' (D-293).",
-           ("D-293", "current"): "These runs sent both ClickHouse texts (lower(Body) LIKE lower('%frag%') before D-293, "
-                                 "Body ILIKE '%frag%' after it), so their rounds of this query are not pooled."}
+# report's runs sent (textcheck.ch_form); Q32's earlier text also ordered by Timestamp DESC
+_EARLIER_CH = {"Q30": "lower(Body) LIKE lower('%frag%')",
+               "Q32": "lower(Body) LIKE lower('%frag%') with ORDER BY Timestamp DESC"}
+_CURRENT_CH = {"Q30": "Body ILIKE '%frag%'",
+               "Q32": "Body ILIKE '%frag%' with ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC"}
+
+
+def ch_sent(qid: str, forms: tuple) -> str | None:
+    """The sentence that says which ClickHouse text of Q30 or Q32 a report's runs sent (forms: ("D-293",),
+    ("current",) or both)."""
+    if qid not in _EARLIER_CH:
+        return None
+    if forms == ("D-293",):
+        return "These runs sent the earlier ClickHouse text, %s (before D-293)." % _EARLIER_CH[qid]
+    if forms == ("current",):
+        return "These runs sent %s (D-293)." % _CURRENT_CH[qid]
+    if forms == ("D-293", "current"):
+        return ("These runs sent both ClickHouse texts (%s before D-293, %s after it), so their rounds of this query are "
+                "not pooled." % (_EARLIER_CH[qid], _CURRENT_CH[qid]))
+    return None
 
 
 def as_run(wa: dict, ran: dict | None, ran_ch: dict | None = None) -> dict:
@@ -182,7 +197,7 @@ def as_run(wa: dict, ran: dict | None, ran_ch: dict | None = None) -> dict:
     PPL texts in that form, the texts it ran. D-292: a query whose runs sent the text of before a query-scoped
     revision (textcheck.REVISIONS: Q25, Q36) shows its PPL and ClickHouse texts in that form. D-293: a query whose
     runs sent the earlier ClickHouse text (`ran_ch`, ran_ch_texts: Q30, Q32) shows its ClickHouse texts in that form,
-    and its report_note starts with the text the runs sent (CH_SENT). Every other record is unchanged."""
+    and its report_note starts with the text the runs sent (ch_sent). Every other record is unchanged."""
     from . import textcheck
     fix, early, early_ch, sent = {}, {}, {}, {}
     for q, ts in (ran_ch or {}).items():
@@ -222,8 +237,9 @@ def as_run(wa: dict, ran: dict | None, ran_ch: dict | None = None) -> dict:
                         v = textcheck.as_earlier(q, v, "ch", early_ch[q])
                     d[k] = v
                 rec[part] = d
-        if q in sent and sent[q] in CH_SENT:
-            rec["report_note"] = (CH_SENT[sent[q]] + " " + str(rec.get("report_note") or "")).strip()
+        line = ch_sent(q, sent[q]) if q in sent else None
+        if line:
+            rec["report_note"] = (line + " " + str(rec.get("report_note") or "")).strip()
         qs[q] = rec
     out = dict(wa, queries=qs)
     if early:
