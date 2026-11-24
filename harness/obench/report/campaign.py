@@ -314,6 +314,19 @@ def log_sd(boots) -> float | None:
     return float("%.6g" % float(np.log(b).std())) if b.size > 1 else None
 
 
+def ch_text_forms(run_paths: list) -> dict:
+    """D-293: {qid: sorted forms} of the ClickHouse texts of Q30 and Q32 that the runs' TC-VAL-01 entries recorded:
+    "D-293" for the earlier form (lower(Body) LIKE), "current" for Body ILIKE. The comparison (obench.report.compare)
+    reads it to keep two campaigns that sent different texts from being compared like for like; a merged report
+    without the field was built before D-293, whose runs all sent the earlier form."""
+    from . import textcheck
+    out = {}
+    for rf in (textcheck.run_forms(p) for p in run_paths):
+        for q, fs in (rf or {}).items():
+            out.setdefault(q, set()).update(f[3:] for f in fs if str(f).startswith("ch:"))
+    return {q: sorted(fs, key=lambda f: f != "D-293") for q, fs in sorted(out.items()) if fs}
+
+
 def _unpool_mixed(runs: list, run_paths: list) -> None:
     """D-250 (obench.report.textcheck): a query whose rounds ran different forms of its text (PPL dc or
     distinct_count before D-250, distinct_count_approx after) is left out of every round's scores, with the reason, so
@@ -1362,6 +1375,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                               for q in sorted(r.get("warmup_failures") or {}, key=_qkey)
                               for e in r["warmup_failures"][q]]
     doc["ch_system"] = ch_system()
+    doc["ch_text_forms"] = ch_text_forms(run_paths)      # D-293: which ClickHouse text of Q30, Q32 the runs sent
     doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |
                                         {e["qid"] for e in exr}, key=_qkey))      # D-189, D-211, D-228
     txt = json.dumps(doc, indent=1, default=str)
@@ -1369,6 +1383,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     from . import explain
     from ..catalog import REPO_ROOT
     ct["context"]["ran_texts"] = explain.ran_texts(evr)          # D-250: the texts the runs sent
+    ct["context"]["ran_ch_texts"] = explain.ran_ch_texts(evr)    # D-293: the ClickHouse texts of Q30, Q32
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",

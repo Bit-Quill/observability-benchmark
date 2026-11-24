@@ -148,6 +148,7 @@ function prep(t) {
   const labels = Object.fromEntries(cats.map((c) => [c.key, c.label]));
   const rows = (t.queries || []).map((q) => ({
     id: q.id, title: q.title || "", level: q.level, common: q.common, view: q.view || [], unscored: q.unscored || null,
+    textDiffers: q.ch_text_differs || null,      // D-293: the campaigns sent different ClickHouse texts
     untimed: (q.detail || []).length > 0 && (q.detail || []).every((d) => d.timed === false),
     f: runs.map((_, i) => {
       const p = q.per_run[i] || {}, d = (q.detail || [])[i] || {};
@@ -568,7 +569,7 @@ function ladderRows(P, LR) {
     }
     const why = whyOf(P, r);
     out.push(`<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="nw b c-id">${esc(r.id)}</td><td class="c-t">${esc(r.title)}`
-      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.unscored ? ` <span class="badge mutb" title="${esc(r.unscored)} (D-180)">not scored by design</span>` : r.untimed ? ' <span class="badge mutb" title="run in the answer check only (TC-VAL-01); no campaign timed it">not timed</span>' : r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
+      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.unscored ? ` <span class="badge mutb" title="${esc(r.unscored)} (D-180)">not scored by design</span>` : r.untimed ? ' <span class="badge mutb" title="run in the answer check only (TC-VAL-01); no campaign timed it">not timed</span>' : r.textDiffers ? ` <span class="badge" title="${esc(r.textDiffers)}">ClickHouse text differs (D-293)</span>` : r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
       + `</td><td class="c-lad">${ladderSvg(P, r, LR)}</td>`
       + P.pairs.map((p) => ratioCell(r.view[p.k], p.slash)).join("")
       + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}${nNote(P, r.f[i].os_n)}</td>`).join("")
@@ -618,7 +619,7 @@ function matrixParts(t, P) {
         tds.push(`<td class="r${cls}${j === 0 ? " gs" : ""}" data-v="${pos(v) ? v : ""}"${tl ? ` title="${esc(tailTxt(tl))}"` : ""}>${div ? (pos(v) ? v.toFixed(2) : DASH) : fmtMs(v)}${k === "os" && i !== null ? nNote(P, r.f[i].os_n) : ""}${tl && pos(tl.v) ? `<span class="xs mut"> ${esc(tl.k.startsWith("max") ? "max" : tl.k)} n${esc(tl.n)}</span>` : ""}</td>`);
       });
     }
-    const why = whyOf(P, r);
+    const why = [r.textDiffers, whyOf(P, r)].filter((x) => x).join("; ");     // D-293 first
     return `<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="b nw c-id">${esc(r.id)}</td><td class="c-t ell" title="${esc(r.title)}">${esc(r.title)}</td>${tds.join("")}<td class="sm bad w170" title="${esc(why || (r.unscored ? "not scored by design: " + r.unscored : ""))}">${esc(why || (r.unscored ? "not scored by design (D-180)" : ""))}</td></tr>`;
   }).join("");
   const sm = `<tr class="lv"><td class="c-id">Geo mean (${t.common.n})</td><td class="c-t"></td>`
