@@ -28,6 +28,9 @@ TC-ALR-01 descriptions that now name them, the D-47 note, and the D-292 and D-18
 campaign-report.json is unchanged (the synthetic campaign times neither query). D-292's escaped _ in Q25's LIKE
 pattern (log\\_level) rebuilt the four again: the Q25 text, its answer-rule note, source note and text-change note,
 and the D-292 entry; nothing else differs.
+D-293 rebuilt all six references: the Q30 and Q32 ClickHouse texts (template and rendered), their answer rules, source
+notes and new text-change notes (full and concise), the G-19 and D-88 texts that name them and the D-293 entry;
+campaign-report.json gains `ch_text_forms` (empty: the synthetic runs store no texts). Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
