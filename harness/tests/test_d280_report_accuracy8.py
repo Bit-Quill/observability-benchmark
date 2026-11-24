@@ -38,8 +38,10 @@ NEW = {"recorded_by": cs.NEW, "settings": {"search.concurrent.max_slice_count": 
 
 
 def test_which_settings_the_benchmark_set_comes_from_the_recorded_schema_files():
-    assert C.benchmark_settings(_doc("r", {"opensearch/x.json": "ab"}))["set"] == {}
-    assert "none" in C.benchmark_settings(_doc("r", {"opensearch/x.json": "ab"}))["text"]
+    # D-286: a tree without the file names none only where the G-14 record's form shows such a tree
+    assert C.benchmark_settings(_doc("r", {"opensearch/x.json": "ab"}, NEW))["set"] == {}
+    assert "none" in C.benchmark_settings(_doc("r", {"opensearch/x.json": "ab"}, NEW))["text"]
+    assert C.benchmark_settings(_doc("r", {"opensearch/x.json": "ab"}))["set"] is None
     b = C.benchmark_settings(_doc("r", {C.PIN_FILE: PIN}))
     assert b["set"] == {"search.concurrent.max_slice_count": {"value": 8, "source": "persistent"}}
     assert b["text"].startswith("search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14")
@@ -185,7 +187,7 @@ def test_every_load_error_in_one_line():
                                                     "accepted_after_resend": 1}]}}}}}}}}}
     assert C.ingest(doc)[0]["os"]["load_errors"] == "spans: 1 bulk re-sent after HTTP 502, accepted"
     js = (ROOT / "mission-control" / "src" / "compare-view.js").read_text()
-    assert "load errors: ${esc(loadErr(r, P))}" in js and "Load errors (every one the clients recorded, D-283)" in js
+    assert "load errors: ${esc(loadErr(r, P))}" in js and "Load errors of the scored attempt (every one its clients recorded, D-283" in js
 
 
 # ------------------------------------------------------------------ D-284 labels

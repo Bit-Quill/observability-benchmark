@@ -1086,10 +1086,11 @@
      "key": "search.concurrent.max_slice_count",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     },
     {
@@ -1097,10 +1098,11 @@
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     },
     {
@@ -1108,13 +1110,15 @@
      "key": "analytics.query.distributed_engine",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     }
    ],
+   "cluster_settings_same": [],
    "common": {
     "ids": [
      "Q1",
@@ -11768,6 +11772,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -11791,6 +11796,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -12215,6 +12221,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -12238,6 +12245,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -12652,6 +12660,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -12675,6 +12684,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -14199,10 +14209,11 @@
      "key": "search.concurrent.max_slice_count",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     },
     {
@@ -14210,10 +14221,11 @@
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     },
     {
@@ -14221,13 +14233,15 @@
      "key": "analytics.query.distributed_engine",
      "known": 0,
      "one_only": false,
+     "same": false,
      "values": [
-      "not recorded",
-      "not recorded",
-      "not recorded"
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)",
+      "not in this merged report (built before D-271)"
      ]
     }
    ],
+   "cluster_settings_same": [],
    "common": {
     "ids": [
      "Q1",
@@ -24732,6 +24746,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -24755,6 +24770,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -25276,6 +25292,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -25299,6 +25316,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -25811,6 +25829,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -25834,6 +25853,7 @@
      ],
      "checked": 45,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "4a9d2f17ba8b"
      ],

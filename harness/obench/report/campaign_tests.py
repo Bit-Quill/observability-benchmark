@@ -464,7 +464,10 @@ def load_errors_of(us) -> dict:
                 out[(u["system"], u["round"])] = {"targets": le, "run": u.get("run"),
                                                    "evidence": loaderrors.evidence_name(u["round"], u["system"],
                                                                                         u.get("run")),
-                                                   "status": u.get("status"), "dir": u["dir"], "unit": u.get("unit")}
+                                                   "status": u.get("status"), "dir": u["dir"], "unit": u.get("unit"),
+                                                   # D-289: the re-send rule the load's own loader followed
+                                                   "resend_rule": loaderrors.resend_rule(os.path.join(u["dir"], "load"))
+                                                   if u["system"] == "os" else None}
                 ls_ = loaderrors.load_stop(u["dir"])            # D-279: the nodes' HTTP connections at a stop
                 hs = conndiag.http_around(u["dir"], ls_.get("at_t")) if ls_ else None
                 if hs:
@@ -521,6 +524,43 @@ def _nores_note(v) -> str:
     return escape("; bulks re-sent after no response may have been applied twice: " + loaderrors.resent_names(lst))
 
 
+NEW_RULE = ("per D-278 also bulks whose connection the domain closed without a response, or that were never sent "
+            "because the connection could not be opened, as a 502; an engine_exception or any other 5xx item, and a "
+            "bulk that timed out waiting for its answer, stop the load")
+OLD_RULE = ("an engine_exception or any other 5xx item, and a bulk without a response, stop the load (D-174; from "
+            "D-278 on, a bulk whose connection the domain closed without a response, or that was never sent, is re-sent "
+            "as a 502)")
+
+
+def _resend_rule_text(les: dict) -> str:
+    """D-289: the re-send rule of the OpenSearch loads on this page as each load's own loader followed it
+    (loaderrors.resend_rule, from its clients' per-file records); where a load does not record it, the rule of the
+    code that built the report, named as such."""
+    by = {}
+    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        if s == "os":
+            by.setdefault(le.get("resend_rule"), []).append(r)
+    rnd = lambda rs: "round%s %s" % ("s" if len(rs) > 1 else "", ", ".join(str(x) for x in rs))
+    if not by or set(by) == {loaderrors.RULE_D278}:
+        return NEW_RULE + "."
+    if set(by) == {loaderrors.RULE_D176}:
+        return OLD_RULE + ", the rule this page's OpenSearch loads followed: their clients' per-file records " \
+            "(worker.json) count no re-sent bulk without a response, a count D-278 added."
+    if set(by) == {None}:
+        return NEW_RULE + " (the rule of the code that built this report: the loads' records do not show which rule " \
+            "their loader followed)."
+    parts = []
+    if by.get(loaderrors.RULE_D278):
+        parts.append("%s (OpenSearch): %s" % (rnd(by[loaderrors.RULE_D278]), NEW_RULE))
+    if by.get(loaderrors.RULE_D176):
+        parts.append("%s (OpenSearch, a loader before D-278, as its clients' per-file records show): %s" % (
+            rnd(by[loaderrors.RULE_D176]), OLD_RULE))
+    if by.get(None):
+        parts.append("%s (OpenSearch, the rule not recorded by the load): %s, the rule of the code that built this "
+                     "report" % (rnd(by[None]), NEW_RULE))
+    return "; ".join(parts) + "."
+
+
 def le_html(les: dict, href_prefix: str = "") -> str:
     """D-176: every item and request error of the load units, per round, system and target."""
     if not les:
@@ -529,10 +569,8 @@ def le_html(les: dict, href_prefix: str = "") -> str:
            'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
            'the first and last time (UTC), how many were re-sent, accepted after a re-send, left unresolved (the load '
            'stopped) or not stored, and one example. Re-sent per D-176: items answered 429 or out_of_memory_exception '
-           '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); per '
-           'D-278 also bulks whose connection the domain closed without a response, or that were never sent because '
-           'the connection could not be opened, as a 502; an engine_exception or any other 5xx item, and a bulk that '
-           'timed out waiting for its answer, stop the load. The row check (G-03) decides whether a re-send '
+           '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); '
+           + escape(_resend_rule_text(les)) + ' The row check (G-03) decides whether a re-send '
            'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
            'the file linked per load. Nothing here is read from the target.</p>']
     for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
