@@ -26,6 +26,8 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import ConnectTimeoutError, NewConnectionError, ReadTimeoutError
 
+from .conninfo import Track
+
 DEFAULT_POOL = 10              # requests' default pool_maxsize (connections kept per host)
 _tl = threading.local()
 
@@ -116,12 +118,12 @@ def _timed_connect(self, base):
             _tl.ns += time.perf_counter_ns() - t0
 
 
-class TimedHTTPConnection(HTTPConnection):
+class TimedHTTPConnection(Track, HTTPConnection):      # Track: the connection identity (D-279)
     def connect(self):
         return _timed_connect(self, HTTPConnection)
 
 
-class TimedHTTPSConnection(HTTPSConnection):
+class TimedHTTPSConnection(Track, HTTPSConnection):
     def connect(self):          # TCP connect and the TLS handshake
         return _timed_connect(self, HTTPSConnection)
 

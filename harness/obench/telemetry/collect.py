@@ -21,13 +21,14 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-OS_STATS_PATH = "/_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker"
+OS_STATS_PATH = "/_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker,http"
 KEEP = ("os.cpu.percent", "os.cpu.load_average.1m", "os.mem.used_percent", "os.mem.free_in_bytes",
         "jvm.mem.heap_used_percent", "jvm.mem.heap_used_in_bytes", "jvm.uptime_in_millis",
         "process.cpu.percent", "fs.total.available_in_bytes", "indices.search.query_total",
         "indices.search.query_time_in_millis", "indices.search.query_current", "indices.indexing.index_total",
         "indices.indexing.index_time_in_millis", "indices.refresh.total", "indices.merges.current",
-        "indices.segments.count", "indices.store.size_in_bytes", "indices.docs.count")
+        "indices.segments.count", "indices.store.size_in_bytes", "indices.docs.count",
+        "http.current_open", "http.total_opened")       # D-279: each node's open and opened HTTP connections
 KEEP_PREFIX = ("jvm.gc.collectors.", "fs.io_stats.total.", "thread_pool.", "breakers.")
 KEEP_SUFFIX = ("collection_count", "collection_time_in_millis", "operations", "read_kilobytes", "write_kilobytes",
                "read_operations", "write_operations", "io_time_in_millis", ".queue", ".rejected", ".active",
