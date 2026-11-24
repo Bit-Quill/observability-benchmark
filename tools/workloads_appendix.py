@@ -739,7 +739,7 @@ CHECKS = {
              "'default_format')",
     "facts_os": "GET /; GET /_nodes/os,jvm,process; GET /_cluster/settings?include_defaults=true&flat_settings=true; "
                 "GET /_cat/nodes?format=json&h=id,name,node.role,heap.max,ram.max,cpu,uptime",
-    "telemetry_os": "GET /_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker",
+    "telemetry_os": "GET /_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker,http",
     "bulk_query": "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type",
 }
 def invariants():
