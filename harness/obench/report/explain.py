@@ -188,7 +188,46 @@ def as_run(wa: dict, ran: dict | None) -> dict:
                     d[k] = v
                 rec[part] = d
         qs[q] = rec
-    return dict(wa, queries=qs)
+    out = dict(wa, queries=qs)
+    if early:
+        out = _untimed_before(out, sorted(early))
+    return out
+
+
+# the tests that ran a query marked `unsupported` (D-47): the answer check and the capability table
+KEPT_UNSUPPORTED = ("TC-VAL-01", "TC-VAL-02", "TC-CAP-01")
+
+
+def _untimed_before(wa: dict, qids: list) -> dict:
+    """D-292: runs that sent the earlier text of these queries did not time them (D-47 kept them out of every timed
+    test, mix and alert template): their ids leave the timed tests' query lists and texts, and their records list only
+    the tests that ran them."""
+    rx = re.compile(r"(?<![\w-])(?:%s)(?:, |(?=\s*[|)\n]|$))" % "|".join(re.escape(q) for q in qids))
+
+    def strip(o):
+        if isinstance(o, str):
+            return re.sub(r", (?=\s*\|)", " ", rx.sub("", o))
+        if isinstance(o, list):
+            return [strip(x) for x in o if x not in qids]
+        if isinstance(o, dict):
+            return {k: strip(v) for k, v in o.items()}
+        return o
+    tests = {t: (v if t in KEPT_UNSUPPORTED else strip(v)) for t, v in (wa.get("tests") or {}).items()}
+    qs = dict(wa.get("queries") or {})
+    for q in qids:
+        if q not in qs:
+            continue
+        rec = dict(qs[q])
+        facts = []
+        for k, v in rec.get("facts") or []:
+            if k in ("T0 tests", "T1 tests"):
+                v = ", ".join(x for x in str(v).split(", ") if x in KEPT_UNSUPPORTED) or "none"
+            elif k in ("Mixes", "Dashboards / alerts") and v and v != "none":
+                v = "%s (listed, not sent: these runs ran the text before D-292, which one engine refused)" % v
+            facts.append([k, v])
+        rec["facts"] = facts
+        qs[q] = rec
+    return dict(wa, tests=tests, queries=qs)
 
 
 def as_run_ppl(text: str, ran: str | None, qid: str | None = None) -> str:
