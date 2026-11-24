@@ -200,6 +200,50 @@ class Conductor:
         write_json(self.run.p("reuse-check.json"), prev)
         return why
 
+    def unloaded_rounds(self, st, by_key) -> dict:
+        """D-294: {round: systems} of the rounds whose steps read data that no step of this execution loads (a plan
+        without a load step, `--reuse-load`); steps already finished are left out. A resumed run whose load step
+        is in its step list is not listed (its load proved the data, G-03)."""
+        steps = [(rec, by_key.get(rec["key"])) for rec in st.get("steps") or []]
+        loads = {getattr(step, "round", None) for _, step in steps if step is not None and
+                 getattr(step.test, "phase", None) == "load" and getattr(step.test, "type", None) == "ingest"}
+        out = {}
+        for rec, step in steps:
+            rnd = getattr(step, "round", None)
+            if step is None or rnd is None or rec.get("status") in ("done", "skipped", "invalid") or rnd in loads:
+                continue
+            systems = [s for s in (getattr(step, "systems", None) or ()) if s in SYSTEMS]
+            if getattr(step.test, "phase", None) in NEEDS_DATA and systems:
+                sy = out.setdefault(rnd, [])
+                sy.extend(s for s in systems if s not in sy)
+        return out
+
+    def data_problem(self, st, by_key) -> str | None:
+        """D-294: the data check (obench.datacheck) of every round this execution reads without loading it: each
+        system's indexes or tables hold exactly the tier's dataset (the row check's readings against the dataset's
+        expected values) and each ClickHouse table is the current schema file's. Recorded in data-check.json.
+        -> the halt reason, or None."""
+        rounds = self.unloaded_rounds(st, by_key)
+        if not rounds:
+            return None
+        from . import datacheck
+        recs, why = {}, None
+        for r, systems in sorted(rounds.items()):
+            try:
+                rec = datacheck.check(lambda s, r=r: self.lane_env(s, r), sorted(systems, key=SYSTEMS.index),
+                                      dataset(self.env, self.plan.tier))
+            except Exception as e:  # noqa: BLE001  no expected values or no reading: nothing is proven
+                rec = {"ok": False, "checks": [], "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+            recs[str(r)] = rec
+            if not why:
+                why = ("the data check could not run (D-294): %s" % rec["error"]) if rec.get("error") else \
+                    datacheck.problem(rec)
+        prev = read_json(self.run.p(datacheck.FILE), {}) or {}
+        prev.setdefault("checks", []).append({"at": now_iso(), "tier": self.plan.tier, "rounds": recs,
+                                              "ok": not why})
+        write_json(self.run.p(datacheck.FILE), prev)
+        return why
+
     # ---------------------------------------------------------------- units
     def _hook(self, gate, system, phase, env, ad, joint=False):
         if system not in HOOK_SYSTEMS.get(gate, set(SYSTEMS)):
@@ -495,7 +539,7 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
-        why = self.reuse_problem(st, by_key)
+        why = self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
         if why:
             st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
             self.run.save_state(st)
