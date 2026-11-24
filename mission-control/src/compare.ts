@@ -581,7 +581,7 @@ export function csCell(rec: any, key: string): string {
 // D-280: as compare.py PIN_FILES, benchmark_settings(), cluster_settings_cell() and cluster_settings_diff()
 const PIN_FILE = "opensearch/cluster-settings.json";
 const PIN_FILES: Record<string, Doc> = { "9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896": { persistent: { "search.concurrent.max_slice_count": 8 } } };
-const BY_BENCHMARK = "set by the benchmark at prepare, D-133";
+const BY_BENCHMARK = "set by the benchmark, D-133";
 const valueText = (v: any) => (typeof v === "string" ? v : pyJson(v));
 function benchmarkSettings(doc: Doc): Doc {
   const sc = isObj(doc.systems) && isObj(doc.systems.schemas) ? doc.systems.schemas : {};
