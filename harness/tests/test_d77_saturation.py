@@ -141,7 +141,7 @@ def test_m_core_q_plan_scope():
     covers = {q for q in cat.ids() if any(s[:2] in ("QA", "QB") for s in
                                           [cat.get(q).meta.get("source", "")] + list(cat.get(q).meta.get("covers") or []))}
     assert set(t["TC-VAL-01"].queries) == covers and len(covers) == 20
-    assert set(t["TC-SER-01"].queries) == covers - {"Q25", "Q36"}         # unsupported on OS-OPT: not timed
+    assert set(t["TC-SER-01"].queries) == covers                      # D-292: Q25 and Q36 are timed too
     assert all(cat.get(q).data in ("logs", "qlogs") for q in covers)     # the plan loads no spans
     assert t["TC-HOLD-01"].params["of"] == ["TC-CON-04"] and t["TC-PEAK-01"].params["of"] == ["TC-CON-04"]
 
