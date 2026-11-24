@@ -176,9 +176,9 @@ def test_every_load_error_in_one_line():
          "accepted_after_resend": 2},
         {"kind": "bulk", "status": "no response", "type": "RemoteDisconnected", "count": 18, "unresolved": 18}]}}}
     assert C.load_errors_text(le) == (
-        "logs: 1,200 items at status 429 es_rejected_execution_exception (1,200 re-sent, 1,200 accepted after the "
-        "re-send); 3 bulks answered HTTP 429 (3 re-sent); 2 bulks re-sent after no response (connection closed), all "
-        "accepted; 18 bulks got no response (18 unresolved)")
+        "logs: 1,200 items at status 429 es_rejected_execution_exception: 1,200 re-sent (1,200 accepted after the "
+        "re-send); 3 bulks answered HTTP 429: 3 re-sent; 2 bulks re-sent after no response (connection closed), all "
+        "accepted; 18 bulks got no response: 18 unresolved")
     assert C.load_errors_text({"targets": {}}) is None and C.load_errors_text(None) is None
     doc = {"tests": {"per_test": {"TC-ING-01": {"os": {"rounds": {"1": {"rows": 10}}, "load_errors": {"1": {
         "targets": {"obench-spans-r1": {"groups": [{"kind": "bulk", "status": "502", "count": 1, "resent": 1,

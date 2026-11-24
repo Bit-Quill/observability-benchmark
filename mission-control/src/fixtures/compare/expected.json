@@ -3450,7 +3450,7 @@
         }
        },
        "os": {
-        "load_errors": "logs: 12 items at status 500 i_o_exception (12 re-sent, 10 accepted after the re-send; 2 unresolved); 2 bulks got no response (connection closed) (2 unresolved)",
+        "load_errors": "logs: 12 items at status 500 i_o_exception: 12 re-sent (10 accepted after the re-send), 2 unresolved; 2 bulks got no response (connection closed): 2 unresolved",
         "rows": 200085620,
         "rows_per_s": 321100.362,
         "seconds": 623.125,
