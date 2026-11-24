@@ -851,7 +851,7 @@ function catDoc(docs: Doc[]): [Doc, string | null] {
 
 // D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
 export const CH_TEXT_QUERIES = ["Q30", "Q32"];
-const CH_FORM_LABEL: Record<string, string> = { "D-293": "lower(Body) LIKE lower('%frag%') (before D-293)", current: "Body ILIKE '%frag%'" };
+const CH_FORM_LABEL: Record<string, string> = { "D-293": "the text before D-293 (lower(Body) LIKE)", current: "the D-293 text (Body ILIKE)" };
 
 // {qid: forms} of the ClickHouse texts of Q30 and Q32 a campaign's runs sent (campaign-report.json ch_text_forms); a
 // report without the field was built before D-293, so its runs sent the earlier form

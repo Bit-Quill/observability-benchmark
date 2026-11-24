@@ -236,7 +236,7 @@ def test_a_comparison_of_campaigns_that_sent_different_texts_leaves_them_out_of_
     rows = {q["id"]: q for q in t["queries"]}
     for q in ("Q30", "Q32"):
         assert not rows[q]["common"] and rows[q]["ch_text_differs"].startswith("ClickHouse text differs (D-293): A sent "
-                                                                                "Body ILIKE")
+                                                                                "the D-293 text (Body ILIKE)")
         assert rows[q]["per_run"] == {x["id"]: x for x in base["queries"]}[q]["per_run"]   # its numbers still shown
         assert any(w.startswith("%s left out of the common set: ClickHouse text differs (D-293)" % q) for w in t["warnings"])
     assert t["runs"][0]["common"]["n"] == base["common"]["n"] - 2           # every score over the smaller set
@@ -249,7 +249,7 @@ def test_the_page_carries_the_mark():
     a, b = _real("flv1-os37-S"), _real("flv1-os39-nomgr-S")
     model = C.compare([dict(a, ch_text_forms={"Q30": ["current"], "Q32": ["current"]}), b], ["A", "B"])
     html = C.render(model, "t")
-    assert "ClickHouse text differs (D-293): A sent Body ILIKE" in html       # the model the view draws the badge from
+    assert "ClickHouse text differs (D-293): A sent the D-293 text (Body ILIKE)" in html       # the model the view draws the badge from
     assert "r.textDiffers" in html                                           # the renderer that draws it
 
 

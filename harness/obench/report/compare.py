@@ -1110,7 +1110,7 @@ def _cat_doc(docs):
 
 # D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
 CH_TEXT_QUERIES = ("Q30", "Q32")
-CH_FORM_LABEL = {"D-293": "lower(Body) LIKE lower('%frag%') (before D-293)", "current": "Body ILIKE '%frag%'"}
+CH_FORM_LABEL = {"D-293": "the text before D-293 (lower(Body) LIKE)", "current": "the D-293 text (Body ILIKE)"}
 
 
 def ch_text_forms(doc) -> dict:
