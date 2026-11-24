@@ -61,12 +61,14 @@ def test_markers():
 
 def test_catalog_full_text_queries_filter_on_the_index_expression(cat):
     ft = sorted(q for q in cat.ids() if textidx.is_fulltext(cat.get(q).text("ch", "chsql")))
-    assert ft == ["Q26", "Q27", "Q28", "Q29", "Q30", "Q32", "Q44"]
+    # D-293: Q30 and Q32 filter with Body ILIKE, which reads no text index, so G-19 does not check them
+    assert ft == ["Q26", "Q27", "Q28", "Q29", "Q44"]
     # an exclusion (Q37) is not a full-text filter the index can answer: it must not name the index expression
     assert "lower(Body)" not in cat.get("Q37").text("ch", "chsql")
     for q in cat.ids():
         t = cat.get(q).text("ch", "chsql") or ""
-        assert "hasTokenCaseInsensitive" not in t and "Body ILIKE" not in t, q
+        assert "hasTokenCaseInsensitive" not in t, q
+        assert ("Body ILIKE" in t) == (q in ("Q30", "Q32")), q          # D-293: the only ILIKE texts
         if "positionCaseInsensitive(Body" in t:
             # Q25: inside countIf over the whole window; Q37: an exclusion. No index can narrow either
             assert q in ("Q25", "Q37"), q
@@ -83,10 +85,25 @@ def test_check_passes_for_every_pool_value_and_explains_the_local_table(cat, rc)
 
 
 def test_check_fails_naming_query_and_literal(cat, rc):
-    be = Stub(lambda text: LISTED_ONLY if "LIKE" in text else USED)
-    doc = textidx.check(be, cat, ["Q26", "Q30"], rc)
-    assert doc["status"] == "fail" and doc["detail"].startswith("text index idx_lower_body not used: Q30 {'frag': ")
+    be = Stub(lambda text: LISTED_ONLY if "hasPhrase" in text else USED)
+    doc = textidx.check(be, cat, ["Q26", "Q28"], rc)
+    assert doc["status"] == "fail" and doc["detail"].startswith("text index idx_lower_body not used: Q28 {'phrase': ")
     assert all(r["used"] for r in doc["checked"] if r["query"] == "Q26")
+
+
+def test_q30_q32_are_not_checked_and_every_other_text_still_is(cat, rc):
+    """D-293: the Body ILIKE texts of Q30 and Q32 are not G-19 texts (a plan that reads no text index is right for
+    them); the other full-text queries of every timed set are still checked for every pool value."""
+    be = Stub(lambda text: LISTED_ONLY)
+    doc = textidx.check(be, cat, ["Q30", "Q32"], rc)
+    assert doc["status"] == "skip" and not doc["checked"] and not be.seen
+    be = Stub(lambda text: USED)
+    doc = textidx.check(be, cat, list(cat.ids()), rc)
+    assert doc["status"] == "pass"
+    assert {r["query"] for r in doc["checked"]} == {"Q26", "Q27", "Q28", "Q29", "Q44"}
+    for system in ("ch", "cs"):
+        for q in ("Q30", "Q32"):
+            assert not textidx.is_fulltext(cat.get(q).text(system, "chsql"))
 
 
 def test_require_raises_and_writes_evidence_g19_fails(cat, tmp_path):
