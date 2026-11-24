@@ -106,7 +106,7 @@ is checked against the seed corpus before use.
 |---|---|---|
 | I-1 | every access body contains exactly one `logtype=ws:access`, `http_status=`, `uri="`, `user_agent="` and `true_client_ip=` field, in that order, and its status equals `http_status` | QB9 and QB10 parse them with `rex`; QA10 reads the attribute |
 | I-2 | the tokens `logtype` and `ws:access` are adjacent only in the literal `logtype=ws:access` | QA2, QB3, QB10: phrase match and substring agree |
-| I-3 | the tokens `level` and `error` are adjacent only in the literal `"level":"ERROR"` | QA11: phrase match and substring agree |
+| I-3 | the tokens `level` and `error` are adjacent only in the literal `"level":"ERROR"` | QA11 (Q25): the PPL `LIKE` on `LOWER(body)` and the ClickHouse substring test count the same rows |
 | I-4 | every body contains at least one `[A-Za-z0-9_]` character; JSON bodies never carry an empty `LOG_LEVEL` | QB7, QB8, QB11: no null or empty extraction outside the documented null group |
 | I-5 | bodies are ASCII | QB6 and QB13 compare bodies byte by byte |
 | I-6 | the substring `error` (any case) appears in a known share of bodies per service, recorded in `pools.json` | QB15 selectivity |
@@ -261,8 +261,8 @@ seed integer (section 6); numbers are tier M (section 3.4).
 | from `body` at query time: `uri`, `true_client_ip` | logs | high | grow with logs and users | Q33 (`uri`, extracted, not used); `true_client_ip`: none |
 | from `body` at query time: `user_agent` | logs | low (bounded, about 3,000) | fixed agent pool | Q33 (extracted, not used) |
 
-Query ids are those of the unified set (`queries/catalog/queries.yaml`, D-104); Q23 and Q34 are unsupported on
-OS-OPT and not timed, and Q40 and Q41 are not timed while their join right side exceeds the limit (D-35). Q6 and Q25
+Query ids are those of the unified set (`queries/catalog/queries.yaml`, D-104); every query is timed on both engines
+(the two OS-OPT refused as written, QA11 and QB11, run since D-292 with rewritten texts), except that Q40 and Q41 are not timed while their join right side exceeds the limit (D-35). Q6 and Q25
 return every field of the logs layout, so on logs `observed_timestamp` and `user_id` (high), `trace_flags`, `host_name`,
 `scope_name` and `scope_version` (low) and the resource and log attribute maps are fetched but filtered, grouped and
 sorted by no query (D-103). Read by no query (storage and ingest only): on spans, `user_id` (high), `host_name`,

@@ -279,7 +279,7 @@ texts:
 - id: Q25
   data: logs
   cs: |
-    SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+    SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0 OR positionCaseInsensitive(Body, '"log_level":"error"') > 0) AS errors,
            `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
     FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' GROUP BY `__hdx_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
   cs_changes:

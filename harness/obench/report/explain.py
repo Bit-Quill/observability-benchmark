@@ -151,31 +151,65 @@ def ran_texts(rounds) -> dict:
     return out
 
 
+CH_TEXT_KEYS = ("clickhouse_sql", "clickstack_sql")
+
+
 def as_run(wa: dict, ran: dict | None) -> dict:
     """D-250: a query whose runs sent its distinct count as `dc(` or `distinct_count(` (runs before D-250) shows its
-    PPL texts in that form, the texts it ran; every other record is unchanged."""
-    fix = {}
+    PPL texts in that form, the texts it ran. D-292: a query whose runs sent the text of before a query-scoped
+    revision (textcheck.REVISIONS: Q25, Q36) shows its PPL and ClickHouse texts in that form. Every other record is
+    unchanged."""
+    from . import textcheck
+    fix, early = {}, {}
     for q, t in (ran or {}).items():
+        if q not in (wa.get("queries") or {}):
+            continue
         m = EARLIER.search(t or "")
-        if q in (wa.get("queries") or {}) and m and not APPROX.search(t):
+        if m and not APPROX.search(t):
             fix[q] = m.group(1) + "("
-    if not fix:
+        dec = textcheck.earlier(q, t, "os")
+        if dec:
+            early[q] = dec
+    if not fix and not early:
         return wa
     qs = dict(wa["queries"])
-    for q, old in fix.items():
+    for q in set(fix) | set(early):
         rec = dict(qs[q])
         for part in ("template", "rendered"):
             if isinstance(rec.get(part), dict):
-                rec[part] = {k: (APPROX.sub(old, v) if k in PPL_TEXT_KEYS and isinstance(v, str) else v)
-                             for k, v in rec[part].items()}
+                d = dict(rec[part])
+                for k, v in d.items():
+                    if not isinstance(v, str):
+                        continue
+                    if k in PPL_TEXT_KEYS and q in fix:
+                        v = APPROX.sub(fix[q], v)
+                    if q in early and (k in PPL_TEXT_KEYS or k in CH_TEXT_KEYS):
+                        v = textcheck.as_earlier(q, v, "os" if k in PPL_TEXT_KEYS else "ch", early[q])
+                    d[k] = v
+                rec[part] = d
         qs[q] = rec
     return dict(wa, queries=qs)
 
 
-def as_run_ppl(text: str, ran: str | None) -> str:
-    """D-250, as as_run: one PPL text in the distinct-count form of `ran`, the text the run sent (ran_texts)."""
+def as_run_ppl(text: str, ran: str | None, qid: str | None = None) -> str:
+    """D-250, as as_run: one PPL text in the distinct-count form of `ran`, the text the run sent (ran_texts); with
+    `qid`, also in the earlier form of a D-292 revision when `ran` used it."""
     m = EARLIER.search(ran or "")
-    return APPROX.sub(m.group(1) + "(", text) if text and m and not APPROX.search(ran) else text
+    out = APPROX.sub(m.group(1) + "(", text) if text and m and not APPROX.search(ran) else text
+    if qid and out:
+        from . import textcheck
+        dec = textcheck.earlier(qid, ran, "os")
+        if dec:
+            out = textcheck.as_earlier(qid, out, "os", dec)
+    return out
+
+
+def as_run_ch(text: str, ran: str | None, qid: str) -> str:
+    """D-292: one ClickHouse text of `qid` in the earlier form of a revision when the run's PPL text `ran` used the
+    earlier form of the same revision (the two texts of one query changed together)."""
+    from . import textcheck
+    dec = textcheck.earlier(qid, ran, "os")
+    return textcheck.as_earlier(qid, text, "ch", dec) if dec and text else text
 
 
 def appendix_for(wa: dict, timed, ran: dict | None = None) -> dict:
@@ -366,7 +400,8 @@ class Explainer:
         a round report (texts only; the round's numbers are in that report's own tables and panels)."""
         from .. import catalog
         self.root, self.doc, self.ctx, self.round = root, doc, ctx or {}, round_report
-        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx),
+        self.timed = report_timed(doc, ctx)
+        self.wa = appendix_for(wa if wa is not None else appendix_json(root), self.timed,
                                (ctx or {}).get("ran_texts"))
         self.dec = decisions(root)
         self.gates = gate_rows(root)
@@ -1213,6 +1248,9 @@ class Explainer:
         if uns:
             ov.append("<dt>Not timed</dt><dd>%s</dd>" % "; ".join("%s: %s" % (NAME.get(s, s), self.md(t))
                                                                     for s, t in sorted(uns.items())))
+        rn = w.get("report_note") or ((uq.meta.get("report_note") if uq else None) or "")
+        if rn:                          # D-292: how the text differs from its source query and why
+            ov.append("<dt>Text change</dt><dd>%s</dd>" % self.md(str(rn).strip()))
         for lim in w.get("limits") or []:
             ov.append("<dt>Limit</dt><dd>%s</dd>" % self.md(lim))
         ov.append("</dl>")
@@ -1340,9 +1378,11 @@ class Explainer:
             if any(p.get("mix") == m for p in ps):
                 users.append(tid)
                 sent |= set(t.get("queries") or [])
+        if self.timed:                  # D-292: what the report's runs timed, not what the current plans name
+            sent &= self.timed
         rows = [[self.trig(q), escape(((self.wa.get("queries") or {}).get(q) or {}).get("title") or ""),
                  escape(str(wv)), "%.2f%%" % (100.0 * float(wv) / tot),
-                 "" if not users or q in sent else "not sent by the timed tests (marked unsupported in the catalog)"]
+                 "" if not users or q in sent else "not sent by the timed tests of these runs"]
                 for q, wv in wts.items()]
         slo = spec.get("slo") or {}
         body = ("<dl><dt>Persona</dt><dd>%s</dd><dt>Mix target</dt><dd>p99 &lt;= %s ms, errors &lt; %s</dd></dl>"
