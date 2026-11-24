@@ -263,9 +263,11 @@ def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
         st.setdefault("item_retries", int(tot.get("item_retries_transient") or 0))
         st.setdefault("items_failed", int(tot.get("item_errors") or 0))
         st.setdefault("item_failure_reason", tot.get("item_failure_reason"))
-        if tot.get("item_resent") or tot.get("bulks_resent_502") or tot.get("retries_429"):     # D-176
+        if (tot.get("item_resent") or tot.get("bulks_resent_502") or tot.get("bulks_resent_no_response")
+                or tot.get("retries_429")):     # D-176, D-278
             st.setdefault("with_retries", {"items_resent": tot.get("item_resent") or {},
                                            "bulks_resent": int(tot.get("bulks_resent_502") or 0) +
+                                           int(tot.get("bulks_resent_no_response") or 0) +
                                            int(tot.get("retries_429") or 0),
                                            "retry_s": round(float(tot.get("retry_s") or 0), 3)})
     if st["seconds"]:
@@ -356,7 +358,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
         if system == "os":
             rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) - r.get("items_retry", 0)
                        - r.get("items_unresolved", 0) for r in mine if r.get("code") == 200)
-            # D-176: a whole bulk answered 502 and sent again is a retry, not an error; its re-send is counted
+            # D-176, D-278: a whole bulk answered 502, or without a response, and sent again is a retry, not an error;
+            # its re-send is counted
             errs = sum(r.get("items_err", 0) + r.get("items_unresolved", 0) +
                        (0 if r.get("code") in (200, 429) or r.get("outcome") == "re-sent" else 1) for r in mine)
             rej = sum((1 if r.get("code") == 429 else 0) + r.get("items_429", 0) for r in mine)

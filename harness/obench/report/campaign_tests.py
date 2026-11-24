@@ -505,6 +505,15 @@ def le_req_rows(s, r, tgt, v) -> list:
              "<code>%s</code>" % escape(x["error"]) if x.get("error") else "-"] for x in v.get("requests") or []]
 
 
+def _nores_note(v) -> str:
+    """D-278: the re-sent bulks without a response of a target whose row check differs; they may have been applied
+    twice (HTML, escaped; empty when there are none)."""
+    lst = v.get("resent_no_response")
+    if not lst:
+        return ""
+    return escape("; bulks re-sent after no response may have been applied twice: " + loaderrors.resent_names(lst))
+
+
 def le_html(les: dict, href_prefix: str = "") -> str:
     """D-176: every item and request error of the load units, per round, system and target."""
     if not les:
@@ -513,8 +522,10 @@ def le_html(les: dict, href_prefix: str = "") -> str:
            'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
            'the first and last time (UTC), how many were re-sent, accepted after a re-send, left unresolved (the load '
            'stopped) or not stored, and one example. Re-sent per D-176: items answered 429 or out_of_memory_exception '
-           '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); an '
-           'engine_exception or any other 5xx item stops the load. The row check (G-03) decides whether a re-send '
+           '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); per '
+           'D-278 also bulks whose connection the domain closed without a response, or that were never sent because '
+           'the connection could not be opened, as a 502; an engine_exception or any other 5xx item, and a bulk that '
+           'timed out waiting for its answer, stop the load. The row check (G-03) decides whether a re-send '
            'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
            'the file linked per load. Nothing here is read from the target.</p>']
     for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -536,7 +547,7 @@ def le_html(les: dict, href_prefix: str = "") -> str:
                                ("; first: " + escape(", ".join("%s %s -> %s" % (x.get("group"), x.get("expected"),
                                                                                 x.get("got"))
                                                                for x in rc.get("first_groups") or [])))
-                               if rc.get("first_groups") else ""))
+                               if rc.get("first_groups") else "") + _nores_note(v))
             more = int(v.get("requests_total") or 0) - len(v.get("requests") or [])
             if more > 0:
                 out.append('<p class="note">%s: %d more failed requests not listed here (in the per-item list).</p>'

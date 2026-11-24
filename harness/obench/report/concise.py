@@ -454,7 +454,7 @@ def load_errors_html(doc: dict) -> str:
     les = {(s, int(r)): v for s in ("os", "ch") for r, v in ((pt.get(s) or {}).get("load_errors") or {}).items()}
     if not les:
         return ""
-    from .campaign_tests import le_group_rows, le_req_rows
+    from .campaign_tests import _nores_note, le_group_rows, le_req_rows
     from .html import table
     out = ['<h3 id="load-errors">Load errors</h3><p class="mut sm">Every item and request error of each round\'s load '
            'as its clients recorded them, grouped by kind, status and type, with what happened to them; the per-item '
@@ -472,9 +472,9 @@ def load_errors_html(doc: dict) -> str:
             rc = v.get("rowcheck")
             if rc:
                 out.append('<p><span class="bad">Row check (G-03) of %s differs</span>: %s rows expected, %s stored '
-                           '(%+d); %s groups differ.</p>' % (escape(tgt), _n(rc.get("rows_expected")),
-                                                            _n(rc.get("rows_got")), rc.get("rows_more") or 0,
-                                                            _n(rc.get("groups_differ"))))
+                           '(%+d); %s groups differ%s.</p>' % (escape(tgt), _n(rc.get("rows_expected")),
+                                                              _n(rc.get("rows_got")), rc.get("rows_more") or 0,
+                                                              _n(rc.get("groups_differ")), _nores_note(v)))
         if g:
             out.append(table(loaderrors.GROUP_HEAD, g))
         if q:

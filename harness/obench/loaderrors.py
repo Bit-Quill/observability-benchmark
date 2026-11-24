@@ -12,7 +12,13 @@ ClickHouse) and, since D-176, one line per failed OS-OPT bulk item and per item 
 - `flag`: when the load re-sent anything, the "with retries" flag: items re-sent per error type, bulks re-sent and
   the client time spent in retries (the latency of each re-send plus the backoff before it, summed over the loader
   processes);
-- `rowcheck`: the G-03 difference of the target when the unit's row check failed (load-check.json).
+- `rowcheck`: the G-03 difference of the target when the unit's row check failed (load-check.json);
+- `resent_no_response` (D-278): the bulks re-sent after their connection closed without a response, or that were
+  never sent, with their attempts and whether a re-send was accepted; such a bulk may have been applied twice.
+
+A bulk without a response is shown by what the client's exception told (D-278, the record's `transport`): "no response
+(connection closed)" or "not sent (connection failed)"; any other one, and every record before D-278, as "no
+response".
 
 Records written before D-176 have no item lines, no attempt numbers and no wait times: the item outcomes are then
 read from each response line's counts (items re-sent, still failed), "accepted after a re-send" is given only when
@@ -50,6 +56,19 @@ def _clean(text) -> str | None:
         return None
     from .redact import scrub_addresses_str, scrub_str
     return scrub_addresses_str(scrub_str(str(text)))[:300]
+
+
+RESEND_KEYS = ("502", "closed", "connect")      # a re-send's `resend` for a whole bulk (D-176, D-278)
+
+
+def status_of(r: dict):
+    """The HTTP status a report shows for an OS-OPT request record: its code, or for a bulk without a response what
+    the client's exception told (D-278)."""
+    from .loaders.os_bulk import NO_RESPONSE_STATUS
+    code = r.get("code")
+    if not code:
+        return NO_RESPONSE_STATUS.get(r.get("transport"), code)
+    return code
 
 
 def _key_rule(key: str) -> str:
@@ -100,7 +119,7 @@ def flag_of_records(recs: list, items: list | None = None) -> dict | None:
             for k, v in split_line(r).items():
                 if v["resent"]:
                     by[k] = by.get(k, 0) + v["resent"]
-    bulks = sum(1 for r in recs if r.get("code") == 429 or (r.get("code") == 502 and r.get("outcome") == "re-sent"))
+    bulks = sum(1 for r in recs if r.get("code") == 429 or (r.get("code") in (0, 502) and r.get("outcome") == "re-sent"))
     timed = [r for r in recs if r.get("resend") or r.get("wait_s")]
     if not by and not bulks:
         return None
@@ -201,7 +220,7 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
             if not _failed_req(r):
                 continue
             ch = r["_kind"] == "ch"
-            code = r.get("status") if ch else r.get("code")
+            code = r.get("status") if ch else status_of(r)
             if code == 200 and r.get("items_unresolved"):
                 outcome = "items unresolved: the load stopped"
             elif ch:
@@ -209,7 +228,7 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
             elif code == 429:
                 outcome = "re-sent"
             else:
-                outcome = r.get("outcome") or ("unresolved" if code in (0, 502, 503, 504) else "not accepted")
+                outcome = r.get("outcome") or ("unresolved" if r.get("code") in (0, 502, 503, 504) else "not accepted")
             err = r.get("error") or (r.get("reason") if code == 200 else None)
             lat, t_end = r.get("lat"), r.get("t")
             start = float(t_end) - float(lat or 0) if t_end is not None else None
@@ -228,11 +247,13 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
                          "http_status": code, "file": r.get("file"),
                          "bulk": r.get("slice") if ch else r.get("bulk"), "attempt": r.get("attempt"),
                          "count": r.get("rows") if ch else r.get("docs"), "outcome": outcome, "error": _clean(err)})
-        # a re-sent 502 bulk accepted later: the 200 line of the same file and bulk with resend "502"
-        acc = {(r.get("file"), r.get("bulk")) for r in os_recs if r.get("resend") == "502" and r.get("code") == 200}
+        # a re-sent bulk accepted later: the 200 line of the same file and bulk with resend "502" (D-176) or the
+        # no-response kind (D-278)
+        acc = {(r.get("file"), r.get("bulk")) for r in os_recs if r.get("resend") in RESEND_KEYS and
+               r.get("code") == 200}
         for (kind, st, typ), e in groups.items():
-            if kind == "bulk" and st == "502":
-                e["accepted_after_resend"] = sum(1 for r in rows if r["http_status"] == 502 and r["outcome"] ==
+            if kind == "bulk" and e["resent"]:
+                e["accepted_after_resend"] = sum(1 for r in rows if str(r["http_status"]) == st and r["outcome"] ==
                                                  "re-sent" and (r["file"], r["bulk"]) in acc)
             if kind == "bulk" and st == "429":
                 e["accepted_after_resend"] = None
@@ -249,12 +270,39 @@ def summarize(load_dir: str, row_check: dict | None = None) -> dict:
             e = dict(e, first=_utc(e["first"]), last=_utc(e["last"]))
             gl.append({k: v for k, v in e.items() if v is not None})
         ent = {"groups": gl, "requests": rows[:CAP_ROWS], "requests_total": len(rows), "per_item": bool(its),
-               "flag": flag_of_records(os_recs, its) if os_recs else None}
+               "flag": flag_of_records(os_recs, its) if os_recs else None,
+               "resent_no_response": resent_no_response(os_recs, acc) or None}
         rc = (row_check or {}).get(_short(tgt)) or (row_check or {}).get(tgt)
         if rc:
             ent["rowcheck"] = rc
         out[tgt] = {k: v for k, v in ent.items() if v is not None}
     return out
+
+
+def resent_no_response(os_recs: list, acc: set | None = None) -> list:
+    """D-278: the bulks of one target re-sent after their connection closed without a response, or that were never
+    sent: [{file, bulk, client, transport, resends, accepted}] in time order (at most CAP_ROWS); `accepted`: a re-send
+    of it was accepted. Such a bulk may have been applied twice: its documents carry no row id, so only G-03 can
+    tell."""
+    if acc is None:
+        acc = {(r.get("file"), r.get("bulk")) for r in os_recs if r.get("resend") in RESEND_KEYS and
+               r.get("code") == 200}
+    by = {}
+    for r in sorted(os_recs, key=lambda r: float(r.get("t") or 0)):
+        if r.get("code") == 0 and r.get("outcome") == "re-sent":
+            k = (r.get("_client"), r.get("file"), r.get("bulk"))
+            e = by.setdefault(k, {"file": r.get("file"), "bulk": r.get("bulk"), "client": r.get("_client"),
+                                  "transport": r.get("transport"), "first_utc": _utc(r.get("t")), "resends": 0})
+            e["resends"] += 1
+    for (c, f, b), e in by.items():
+        e["accepted"] = (f, b) in acc
+    return list(by.values())[:CAP_ROWS]
+
+
+def resent_names(lst: list, limit: int = 8) -> str:
+    """"file bulk N" of the re-sent no-response bulks (D-278), the first `limit` of them and the count of the rest."""
+    xs = ["%s bulk %s" % (x.get("file"), x.get("bulk")) for x in lst or []]
+    return ", ".join(xs[:limit]) + (" and %d more" % (len(xs) - limit) if len(xs) > limit else "")
 
 
 def _short(index: str) -> str:
@@ -383,7 +431,7 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
             bad = any((a or {}).get("outcome") == "unresolved" for a in r.get("ambiguous") or [])
         if not bad:
             continue
-        code = r.get("code") if r["_kind"] == "os" else r.get("status")
+        code = status_of(r) if r["_kind"] == "os" else r.get("status")
         k = ("insert" if r["_kind"] == "ch" else "bulk", str(code or "no response"),
              _err_class(r.get("error")) or "-")
         reqby[k] = reqby.get(k, 0) + 1

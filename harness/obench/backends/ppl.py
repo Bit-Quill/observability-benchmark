@@ -190,8 +190,8 @@ class OsHttp:
     def json(self, method: str, path: str, body=None, *, timeout_s: float = 120.0, ndjson=False):
         """Convenience for control calls: -> (status, parsed body or {"_text": ...})."""
         st, c, _, _, err = self.send(method, path, body, timeout_s=timeout_s, ndjson=ndjson)
-        if err:
-            return 0, {"error": err}
+        if err:             # D-278: `transport` is what the exception tells (pool.transport_kind)
+            return 0, {"error": err, "transport": pool.last_transport()}
         try:
             return st, json.loads(c) if c else {}
         except ValueError:
