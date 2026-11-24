@@ -263,7 +263,13 @@ def docs() -> list:
     out[0]["systems"]["schemas"] = {"schema_files": {
         "opensearch/cluster-settings.json": "9203d5d71691f3bbb7a5bdae3fa821cf4328c451f9718246edeabef2b6572896",
         "opensearch/obench-logs-index.json": "1" * 64}}
-    out[1]["systems"]["schemas"] = {"schema_files": {"opensearch/obench-logs-index.json": "2" * 64}}
+    # D-286: the 3.9 one as a report built from D-286 on gives it: what each round run recorded (versions.lock.json),
+    # beside the hashes of the tree that built the report
+    out[1]["systems"]["schemas"] = {"run_schema_files": {
+        "files": {"opensearch/obench-logs-index.json": "2" * 64}, "agree": True,
+        "by_run": {"stk1-flv-s-os39-nomgr-a": {"opensearch/obench-logs-index.json": "2" * 64}},
+        "source": "versions.lock.json schema_files of each round run (D-125)"},
+        "build_tree_schema_files": {"opensearch/obench-logs-index.json": "3" * 64}}
     ing = out[0]["tests"]["per_test"]["TC-ING-01"]["os"]
     ing["load_errors"] = {"1": {"status": "done", "targets": {"obench-spans-r1": {"groups": [
         {"kind": "bulk", "status": "502", "type": "-", "count": 1, "resent": 1, "accepted_after_resend": 1,

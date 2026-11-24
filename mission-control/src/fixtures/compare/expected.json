@@ -477,8 +477,9 @@
      "key": "search.concurrent.max_slice_count",
      "known": 3,
      "one_only": false,
+     "same": false,
      "values": [
-      "8 (persistent)",
+      "8 (persistent, set by the benchmark, D-133)",
       "8 (persistent)",
       "16 (persistent)"
      ]
@@ -488,6 +489,7 @@
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
      "known": 2,
      "one_only": false,
+     "same": false,
      "values": [
       "not recorded",
       "1048576 (default)",
@@ -499,6 +501,7 @@
      "key": "analytics.query.distributed_engine",
      "known": 2,
      "one_only": false,
+     "same": true,
      "values": [
       "not recorded",
       "true (persistent)",
@@ -510,6 +513,7 @@
      "key": "analytics.query.distributed.window_topn",
      "known": 2,
      "one_only": false,
+     "same": false,
      "values": [
       "not recorded",
       "absent in this build",
@@ -521,6 +525,7 @@
      "key": "cluster.ignore_dot_indexes",
      "known": 2,
      "one_only": false,
+     "same": true,
      "values": [
       "not recorded",
       "true (persistent)",
@@ -532,6 +537,7 @@
      "key": "dsl.query_executor.example.enabled",
      "known": 2,
      "one_only": false,
+     "same": false,
      "values": [
       "not recorded",
       "absent in this build",
@@ -543,11 +549,26 @@
      "key": "plugins.intelligence.enabled",
      "known": 2,
      "one_only": false,
+     "same": true,
      "values": [
       "not recorded",
       "false (default)",
       "false (default)"
      ]
+    }
+   ],
+   "cluster_settings_same": [
+    {
+     "key": "analytics.shard_bucket_oversampling_factor",
+     "value": "1.5 (default)"
+    },
+    {
+     "key": "plugins.ppl.join.subsearch_maxout",
+     "value": "50000 (default)"
+    },
+    {
+     "key": "plugins.query.size_limit",
+     "value": "10000 (default)"
     }
    ],
    "common": {
@@ -2331,7 +2352,8 @@
         "value": 8
        }
       },
-      "text": "search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14 (opensearch/cluster-settings.json, sha256 9203d5d71691f3bb, D-133)"
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
+      "text": "search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14 (opensearch/cluster-settings.json, sha256 9203d5d71691f3bb, D-133); from the tree that built its merged report (built before D-286)"
      },
      "cal": [
       {
@@ -2395,6 +2417,7 @@
       },
       "units": 9
      },
+     "cluster_settings_in_report": true,
      "code_trees": [
       "aaaaaaaa"
      ],
@@ -2803,6 +2826,7 @@
      "benchmark_settings": {
       "recorded": true,
       "set": {},
+      "source": "the schema files its runs recorded (versions.lock.json, D-286)",
       "text": "none (its code tree has no cluster-settings file, D-270)"
      },
      "cal": [
@@ -2870,6 +2894,7 @@
       },
       "units": 9
      },
+     "cluster_settings_in_report": true,
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -3188,6 +3213,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -3264,6 +3290,7 @@
       },
       "units": 9
      },
+     "cluster_settings_in_report": true,
      "code_trees": [
       "bbbbbbbb"
      ],
@@ -3968,8 +3995,9 @@
      "key": "search.concurrent.max_slice_count",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "8 (persistent)"
      ]
     },
@@ -3978,8 +4006,9 @@
      "key": "analytics.query.distributed.qtf.min_saved_bytes",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "1048576 (default)"
      ]
     },
@@ -3988,8 +4017,9 @@
      "key": "analytics.query.distributed_engine",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "true (persistent)"
      ]
     },
@@ -3998,8 +4028,9 @@
      "key": "analytics.shard_bucket_oversampling_factor",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "1.5 (default)"
      ]
     },
@@ -4008,8 +4039,9 @@
      "key": "cluster.ignore_dot_indexes",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "true (persistent)"
      ]
     },
@@ -4018,8 +4050,9 @@
      "key": "plugins.intelligence.enabled",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "false (default)"
      ]
     },
@@ -4028,8 +4061,9 @@
      "key": "plugins.ppl.join.subsearch_maxout",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "50000 (default)"
      ]
     },
@@ -4038,12 +4072,14 @@
      "key": "plugins.query.size_limit",
      "known": 1,
      "one_only": true,
+     "same": false,
      "values": [
-      "not recorded",
+      "not in this merged report (built before D-271)",
       "10000 (default)"
      ]
     }
    ],
+   "cluster_settings_same": [],
    "common": {
     "ids": [
      "Q1",
@@ -4624,11 +4660,13 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [],
      "checked": null,
      "cluster_settings": null,
+     "cluster_settings_in_report": false,
      "code_trees": [
       "cccccccc"
      ],
@@ -4808,6 +4846,7 @@
      "benchmark_settings": {
       "recorded": false,
       "set": null,
+      "source": "the schema files of the tree that built its merged report (a report built before D-286)",
       "text": "not recorded (the report names no schema file)"
      },
      "cal": [
@@ -4875,6 +4914,7 @@
       },
       "units": 9
      },
+     "cluster_settings_in_report": true,
      "code_trees": [
       "bbbbbbbb"
      ],

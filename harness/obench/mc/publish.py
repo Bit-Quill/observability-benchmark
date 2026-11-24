@@ -83,9 +83,10 @@ DENY = [re.compile(x) for x in (r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)", r"c
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
 # D-204: a 64-hex value is a content hash when any key on its path names a hash (a DDL hash: the table name under
-# `ddl_sha256`) or it is under `schema_files` (a schema file's hash under its file name); container ids are not
+# `ddl_sha256`) or it is under `schema_files` (a schema file's hash under its file name; D-286: also the merged
+# report's `run_schema_files` and `build_tree_schema_files`); container ids are not
 HASH_PATH_KEY = re.compile(r"(hash|sha256|sha|digest)(_|$)", re.I)
-HASH_TREES = ("schema_files",)
+HASH_TREES = ("schema_files", "run_schema_files", "build_tree_schema_files")
 
 
 def hash_path(path) -> bool:

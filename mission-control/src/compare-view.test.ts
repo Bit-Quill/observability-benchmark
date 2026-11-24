@@ -248,12 +248,13 @@ test("D-280, D-283, D-284: settings the benchmark set, every load error, labels 
   const h = renderCompare(compare(docs, NAMES));
   check(h, "synthetic D-280");
   // D-280: the 3.7 campaign's tree held the cluster-settings file (the synthetic fixture); the 3.9 one's did not
-  assert.ok(h.includes("Settings the benchmark itself set, per campaign (from the schema files its runs recorded, D-280): 3.7 own: search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14"));
+  assert.ok(h.includes("Settings the benchmark itself set, per campaign (from the schema files its runs recorded, D-280, D-286; a merged report built before D-286 names only those of the tree that built it, and its text says so): 3.7 own: search.concurrent.max_slice_count: 8 (persistent) at prepare, checked by G-14"));
+  assert.ok(h.includes("D-133); from the tree that built its merged report (built before D-286)"));   // D-286: the 3.7 fixture is a report built before it
   assert.ok(h.includes("3.9 test: none (its code tree has no cluster-settings file, D-270)") && !h.includes("The benchmark sets none of these settings (D-270)"));
   // D-283: the load errors on the card and under the load table
   assert.ok(h.includes("; load errors: r1 OS spans: 1 bulk re-sent after HTTP 502, accepted"));
   assert.ok(h.includes("3.9 test mgr: OS logs: 12 items at status 500 i_o_exception: 12 re-sent (10 accepted after the re-send), 2 unresolved; 2 bulks got no response (connection closed): 2 unresolved"));
-  assert.ok(h.includes("Load errors (every one the clients recorded, D-283):"));
+  assert.ok(h.includes("Load errors of the scored attempt (every one its clients recorded, D-283, D-288; an earlier attempt\u2019s are in the Attempt row of the campaign\u2019s card):"));   // D-288
   // D-284: the short labels differ right after the version
   const t = compare(docs, NAMES).tiers[0];
   assert.deepEqual(t.runs.map((r: any) => r.short), ["3.7 own", "3.9 test", "3.9 test mgr"]);

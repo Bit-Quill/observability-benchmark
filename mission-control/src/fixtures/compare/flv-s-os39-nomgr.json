@@ -410,8 +410,20 @@
    }
   },
   "schemas": {
-   "schema_files": {
-    "opensearch/obench-logs-index.json": "2222222222222222222222222222222222222222222222222222222222222222"
+   "build_tree_schema_files": {
+    "opensearch/obench-logs-index.json": "3333333333333333333333333333333333333333333333333333333333333333"
+   },
+   "run_schema_files": {
+    "agree": true,
+    "by_run": {
+     "stk1-flv-s-os39-nomgr-a": {
+      "opensearch/obench-logs-index.json": "2222222222222222222222222222222222222222222222222222222222222222"
+     }
+    },
+    "files": {
+     "opensearch/obench-logs-index.json": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "source": "versions.lock.json schema_files of each round run (D-125)"
    }
   },
   "versions": {

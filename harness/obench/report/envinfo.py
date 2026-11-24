@@ -670,6 +670,11 @@ def domain_rows(dom: dict) -> list:
                 _yn(dom.get("auto_software_update")), _yn(dom.get("blue_green_latest_software")))]]
 
 
+def _side(v):
+    """D-290: one side of a settings or mapping mismatch: "absent" where that side has no such entry (never None)."""
+    return "absent" if v is None else v
+
+
 def _live_index_rows(rec, repo_root, rnd=None, lock=None):
     rows, diffs = [], {}
     for ix, d in sorted((rec.get("indices") or {}).items()):
@@ -688,8 +693,9 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
                 (status_span("mismatch") + " " if td["mapping_diff"] else "") +   # the mappings did not change
                 escape("created from another version of %s (sha256 %s recorded)%s" % (
                     td["template"], td["other_version"][:12], (": against this tree's file, " + "; ".join(
-                        ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td["settings_changed"].items()]
-                        + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
+                        ["%s: file %s, live %s" % (k, _side(a), _side(b))
+                         for k, (a, b) in td["settings_changed"].items()]
+                        + ["mapping %s: file %s, live %s" % (k, _side(a), _side(b)) for k, (a, b) in
                            list(td["mapping_diff"].items())[:5]])) if not same else ""))])
             continue
         rows.append(([escape(str(rnd))] if rnd is not None else []) + [
@@ -700,8 +706,9 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
             len((d.get("mapping") or {}).get("properties") or {}),
             status_span("match" if same else "mismatch") + (
                 "" if same else " " + escape("; ".join(
-                    ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td.get("settings_changed", {}).items()]
-                    + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
+                    ["%s: file %s, live %s" % (k, _side(a), _side(b))
+                     for k, (a, b) in td.get("settings_changed", {}).items()]
+                    + ["mapping %s: file %s, live %s" % (k, _side(a), _side(b)) for k, (a, b) in
                        list(td.get("mapping_diff", {}).items())[:5]]) or (
                     "no template file" if td.get("layout") else "the run records no index layout")))])
     return rows, diffs
