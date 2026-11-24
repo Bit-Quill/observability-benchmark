@@ -18,6 +18,9 @@ D-256..D-261 rebuilt all six: index.html's readings note says every column is ov
 the column reads "published (the headline)"; the scored-rounds row and the capture table say "not recorded" for a
 service software they do not hold (D-260); concise.html's header names the schema CH stands for (D-261);
 campaign-report.json gains `readings.headline.merged.*.n`. Nothing else differs.
+D-286 rebuilt the two campaign-report.json references: `systems.schemas.schema_files` (the build tree's hashes)
+becomes `build_tree_schema_files`, and `run_schema_files` holds what the runs recorded (none in this synthetic
+campaign); index.html and concise.html are unchanged.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
