@@ -988,7 +988,8 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     trows = test_rows(doc, wa, qs)
     tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
     n = len(doc.get("runs") or [])
-    secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
+    from .reused import html as reused_html
+    secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs)),
