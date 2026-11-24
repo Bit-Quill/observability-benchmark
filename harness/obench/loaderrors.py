@@ -344,6 +344,32 @@ def row_check(ad: str) -> dict:
     return out
 
 
+RULE_D278, RULE_D176 = "D-278", "D-176"
+
+
+def resend_rule(load_dir: str) -> str | None:
+    """D-289: the whole-bulk re-send rule an OS-OPT load's loader followed, from its clients' own per-file records
+    (load/client-*/worker.json `per_file`), not from the code that reads them: "D-278" when they count
+    `bulks_resent_no_response` (the counter D-278 added: a bulk without a response is re-sent like a 502), "D-176"
+    when they count `bulks_resent_502` only (a bulk without a response stops the load), None when no client of the
+    load recorded either (a ClickHouse load, or no such record)."""
+    rule = None
+    for p in sorted(glob.glob(os.path.join(load_dir, "client-*", "worker.json"))):
+        try:
+            with open(p, encoding="utf-8") as f:
+                w = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(w, dict) or w.get("system") not in (None, "os"):
+            continue
+        for x in w.get("per_file") or []:
+            if isinstance(x, dict) and "bulks_resent_no_response" in x:
+                return RULE_D278
+            if isinstance(x, dict) and "bulks_resent_502" in x:
+                rule = RULE_D176
+    return rule
+
+
 def for_unit(ad: str) -> dict:
     """summarize() of a unit attempt folder (<ad>/load), with its row check difference."""
     return summarize(os.path.join(ad, "load"), row_check(ad))

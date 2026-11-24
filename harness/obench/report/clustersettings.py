@@ -6,7 +6,8 @@ The benchmark sets no cluster setting (D-270). G-14 records the effective value 
 lacks. A run recorded before D-271 holds only the four keys of G14_SETTINGS (value and section): its other keys are
 "not recorded".
 
-  run_record(run_path)   one round run: {"recorded_by", "units", "settings", "absent_entries", "changed", "timed"}
+  run_record(run_path)   one round run: {"recorded_by", "units", "settings", "absent_entries", "changed", "timed",
+                         "read_from"}
                          (`timed`: the same readings at the start and end of the timed pass, D-269's
                          setup-capture-start/end.json, from D-271 on; None for a run before)
   cell(rec, key)         "value (source)", "absent in this build" or "not recorded"
@@ -27,6 +28,10 @@ ALWAYS = ("search.concurrent.max_slice_count", "analytics.query.distributed.qtf.
 NEW, OLD = "D-271", "before D-271"
 ABSENT, NOT_RECORDED = "absent in this build", "not recorded"
 SOURCES = {"defaults": "default"}            # a record before D-271 names the answer's section
+# D-287: where the record comes from, per form (a run before D-271 read four settings into the old form's block)
+READ_FROM = {NEW: "compat/g14.json `tracked` and `absent` (D-271)",
+             OLD: "compat/g14.json `recorded` (G-14's form before D-271: the four settings it read, each with the "
+                  "section of the answer it came from)"}
 INTRO = ("The benchmark sets none of these settings (D-270): they are the domain's own, as gate G-14 read them before "
          "every OpenSearch unit (<code>GET _cluster/settings?include_defaults&amp;flat_settings</code>), each with its "
          "source: <code>default</code> (the build's own default), <code>persistent</code> or <code>transient</code> "
@@ -80,7 +85,8 @@ def run_record(run_path) -> dict | None:
         if not e.endswith("."):
             st.setdefault(e, {"absent": True})
     return {"recorded_by": kind, "units": units, "first_unit": unit, "settings": dict(sorted(st.items())),
-            "absent_entries": absent, "changed": sorted(changed), "timed": timed_pass(run_path)}
+            "absent_entries": absent, "changed": sorted(changed), "timed": timed_pass(run_path),
+            "read_from": READ_FROM[kind]}
 
 
 def timed_pass(run_path) -> dict | None:

@@ -1182,6 +1182,19 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + g15_html(first["path"]))
     doc = {"ch_live": {i["id"]: i["ch"] for i in infos}, "ch_identical_across_rounds": ch_same,
            "os_identical_across_rounds": os_same, "field_map_issues": fm["issues"],
-           "schema_files": file_hashes(repo_root)}
+           "run_schema_files": run_schema_files(infos),                     # D-286: what the runs recorded
+           "build_tree_schema_files": file_hashes(repo_root)}               # the tree that built this report
     return html, doc
+
+
+def run_schema_files(infos) -> dict:
+    """D-286: the schema files the campaign's round runs recorded (versions.lock.json `schema_files`, D-125), not those
+    of the tree that builds the report: {"files": the one set when every round recorded the same (None when they
+    differ or none recorded any), "agree": bool, "by_run": {run id: files or None (no such record)}, "source"}."""
+    by = {i["id"]: (dict((i["lock"] or {}).get("schema_files")) if isinstance((i["lock"] or {}).get("schema_files"),
+                                                                              dict) else None) for i in infos}
+    got = [v for v in by.values() if v is not None]
+    agree = bool(got) and len(got) == len(by) and all(v == got[0] for v in got)
+    return {"files": got[0] if agree else None, "agree": agree, "by_run": by,
+            "source": "versions.lock.json schema_files of each round run (D-125)"}
 
