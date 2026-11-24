@@ -3,6 +3,8 @@
 unsupported, so the mixes and alert templates carry them; a report of runs before the rewrite shows the texts those
 runs sent, keeps their records as their own text (no D-147 change) and explains their HTTP 400; a run of the current
 text shows no stale error explanation; both report views carry the text-change note."""
+import json
+import re
 from pathlib import Path
 
 import yaml
@@ -32,13 +34,16 @@ def test_the_new_texts_and_no_unsupported_entry():
     assert not any(q.get("unsupported") for q in qs.values())
     p25 = qs["Q25"]["ppl"]
     assert ("eval is_error = IF(LIKE(LOWER(body), '%\"level\":\"error\"%') OR LIKE(LOWER(body), "
-            "'%\"log_level\":\"error\"%'), 1, 0)") in p25 and "match_phrase" not in p25
+            "'%\"log\\_level\":\"error\"%'), 1, 0)") in p25 and "match_phrase" not in p25
     both = ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0 OR positionCaseInsensitive(Body, "
             "'\"log_level\":\"error\"') > 0) AS errors")
     assert both in qs["Q25"]["clickhouse_sql"] and both in cat.get("Q25").text("cs", "chsql")
     assert "`__hdx_materialized_k8s.namespace.name`" in cat.get("Q25").text("cs", "chsql")
-    for pat in ("%\"level\":\"error\"%", "%\"log_level\":\"error\"%"):
-        assert "%" not in pat[1:-1] and pat.count("_") == pat.count("log_level")   # one wildcard: log_level's _
+    # the only LIKE wildcards are the % at both ends: every _ inside a pattern is escaped (D-292)
+    pats = re.findall(r"LIKE\(LOWER\(body\), '([^']*)'\)", p25)
+    assert pats == ['%"level":"error"%', '%"log\\_level":"error"%']
+    for pat in pats:
+        assert "%" not in pat[1:-1] and pat.count("_") == pat.count("\\_")
     assert "| spath input=body path=LOG_LEVEL output=LOG_LEVEL | stats count() as cnt by LOG_LEVEL" in qs["Q36"]["ppl"]
     assert "nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '')" in qs["Q36"]["clickhouse_sql"]
     for q in ("Q25", "Q36"):
@@ -47,8 +52,9 @@ def test_the_new_texts_and_no_unsupported_entry():
         assert any(n.startswith("Changed (D-292): ") for n in e["source_notes"]), q
         assert "differs from the source query" in e["report_note"] and "Runs before D-292" in e["report_note"], q
     assert "LOG_LEVEL key is ERROR" in qs["Q25"]["report_note"]
-    # in LIKE the _ of log_level matches any one character: the answer rule says why the rows are still the same
-    assert "log<c>level" in qs["Q25"]["equivalence"]["note"] and "I-3" in qs["Q25"]["equivalence"]["note"]
+    # the answer rule says the _ is escaped, so both engines make the same substring test
+    assert "escaped in the PPL pattern (log\\_level)" in qs["Q25"]["equivalence"]["note"]
+    assert "log<c>level" not in qs["Q25"]["equivalence"]["note"]
     # OpenSearch returns the rate with 5 decimals: compared within 0.0001, the counts exactly
     eq = qs["Q25"]["equivalence"]
     assert eq["metrics"] == {"total": "exact", "errors": "exact", "error_rate": "float_abs"} and eq["tolerance"] == 0.0001
@@ -195,3 +201,29 @@ def test_an_earlier_run_lists_the_two_queries_only_in_the_tests_that_ran_them(tm
     assert f["T0 tests"] == "TC-VAL-01, TC-VAL-02, TC-CAP-01" and "not sent" in f["Mixes"]
     now = explain.as_run(wa, {"Q25": _now(cat, "Q25", "os", "ppl")})
     assert now is wa and "Q25" in now["tests"]["TC-SER-01"]["queries"]               # a run of the new text
+
+
+def test_the_escaped_underscore_reaches_the_server_as_one_backslash():
+    """The YAML block scalar keeps one backslash, the literal substitution keeps it, and the JSON request body the PPL
+    backend sends decodes to the same text: the server receives log\\_level, one backslash."""
+    from obench.backends.ppl import OsHttp, PplBackend
+    cat = catalog.load()
+    tpl = cat.get("Q25").text("os", "ppl")
+    assert tpl.count("\\") == 1 and "log\\_level" in tpl and "log\\\\_level" not in tpl
+    text = render.render(cat.get("Q25"), "os", "ppl", dict(LIT, **NAMES))
+    assert text.count("\\") == 1 and "'%\"log\\_level\":\"error\"%'" in text
+
+    class Http(OsHttp):
+        def __init__(self):
+            super().__init__("https://os.test", "us-west-2", session=object(), signer=lambda *a: {})
+            self.sent = None
+
+        def send(self, method, path, body=None, **kw):
+            self.sent = self._encode(method, path, body, headers=kw.get("headers"))
+            return 200, b'{"schema": [], "datarows": []}', 0.0, 0.0, None
+    h = Http()
+    PplBackend({}, http=h).execute(text, timeout_s=5, query_id="q")
+    url, data, _ = h.sent
+    assert url == "https://os.test/_plugins/_ppl"
+    assert b"log\\\\_level" in data       # the JSON body escapes the one backslash (two characters on the wire)
+    assert json.loads(data)["query"] == text and json.loads(data)["query"].count("\\") == 1

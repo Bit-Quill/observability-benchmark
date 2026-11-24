@@ -2063,12 +2063,12 @@ GROUP BY hour ORDER BY hour
 | What it measures | Error rate per namespace (error test inside eval) |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Dashboard / alerting |
-| Source | QA11; Changed: head 20 in v1.2; head 10 as revised. Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), '%"level":"error"%'), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error", because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it. |
+| Source | QA11; Changed: head 20 in v1.2; head 10 as revised. Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), '%"level":"error"%'), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error" (in the LIKE pattern `log\_level`, the _ escaped so LIKE matches it literally), because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float_abs"}, "tolerance": 0.0001, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. error_rate is compared within 0.0001: OpenSearch returns errors * 100.0 / total with 5 decimal places (the literal 100.0 makes it a decimal division), ClickHouse as a double; total and errors, from which both compute it, are compared exactly. Both texts test each body for the two substrings case-insensitively: PPL LIKE on LOWER(body) and ClickHouse positionCaseInsensitive. The only LIKE wildcard inside the patterns is the _ of log_level, which matches any one character, so LIKE also matches a key log<c>level for any character c; the generator rewrites every level followed by error that is not part of the literal \"level\":\"ERROR\" (invariant I-3: any c outside [a-z0-9_]), and no generated key has a letter or digit there, so both count the same rows. The substrings are counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
+| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float_abs"}, "tolerance": 0.0001, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. error_rate is compared within 0.0001: OpenSearch returns errors * 100.0 / total with 5 decimal places (the literal 100.0 makes it a decimal division), ClickHouse as a double; total and errors, from which both compute it, are compared exactly. Both texts make the same case-insensitive substring test of each body for the two literals: PPL LIKE on LOWER(body) and ClickHouse positionCaseInsensitive. The _ of log_level is escaped in the PPL pattern (log\\_level), so LIKE matches it literally rather than as its one-character wildcard; the only wildcards left are the % at both ends. The substrings are counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -2087,7 +2087,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log\_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL:
@@ -2105,7 +2105,7 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(LIKE(LOWER(body), '%"level":"error"%') OR LIKE(LOWER(body), '%"log\_level":"error"%'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):

@@ -30,7 +30,7 @@ _MARK = "\x01%d\x01"
 # (decision, the side of the recorded texts, pattern of the current form, the earlier forms, the queries it applies to
 # or None for every query): a recorded text that matches the template with an earlier form in place of the current one
 # is the query as it ran before the decision
-Q25_PPL = "IF(LIKE(LOWER(body), '%\"level\":\"error\"%') OR LIKE(LOWER(body), '%\"log_level\":\"error\"%'), 1, 0)"
+Q25_PPL = "IF(LIKE(LOWER(body), '%\"level\":\"error\"%') OR LIKE(LOWER(body), '%\"log\\_level\":\"error\"%'), 1, 0)"
 Q25_CH = ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0 OR "
           "positionCaseInsensitive(Body, '\"log_level\":\"error\"') > 0)")
 Q36_PPL = "spath input=body path=LOG_LEVEL output=LOG_LEVEL"
