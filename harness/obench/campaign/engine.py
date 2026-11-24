@@ -1702,9 +1702,11 @@ class Engine:
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
                                                     "loader_from": job.loader_from}}
-            if job.params.get("data_from"):
+            df = job.params.get("data_from")
+            if df:
                 # D-294: the campaign job whose load this round reads (a plan without a load step), for its reports
-                extra["campaign"]["data_from"] = str(job.params["data_from"])
+                extra["campaign"]["data_from"] = ({k: str(df[k]) for k in ("campaign", "job") if df.get(k)}
+                                                  if isinstance(df, dict) else {"job": str(df)})
             # the spec's name of the OpenSearch system (pins.os_label) on every round, also on an existing stack, whose
             # env.json kept the label of the spec that deployed it (or none: a domain of the stack's own)
             lab = (self.spec.doc.get("pins") or {}).get("os_label")

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-294: Q30 and Q32 timed again on the loaded data of the p1-os39 rounds: the plans (no load step, the four tests
-on Q30 and Q32), the data check of a run that reads data it did not load, the campaign spec and the merged report's
-statement."""
+"""D-294: the latency tests of the p1-os39 rounds again on their loaded data: the plans (p0 without its load step),
+the data check of a run that reads data it did not load, the campaign spec and the merged report's statement."""
 import json
 import os
 from pathlib import Path
@@ -16,34 +15,28 @@ from obench.env import RUN_RX
 from obench.select import Selection, build_steps
 
 ROOT = Path(__file__).resolve().parents[2]
-PLANS = {t: str(ROOT / "plans" / ("p1-q3032-%s.yaml" % t)) for t in ("S", "M")}
-SPEC = ROOT / "campaigns" / "p1-os39-q3032.yaml"
-TESTS = ["TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "COMPAT", "TC-VAL-01", "TC-VAL-02", "TC-SER-02",
-         "TC-SER-01"]
+PLANS = {t: str(ROOT / "plans" / ("p1-ser-%s.yaml" % t)) for t in ("S", "M")}
+SPEC = ROOT / "campaigns" / "p1-os39-ser.yaml"
 
 
 # ------------------------------------------------------------------ plans
 @pytest.mark.parametrize("tier", ["S", "M"])
-def test_the_plan_runs_the_setup_answer_and_latency_tests_on_q30_and_q32_without_a_load(tier):
-    plan, _ = cli.load_plan(PLANS[tier])
-    assert plan.tier == tier
-    steps = build_steps(plan, Selection(round_index=1))
-    assert [s.test.id for s in steps] == TESTS                 # no TC-ING-01, so no LOAD step is added
-    assert not any(s.prereq or s.test.phase == "load" for s in steps)
-    for s in steps:
-        if s.test.type in ("validate", "first_run", "serial"):
-            assert s.queries == ["Q30", "Q32"], s.key
-            assert s.systems == ["os", "cs"], s.key
-
-
-@pytest.mark.parametrize("tier", ["S", "M"])
-def test_every_kept_test_has_the_parameters_of_the_p0_plan(tier):
+def test_the_plan_is_the_p0_round_without_its_load(tier):
     plan, _ = cli.load_plan(PLANS[tier])
     ref, _ = cli.load_plan(str(ROOT / "plans" / ("p0-%s.yaml" % tier)))
+    assert plan.tier == ref.tier == tier
+    steps = build_steps(plan, Selection(round_index=1))
+    old = [s for s in build_steps(ref, Selection(round_index=1)) if s.test.id != "TC-ING-01"]
+    assert not any(s.prereq or s.test.phase == "load" for s in steps)            # no LOAD step is added
+    assert [(s.key, s.systems, s.queries) for s in steps] == [(s.key, s.systems, s.queries) for s in old]
+    assert {s.test.id for s in steps} >= {"TC-SER-01", "TC-SER-02", "TC-SER-04", "TC-SER-06", "TC-VAL-01",
+                                          "TC-VAL-02", "TC-CAL-01", "TC-CAL-02", "TC-AA-01"}
     by = {t.id: t for t in ref.tests}
     for t in plan.tests:
         o = by[t.id]
-        assert (t.type, t.phase, t.params, t.systems, t.rounds) == (o.type, o.phase, o.params, o.systems, o.rounds)
+        assert (t.type, t.phase, t.params, t.systems, t.rounds, t.queries) == (
+            o.type, o.phase, o.params, o.systems, o.rounds, o.queries), t.id
+    assert {t.id for t in ref.tests} - {t.id for t in plan.tests} == {"TC-ING-01", "TC-CAP-01"}
     assert plan.doc.get("defaults") == ref.doc.get("defaults") and plan.rounds == ref.rounds
 
 
@@ -163,9 +156,13 @@ def test_the_campaign_runs_both_tiers_on_the_p1_os39_stacks_and_data():
     old = {j["stack"]: j for j in ref["jobs"]}
     js = {j.stack: j for j in s.jobs}
     assert set(js) == set(old) == {"SA", "MA"}
-    assert (js["SA"].id, js["MA"].id) == ("p1-os39-q3032-s", "p1-os39-q3032-m")
-    assert (js["SA"].plan, js["MA"].plan) == ("plans/p1-q3032-S.yaml", "plans/p1-q3032-M.yaml")
-    assert (js["SA"].params["data_from"], js["MA"].params["data_from"]) == ("p1-os39-repeat-2-s", "p1-os39-repeat-1-m")
+    assert d["name"] == "p1-os39-ser"
+    assert (js["SA"].id, js["MA"].id) == ("p1-os39-ser-s", "p1-os39-ser-m")
+    assert (js["SA"].plan, js["MA"].plan) == ("plans/p1-ser-S.yaml", "plans/p1-ser-M.yaml")
+    assert js["SA"].params["data_from"] == {"campaign": "p1-os39-repeat-2", "job": "p1-os39-repeat-2-s"}
+    assert js["MA"].params["data_from"] == {"campaign": "p1-os39-repeat-1", "job": "p1-os39-repeat-1-m"}
+    for camp, job in (("p1-os39-repeat-2", "p1-os39-repeat-2-s"), ("p1-os39-repeat-1", "p1-os39-repeat-1-m")):
+        assert job in [j.id for j in load_spec(str(ROOT / "campaigns" / (camp + ".yaml"))).jobs]
     for st, j in js.items():
         o = old[st]
         assert (j.kind, j.round, j.loader_from, j.params["tiers"]) == (o["kind"], o["round"], o["loader_from"],
@@ -180,30 +177,37 @@ def test_the_campaign_runs_both_tiers_on_the_p1_os39_stacks_and_data():
 
 
 # ------------------------------------------------------------------ the merged report
-def test_the_merged_report_says_it_is_a_rerun_of_two_queries_on_loaded_data(tmp_path):
+def test_the_merged_report_says_the_data_was_not_loaded_again(tmp_path):
     cat = catalog.load()
     plan, _ = cli.load_plan(PLANS["S"], cat)
     env = fake.fake_env()
-    env["campaign"] = {"name": "p1-os39-q3032", "job": "p1-os39-q3032-s", "data_from": "p1-os39-repeat-2-s"}
-    # the four tests without the qualification units (the fake qualification evidence has no merged-report shape)
-    sel = Selection.from_args(only="TC-VAL-01,TC-VAL-02,TC-SER-02,TC-SER-01")
+    env["campaign"] = {"name": "p1-os39-ser", "job": "p1-os39-ser-s",
+                       "data_from": {"campaign": "p1-os39-repeat-2", "job": "p1-os39-repeat-2-s"}}
+    # every query test of the plan, without the qualification units (the fake qualification evidence has no
+    # merged-report shape)
+    sel = Selection.from_args(only="TC-CAL-01,TC-CAL-02,TC-VAL-01,TC-VAL-02,TC-SER-02,TC-SER-01,TC-SER-06,TC-SER-04,"
+                                   "TC-AA-01")
     r = conductor.run(plan, cat, env, sel, str(tmp_path / "runs"), run_id="rr", report=True)
     assert r["state"] in ("archived", "reported")
     from obench.report.campaign import build_campaign
     out = tmp_path / "out"
-    build_campaign([str(tmp_path / "runs" / "rr")], str(out), name="p1-os39-q3032-S")
+    build_campaign([str(tmp_path / "runs" / "rr")], str(out), name="p1-os39-ser-S")
     doc = json.loads((out / "campaign-report.json").read_text())
     sc = doc["reused_data"]
-    assert sc["data_from"] == ["p1-os39-repeat-2-s"] and sc["all_rounds"] and sc["data_check"] == {"rr": True}
-    assert set(sc["queries"]) <= {"Q30", "Q32"}
+    assert sc["data_from"] == [{"campaign": "p1-os39-repeat-2", "job": "p1-os39-repeat-2-s"}]
+    assert sc["all_rounds"] and sc["data_check"] == {"rr": True}
+    assert doc["runs"][0]["overall"]                       # the headline builds without TC-ING-01
+    assert len(doc["merged"]["queries"]) > 30
+    import re
     for page in ("index.html", "concise.html"):
-        h = (out / page).read_text()
-        assert 'id="rerun-scope"' in h and "Rerun on loaded data (D-294)" in h, page
-        assert "p1-os39-repeat-2-s loaded on the same stack" in h and "not a tier headline" in h, page
+        h = re.sub(r"<[^>]+>", "", (out / page).read_text())          # the full view links D-294
+        assert 'id="rerun-scope"' in (out / page).read_text() and "Latency rerun on loaded data (D-294)" in h, page
+        assert "job p1-os39-repeat-2-s of campaign p1-os39-repeat-2 loaded on the same stack" in h, page
+        assert "Ingest and storage are not part of this campaign: they are reported by p1-os39-repeat-2" in h, page
 
 
 def test_a_report_of_rounds_that_loaded_has_no_statement(tmp_path):
     from obench.report import reused
     (tmp_path / "r1-TC-ING-01-os").mkdir()
     assert reused.of_run(str(tmp_path)) is None
-    assert reused.scope([{"run_id": "a"}], ["Q1"]) is None and reused.html(None) == ""
+    assert reused.scope([{"run_id": "a"}]) is None and reused.html(None) == ""
