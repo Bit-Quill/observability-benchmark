@@ -664,8 +664,13 @@ answered 429, `es_rejected_execution_exception`, `circuit_breaking_exception`, `
 may or may not have been stored, so the load stops there and the item counts as unresolved; a 4xx item is never
 re-sent. A whole bulk answered 502 is sent again up to 3 times, after 2, 4 and 8 s, while the client's re-sends stay
 under min(50, max(10, its bulks sent / 100)): a load runs on two clients, so at most 100 bulks per load and, past the
-first 1,000 bulks of a client, at most 1% of them; past that, or on 503, 504 or no response, the load stops (D-174).
-G-03 is unchanged and decides: a re-sent item or bulk that had been stored already makes the round invalid. The
+first 1,000 bulks of a client, at most 1% of them. A bulk without a response is re-sent the same way, within the same
+cap (D-278), when the exception the client got says the domain closed the connection before any response
+(RemoteDisconnected, a reset, an abort or a broken pipe) or that the connection was never opened (nothing was sent);
+the reports show it as "no response (connection closed)" or "not sent (connection failed)". Past the tries or the
+cap, on 503 or 504, on a read timeout (the domain may still be applying the bulk) or on any other bulk without a
+response, the load stops (D-174). G-03 is unchanged and decides: a re-sent item or bulk that had been stored already
+makes the round invalid, and its detail then names the re-sent bulks that got no response. The
 clients record every request and attempt (`load/client-*/bulks-*.jsonl`: `file`, `bulk`, `attempt`, `resend`,
 `wait_s`, `outcome`) and every failed item and every item accepted after a re-send (`items-*.jsonl`). From those
 records only, a load that re-sent anything carries the flag "with retries" (items re-sent per error type, bulks

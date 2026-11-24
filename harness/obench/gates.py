@@ -126,7 +126,16 @@ def g03(ad, man, run):
             t, u.get("http_status") or "none", " ".join(str(u.get("error") or "").split())[:300])
             for t, u in sorted(unread.items()))
         return g("G-03", "fail", txt + ("; row check differs: " + ", ".join(differ) if differ else ""), ev)
-    return g("G-03", "fail" if bad else "pass", ("row check differs: " + ", ".join(bad)) if bad else "", ev)
+    txt = ("row check differs: " + ", ".join(bad)) if bad else ""
+    if bad:                       # D-278: name the re-sent bulks that got no response; they may have been applied twice
+        from .loaderrors import _short, resent_names
+        les = ((read_json(os.path.join(ad, "load-errors.json"), {}) or {}).get("targets") or {})
+        rs = {t: v.get("resent_no_response") for t, v in les.items() if isinstance(v, dict) and
+              v.get("resent_no_response") and _short(t) in bad}
+        if rs:
+            txt += "; bulks re-sent after no response may have been applied twice: " + "; ".join(
+                "%s: %s" % (_short(t), resent_names(x)) for t, x in sorted(rs.items()))
+    return g("G-03", "fail" if bad else "pass", txt, ev)
 
 
 def _requests(ad, columns=None):

@@ -16,6 +16,7 @@ connection telemetry.
 """
 from __future__ import annotations
 
+import http.client
 import threading
 import time
 
@@ -23,7 +24,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
-from urllib3.exceptions import ReadTimeoutError
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError, ReadTimeoutError
 
 DEFAULT_POOL = 10              # requests' default pool_maxsize (connections kept per host)
 _tl = threading.local()
@@ -48,10 +49,55 @@ def last() -> tuple:
 
 def transport_error(e: requests.RequestException) -> str:
     """Error text of a request that got no full answer: `timeout: ...` or `connection: ...`. `requests` raises a read
-    timeout after the headers as a ConnectionError wrapping urllib3's ReadTimeoutError; that is a timeout too."""
+    timeout after the headers as a ConnectionError wrapping urllib3's ReadTimeoutError; that is a timeout too. The
+    kind of the failure (transport_kind) is kept for this thread in last_transport()."""
+    _tl.transport = transport_kind(e)
     if isinstance(e, requests.Timeout) or any(isinstance(a, ReadTimeoutError) for a in e.args):
         return "timeout: " + str(e)[:300]
     return "connection: " + str(e)[:500]
+
+
+# D-278: the server closed the connection before any response (http.client raises RemoteDisconnected when the status
+# line reads end of file; a reset or a broken pipe while the request was sent or the answer awaited)
+CLOSED = (http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
+def _causes(e) -> list:
+    """The exception and every exception it wraps (args, urllib3's `reason`, __cause__, __context__)."""
+    seen, todo = [], [e]
+    while todo and len(seen) < 32:
+        x = todo.pop()
+        if not isinstance(x, BaseException) or any(x is y for y in seen):
+            continue
+        seen.append(x)
+        todo += [a for a in x.args if isinstance(a, BaseException)]
+        todo += [getattr(x, "reason", None), x.__cause__, x.__context__]
+    return seen
+
+
+def transport_kind(e: BaseException) -> str:
+    """D-278: what a request without an answer tells, from the exception the client library raised (never from its
+    text): `timeout` (no answer in time: the server may still be applying the request), `connect` (the connection was
+    never opened: urllib3's NewConnectionError or ConnectTimeoutError, raised before any byte of the request is
+    sent), `closed` (the server closed the connection before any response: CLOSED, as urllib3 wraps them in
+    ProtocolError and requests in ConnectionError) or `other` (anything else, such as a TLS error or a response cut
+    off after its status line)."""
+    xs = _causes(e)
+    if any(isinstance(x, (ReadTimeoutError, requests.ReadTimeout)) for x in xs):
+        return "timeout"
+    if isinstance(e, requests.ConnectTimeout) or any(isinstance(x, (NewConnectionError, ConnectTimeoutError))
+                                                     for x in xs):
+        return "connect"
+    if any(isinstance(x, (requests.Timeout, TimeoutError)) for x in xs):
+        return "timeout"
+    if any(isinstance(x, CLOSED) for x in xs):
+        return "closed"
+    return "other"
+
+
+def last_transport() -> str | None:
+    """The transport_kind of this thread's last request that got no answer (None before any)."""
+    return getattr(_tl, "transport", None)
 
 
 def tag(res):
