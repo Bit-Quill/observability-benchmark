@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-294: the latency tests of Q30 and Q32 again on the data a tier M round loaded earlier, with the ClickHouse texts
+# of D-293. plans/p0-M.yaml with the setup checks (TC-ENV-01..04, COMPAT), the answer checks (TC-VAL-01, TC-VAL-02)
+# and the serial latency tests (TC-SER-02, TC-SER-01), each query-bearing test on Q30 and Q32 only. No load (no
+# TC-ING-01): the run reads the indexes and tables of round 1 as they are, after the data check (D-294) proves that
+# they hold the tier's dataset and were created from the current schema files (D-249 for the OS-OPT index settings).
+# Every other parameter is p0-M's, so the same round index draws the same literal sets for Q30 and Q32 (D-94: the
+# rotation rank is the query's rank among the catalog ids, not among the plan's queries).
+# Not run: TC-CAL-01, TC-CAL-02, TC-SER-04, TC-SER-06, TC-AA-01, TC-CAP-01 and every load, storage and throughput test.
+schema: obench-plan/1
+extends: p0-M.yaml
+name: p1-q3032-M
+query_sets:
+  q3032: [Q30, Q32]
+keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, COMPAT, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01]
+test_overrides:
+  TC-VAL-01: {queries: set:q3032}
+  TC-VAL-02: {queries: set:q3032}
+  TC-SER-02: {queries: set:q3032}
+  TC-SER-01: {queries: set:q3032}

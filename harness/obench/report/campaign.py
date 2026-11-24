@@ -109,6 +109,8 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
     gate = gate_view(m, rep.get("excluded"))
     from .. import serialfail
     wf = serialfail.warmup_failures(m)
+    from . import reused as reused_mod
+    rr = reused_mod.of_run(path, env)                 # D-294: a round that loaded nothing
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "categories": cats or {},
             "scored_ids": gate["scored_ids"], "excluded": gate["excluded"], "exclusion_reasons": gate["reasons"],
             "_boots": gate["boots"],
@@ -120,6 +122,8 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             "plan": {k: (m.lock.get("plan") or {}).get(k) for k in ("name", "hash")} if m.lock.get("plan") else None,
             # D-233: the failed warm-up executions (recorded, not scored), only for a run that has any
             **({"warmup_failures": wf} if wf else {}),
+            # D-294: only for a round without a load unit, so other summaries are unchanged
+            **({"reused_data": rr} if rr else {}),
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
             **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
@@ -1376,6 +1380,10 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                               for e in r["warmup_failures"][q]]
     doc["ch_system"] = ch_system()
     doc["ch_text_forms"] = ch_text_forms(run_paths)      # D-293: which ClickHouse text of Q30, Q32 the runs sent
+    from . import reused as reused_mod
+    rsc = reused_mod.scope(runs, mg["queries"])           # D-294: rounds that read data an earlier run loaded
+    if rsc:
+        doc["reused_data"] = rsc
     doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |
                                         {e["qid"] for e in exr}, key=_qkey))      # D-189, D-211, D-228
     txt = json.dumps(doc, indent=1, default=str)
@@ -1388,7 +1396,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",
                     "knees": "throughput"}
-    glance = ex.glance(deviation)
+    glance = reused_mod.html(doc.get("reused_data")) + ex.glance(deviation)       # D-294: the rerun's scope first
     add_readings(secs, ex)
     body = "".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
         '<p class="note grpref">Test group: <!--x:grp:%s=%s--></p>' % (group_of_sec[a], escape(dict(

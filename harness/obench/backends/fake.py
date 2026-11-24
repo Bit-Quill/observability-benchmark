@@ -481,10 +481,31 @@ class FakeLoader:
     def row_check(self, env, target, expected: dict) -> dict:
         """The row check reading of a synthetic load: the expected values (fake `identity_fail` takes one row away)."""
         import copy
+        knobs, key = env.get("fake") or {}, "%s@%s" % (target, self.system)
+        if key in (knobs.get("data_missing") or []):        # D-294: the table or index is not there
+            raise RuntimeError("fake %s: %s does not exist" % (self.system, target))
         got = copy.deepcopy(expected)
-        if "%s@%s" % (target, self.system) in ((env.get("fake") or {}).get("identity_fail") or []):
+        if key in (knobs.get("identity_fail") or []):
             got["totals"]["rows"] = int(got["totals"].get("rows", 0)) - 1
+        if key in (knobs.get("group_off") or []) and got.get("groups"):   # D-294: one group count off by one
+            k = sorted(got["groups"])[0]
+            got["groups"][k] = int(got["groups"][k]) + 1
         return got
+
+    def show_create(self, env, target) -> dict:
+        """D-294: {node: SHOW CREATE TABLE} of a synthetic ClickHouse load: the statement the loader sends now
+        (fake `ddl_differs` writes another ORDER BY)."""
+        from ..chschema import database
+        from ..env import names
+        from ..loaders.ch_insert import local_ddl
+        knobs, key = env.get("fake") or {}, "%s@%s" % (target, self.system)
+        if key in (knobs.get("data_missing") or []):
+            raise RuntimeError("fake %s: %s does not exist" % (self.system, target))
+        sql = local_ddl(database(names(env), self.system), target, env, self.system)
+        if key in (knobs.get("ddl_differs") or []):
+            i = sql.index("ORDER BY")
+            sql = sql[:i] + "ORDER BY (Timestamp)" + sql[sql.index("\n", i) if "\n" in sql[i:] else len(sql):]
+        return {"fake-%s-1" % self.system: sql}
 
 
 class FakeTelemetry:
