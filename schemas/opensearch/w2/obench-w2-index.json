@@ -1,0 +1,55 @@
+{
+ "_comment": "W2 (generator/obgen/w2.py): the index body is the current logs index's settings (schemas/opensearch/obench-logs-index.json: shards, replicas, codec, composite Parquet + Lucene format) without its sort, plus `settings` below and these mappings (obench.w2schema.os_body builds it at create time, so the two cannot drift). Sorted by the timestamp alone. message: text with analyzer w2_split, whose tokens equal ClickHouse tokens(lower(message), 'splitByNonAlpha'): the char filter lowers the 26 ASCII letters only (ClickHouse lower() changes ASCII letters only), the pattern tokenizer splits on every ASCII character that is not a letter or digit (splitByNonAlpha keeps ASCII letters, digits and every byte of a non-ASCII character). trace_id, span_id, pod: keyword, indexed. Every other string: keyword with index false (doc values only), as ClickHouse has no index on them; numbers, dates and addresses are columnar by default on the Optimized engine.",
+ "settings": {
+  "index.sort.field": ["timestamp"],
+  "index.sort.order": ["asc"],
+  "analysis": {
+   "char_filter": {
+    "w2_ascii_lower": {
+     "type": "mapping",
+     "mappings": ["A=>a", "B=>b", "C=>c", "D=>d", "E=>e", "F=>f", "G=>g", "H=>h", "I=>i", "J=>j", "K=>k", "L=>l",
+                  "M=>m", "N=>n", "O=>o", "P=>p", "Q=>q", "R=>r", "S=>s", "T=>t", "U=>u", "V=>v", "W=>w", "X=>x",
+                  "Y=>y", "Z=>z"]
+    }
+   },
+   "tokenizer": {
+    "w2_non_alnum": {"type": "pattern", "pattern": "[\\u0000-\\u002F\\u003A-\\u0040\\u005B-\\u0060\\u007B-\\u007F]+"}
+   },
+   "analyzer": {
+    "w2_split": {"type": "custom", "char_filter": ["w2_ascii_lower"], "tokenizer": "w2_non_alnum", "filter": []}
+   }
+  }
+ },
+ "mappings": {
+  "dynamic": "strict",
+  "properties": {
+   "timestamp": {"type": "date_nanos"},
+   "level": {"type": "keyword", "index": false},
+   "message": {"type": "text", "analyzer": "w2_split"},
+   "host": {"type": "keyword", "index": false},
+   "stream": {"type": "keyword", "index": false},
+   "namespace": {"type": "keyword", "index": false},
+   "pod": {"type": "keyword"},
+   "container": {"type": "keyword", "index": false},
+   "node": {"type": "keyword", "index": false},
+   "app": {"type": "keyword", "index": false},
+   "app_version": {"type": "keyword", "index": false},
+   "pod_ip": {"type": "ip"},
+   "trace_id": {"type": "keyword"},
+   "span_id": {"type": "keyword"},
+   "request_id": {"type": "keyword", "index": false},
+   "http_method": {"type": "keyword", "index": false},
+   "http_path": {"type": "keyword", "index": false},
+   "http_status": {"type": "integer"},
+   "latency_ms": {"type": "double"},
+   "bytes": {"type": "long"},
+   "client_ip": {"type": "ip"},
+   "tls_fingerprint": {"type": "keyword", "index": false},
+   "user_id": {"type": "keyword", "index": false},
+   "session_id": {"type": "keyword", "index": false},
+   "region": {"type": "keyword", "index": false},
+   "zone": {"type": "keyword", "index": false},
+   "cluster": {"type": "keyword", "index": false}
+  }
+ }
+}

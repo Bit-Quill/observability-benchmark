@@ -24,11 +24,12 @@ def test_new_runs_name_os_and_clickstack():
 
 def test_no_plan_runs_the_exporter_schema():
     from obench.cli import executor_types
-    cat = catalog.load()
+    cats = {}
     for p in sorted(glob.glob(str(REPO / "plans" / "*.yaml"))):
         if os.path.basename(p).startswith("T1-candidates"):
             continue
-        pl = plan.load(p, cat, executor_types())
+        wl = plan.workload_of(p)            # D-308: a W2 plan loads with the W2 catalog
+        pl = plan.load(p, cats.setdefault(wl, catalog.load_for(wl)), executor_types())
         assert "ch" not in pl.systems, p
         assert not [t.id for t in pl.tests if "ch" in t.systems], p
 

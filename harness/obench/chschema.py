@@ -40,6 +40,17 @@ def check_system(system: str) -> str:
     return system
 
 
+W2 = "w2"                               # D-308: the W2 table (obench.w2schema), the same on every ClickHouse system
+
+
+def database_for(names: dict, system: str, target: str) -> str:
+    """The database of one target: the W2 database for `w2` (obench.w2schema), else the schema's (database())."""
+    if target == W2:
+        check_system(system)
+        return names["w2_database"]
+    return database(names, system)
+
+
 def database(names: dict, system: str) -> str:
     """The database of one schema in a load's names (obench.env.names): exporter `ch_database`, ClickStack
     `cs_database`."""
@@ -47,6 +58,10 @@ def database(names: dict, system: str) -> str:
 
 
 def table(system: str, signal: str) -> str:
+    if signal == W2:
+        from . import w2schema
+        check_system(system)
+        return w2schema.TABLE
     return TABLES[check_system(system)][signal]
 
 
@@ -134,12 +149,19 @@ def exporter_local_ddl(db: str, signal: str) -> str:
 # ------------------------------------------------------------------ both schemas
 def local_ddl(system: str, db: str, signal: str) -> str:
     """The per-node CREATE TABLE of one schema and signal."""
+    if signal == W2:
+        from . import w2schema
+        check_system(system)
+        return w2schema.local_ddl(db)
     if check_system(system) == "cs":
         return csddl.local_ddl(db, signal)
     return exporter_local_ddl(db, signal)
 
 
 def dist_ddl(system: str, db: str, signal: str, cluster: str) -> str:
+    if signal == W2:
+        from . import w2schema
+        return w2schema.dist_ddl(db, cluster)
     t = table(system, signal)
     return ("CREATE TABLE IF NOT EXISTS %s.%s AS %s.%s_local ENGINE = Distributed(%s, %s, %s_local, %s)"
             % (db, t, db, t, cluster, db, t, SHARD_KEY))

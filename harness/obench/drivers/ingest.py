@@ -36,7 +36,8 @@ from .. import backends
 from ..context import dataset, files_for
 from ..rundir import write_json
 
-SIGNAL = {"logs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "spans": "spans", "w2": "w2"}       # D-308: w2, the second workload's one table
+OS_KEY = {"logs": "os_logs", "spans": "os_spans", "w2": "os_w2"}
 DEFAULT_TARGETS = {"os": ["logs", "spans"], "ch": ["logs", "spans"], "cs": ["logs", "spans"]}
 
 
@@ -116,7 +117,7 @@ def _want(ds: dict, target: str):
 
 def _os_index(env, target):
     from ..env import names
-    return names(env)[{"logs": "os_logs", "spans": "os_spans"}[target]]
+    return names(env)[OS_KEY[target]]
 
 
 def counts_reader(env: dict, system: str):
@@ -135,10 +136,11 @@ def counts_reader(env: dict, system: str):
         return counts
     from ..backends.chhttp import ChHttp
     from ..loaders.ch_insert import database, table
-    h, db = ChHttp(env), database(env, system)
+    h = ChHttp(env)
 
     def counts(ts):
-        return {t: int(h.query("SELECT count() FROM %s.%s" % (db, table(system, t)))["rows"][0][0]) for t in ts}
+        return {t: int(h.query("SELECT count() FROM %s.%s" % (database(env, system, t), table(system, t)))["rows"][0][0])
+                for t in ts}
     return counts
 
 
@@ -160,13 +162,13 @@ def settle_reader(env: dict, system: str):
         return read
     from ..backends.chhttp import ChHttp
     from ..loaders.ch_insert import database, table
-    h, db = ChHttp(env), database(env, system)
+    h = ChHttp(env)
 
     def read(ts):
         out = {t: [0, 0] for t in ts}
         for host in h.hosts:
             for t in ts:
-                local = table(system, t) + "_local"
+                local, db = table(system, t) + "_local", database(env, system, t)
                 r = h.query("SELECT (SELECT count() FROM system.merges WHERE database = '%s' AND table = '%s'), "
                             "(SELECT count() FROM system.parts WHERE database = '%s' AND table = '%s' AND active)"
                             % (db, local, db, local), host=host, timeout_s=60)
@@ -350,7 +352,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)
-    key = {"logs": "os_logs", "spans": "os_spans"}
+    key = OS_KEY
     per = {}
     for t in targets:
         mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]

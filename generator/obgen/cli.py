@@ -5,6 +5,8 @@
   python -m obgen.cli seed --capture DIR --out SEED_DIR
   python -m obgen.cli generate --seed-dir SEED_DIR --out OUT --tier S --seed 42 --workers 16
   python -m obgen.cli check --seed-dir SEED_DIR --dir OUT --workers 16     # writes pools.json, check.json
+  python -m obgen.cli w2-generate --out OUT --tier S --seed 42 --workers 16  # W2 (obgen.w2): Parquet, manifest, pools
+  python -m obgen.cli w2-check --dir OUT --workers 16                        # W2 data check (exit 1 on a problem)
 """
 import argparse
 import json
@@ -41,7 +43,27 @@ def main(argv=None):
     c.add_argument("--dir", required=True)
     c.add_argument("--workers", type=int, default=1, help="capped by the available memory (check.mem_cap)")
     c.add_argument("--file-timeout-s", type=int, default=3600, help="fail when no file finishes for this long")
+    w = sub.add_parser("w2-generate", help="generate the W2 container-logs dataset (obgen.w2)")
+    w.add_argument("--out", required=True)
+    w.add_argument("--tier", default="S", choices=("XS", "S", "M"))
+    w.add_argument("--seed", type=int, default=42)
+    w.add_argument("--workers", type=int, default=1)
+    w.add_argument("--override", action="append", default=[], help="tier field override, e.g. rows=2000000")
+    wc = sub.add_parser("w2-check", help="the W2 data check: checksums, rows, forbidden values (obgen.w2)")
+    wc.add_argument("--dir", required=True)
+    wc.add_argument("--workers", type=int, default=1)
     a = ap.parse_args(argv)
+    if a.cmd in ("w2-generate", "w2-check"):
+        from . import w2
+        if a.cmd == "w2-check":
+            r = w2.check_dataset(a.dir, a.workers)
+            print(json.dumps({**r, "manifest_sha256": w2.digest(a.dir)}))
+            return 0 if r["ok"] else 1
+        ov = {k: (int(v) if v.lstrip("-").isdigit() else float(v)) for k, v in (kv.split("=", 1) for kv in a.override)}
+        m, _, wall = w2.generate(a.out, a.tier, a.seed, a.workers, ov)
+        print(json.dumps({"rows": m["rows"]["w2"], "files": len(m["files"]), "wall_s": round(wall, 2),
+                          "workers": a.workers, "manifest_sha256": w2.digest(a.out)}))
+        return 0
     if a.cmd == "check":
         from .check import CheckPoolError
         try:

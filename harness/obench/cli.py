@@ -62,7 +62,7 @@ def executor_types() -> set:
 
 
 def load_plan(path: str, cat=None):
-    cat = cat or catalog_mod.load()
+    cat = cat or catalog_mod.load_for(plan_mod.workload_of(path))     # D-308: the plan's workload
     return plan_mod.load(path, cat, executor_types()), cat
 
 

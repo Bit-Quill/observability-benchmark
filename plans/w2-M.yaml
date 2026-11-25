@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-310: the second workload W2 (generator/obgen/w2.py, schemas D-306, queries queries/w2/, D-307) at tier M, one round
+# on systems os (OS-OPT) and cs (ClickHouse, the W2 table): the host checks, the driver floor, the
+# load of the one W2 table on each system with its row check (G-03), storage (TC-STO-01), the answer checks over 3 and
+# 12 literal sets, first-run and hot serial latency, the hot pass with ClickHouse's query condition cache off and the
+# A/A noise floor. The run's catalog is the W2 catalog (`workload: w2`), so its headline is the geomean of W01-W19
+# and never pools with a W1 query. W2 reads only its own index and database (obench-w2-<load>, obench_<load>_w2).
+schema: obench-plan/1
+name: w2-M
+workload: w2
+tier: M
+tuning: T0
+rounds: 1
+systems: [os, cs]
+halt: {failed_units: 2}
+parallel_systems: true
+archive: true
+
+query_sets:
+  aa19: [W01, W02, W03, W04, W05, W06, W07, W08, W09, W10, W11, W12, W13, W14, W15, W16, W17, W18, W19]
+  cal_cross: [W01, W02, W03]      # short indexed counts
+
+defaults:
+  serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
+
+tests:
+  - {id: TC-ENV-01, title: CH host parity, type: qualify, phase: qualify, systems: [cs], rounds: [1]}
+  - {id: TC-ENV-02, title: CH storage baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
+     params: {tool: fio, seconds: 60, max_spread: 0.10}}
+  - {id: TC-ENV-03, title: Network baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
+     params: {tool: iperf3, streams: 8, seconds: 30, max_spread: 0.10}}
+  - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
+     params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
+  - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
+     params: {noops: 1000, cross_iters: 100, agree_pct: 5, agree_ms: 1, timeout_s: 10}}
+  # no TC-CAL-02: the query-path floor needs 1,000 distinct windows of its query's length inside the data, and every
+  # W2 window is the whole range by design (D-307); it is a property of the system, measured by the W1 plans on Q0
+  # G-15 (the AWS OTel template re-test) reads the W1 logs; a W2 run checks the versions, settings and EXPLAIN
+  - {id: COMPAT, title: Compatibility and version gates, type: compat, phase: compat,
+     params: {gates: [G-01, G-11, G-14], explain_all: true, cold_gate_round: 1}}
+  - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
+     params: {targets: {os: [w2], cs: [w2]}, scored_targets: [w2], exclusive: true}}
+  - {id: TC-STO-01, title: Storage, type: storage, phase: load, params: {targets: {os: [w2], cs: [w2]}}}
+  - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
+     params: {literal_sets: 3, timeout_s: 120, invariants: false}}
+  - {id: TC-VAL-02, title: Answer check over every parameter set, type: validate, phase: validate, queries: all,
+     params: {literal_sets: 12, timeout_s: 120, invariants: false, include_sql_variants: false, g20_max_empty: 0.25}}
+  - {id: TC-SER-02, title: First-run latency, type: first_run, queries: all, params: {timeout_s: 60}}
+  - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
+  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [cs],
+     queries: all, params: {ch_settings: {use_query_condition_cache: 0}}}
+  - {id: TC-AA-01, title: A/A noise floor, type: aa, rounds: [1], queries: set:aa19, params: {passes: 2}}

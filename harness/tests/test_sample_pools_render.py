@@ -21,7 +21,14 @@ def cat():
     return catalog.load()
 
 
+W2_SAMPLE = os.path.join("samples", "w2", "XS.pools.json")
+
+
 def _rc(cat, pl, tier):
+    if pl.workload == "w2":       # D-308: the W2 sample pools (generated at tier XS) stand for every W2 tier
+        env = {"kind": "aws", "run_id": "pools-test", "workload": "w2",
+               "datasets_w2": {tier: {"pools": os.path.join(ROOT, W2_SAMPLE)}}}
+        return context.render_context(env, pl, cat, 1, tier=tier)
     p = os.path.join(ROOT, SAMPLES[tier])
     ds = {"pools": p, "pools_overlay": prepare.windowed_overlay(p, tier)}
     env = {"kind": "aws", "run_id": "pools-test", "datasets": {tier: ds}}
@@ -30,11 +37,13 @@ def _rc(cat, pl, tier):
 
 @pytest.mark.parametrize("path", PLANS, ids=os.path.basename)
 def test_every_step_query_renders_on_each_tier_it_loads(path, cat):
+    if plan.workload_of(path) == "w2":
+        cat = catalog.load_for("w2")
     pl = plan.load(path, cat, cli.executor_types())
     bad = []
     for t in pl.tests:
         tier = (t.params or {}).get("load_tier") or pl.tier
-        if tier not in SAMPLES:
+        if tier not in SAMPLES and pl.workload == "w1":
             continue
         rc = _rc(cat, pl, tier)
         for qid in t.queries or []:

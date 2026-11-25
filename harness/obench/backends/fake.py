@@ -453,10 +453,10 @@ def make(env, system, lang):
 
 # ----------------------------------------------------------------------------------------------------------------
 # loaders, telemetry, cold, qualification, storage, streams
-SIGNAL = {"logs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "spans": "spans", "w2": "w2"}
 RATE = {"os": 150_000.0, "ch": 1_000_000.0, "cs": 900_000.0}
-BYTES_PER_ROW = {"os": {"logs": 55.0, "spans": 48.0}, "ch": {"logs": 30.0, "spans": 26.0},
-                 "cs": {"logs": 33.0, "spans": 28.0}}
+BYTES_PER_ROW = {"os": {"logs": 55.0, "spans": 48.0, "w2": 40.0}, "ch": {"logs": 30.0, "spans": 26.0, "w2": 25.0},
+                 "cs": {"logs": 33.0, "spans": 28.0, "w2": 25.0}}
 
 
 class FakeLoader:
@@ -495,13 +495,13 @@ class FakeLoader:
     def show_create(self, env, target) -> dict:
         """D-294: {node: SHOW CREATE TABLE} of a synthetic ClickHouse load: the statement the loader sends now
         (fake `ddl_differs` writes another ORDER BY)."""
-        from ..chschema import database
+        from ..chschema import database_for
         from ..env import names
         from ..loaders.ch_insert import local_ddl
         knobs, key = env.get("fake") or {}, "%s@%s" % (target, self.system)
         if key in (knobs.get("data_missing") or []):
             raise RuntimeError("fake %s: %s does not exist" % (self.system, target))
-        sql = local_ddl(database(names(env), self.system), target, env, self.system)
+        sql = local_ddl(database_for(names(env), self.system, target), target, env, self.system)
         if key in (knobs.get("ddl_differs") or []):
             i = sql.index("ORDER BY")
             sql = sql[:i] + "ORDER BY (Timestamp)" + sql[sql.index("\n", i) if "\n" in sql[i:] else len(sql):]

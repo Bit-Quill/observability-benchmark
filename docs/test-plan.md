@@ -119,6 +119,9 @@ Details: [data-generation.md](data-generation.md).
 | **M** | **1.0B** | **1.0B** | **7 days, fixed end `2026-01-08T00:00:00Z`** | **headline** |
 | L (optional) | 10B | 5B | 7 days | scale step TC-SCL-01, only if time and budget allow |
 
+W2, the second workload ([workloads.md](workloads.md) section 6, D-305..D-311): one table of container log lines, XS
+1M, S 100M, M 1B rows over the same 7 days, run by `plans/w2-<tier>.yaml` and scored on its own headline.
+
 Volumes of D-123 (2026-11-18). Campaigns before it ran XS with 100k and S with 10M rows per signal (`datasets/v3/`);
 their specs keep those pins. Unit tests use the generator's own small overrides, not a tier.
 

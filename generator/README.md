@@ -60,6 +60,34 @@ Actual row counts differ slightly from the targets because traces are emitted wh
 builds stay under `datasets/v3/XS/42/` and `datasets/v3/S/42/`, described by `samples/xs/` and `samples/S.*.json`,
 for the campaigns that ran on them.
 
+## W2: a second workload (`obgen/w2.py`)
+
+W2 is a second, independent dataset so that results do not rest on one generator: one table of Kubernetes container
+log lines with 27 columns (time, level, message, host, stream, namespace, pod, container, node, app and version
+labels, pod IP, trace, span and request ids, HTTP method, path, status, latency, bytes, client IP, a TLS fingerprint,
+user and session ids, region, zone, cluster). It needs no seed capture. W2 is modelled on the public description of
+a one-billion-log container-logs benchmark (its table shape, index choices and query shapes); it shares no code,
+schema, query text, data or vocabulary with that benchmark.
+
+* Every value of row `i` is a keyed hash of (seed, `i`), so the bytes are the same for any number of workers and any
+  file split; rows are in ascending time over the 7 days ending at 2026-01-08T00:00:00Z (a day/night rate curve).
+* Tiers: XS 1M, S 100M, M 1B rows (`TIERS` in `obgen/w2.py`). Output: `w2/part-NNNNNN.parquet` (zstd), a
+  `manifest.json` (SHA-256, rows, row-id range and first/last time per file; checksums over the row ids and the
+  message bytes; the shape counts) and `pools.json` (the literal lists of the W2 queries, each element with its row
+  count where the generator knows it).
+* Message text: request lines, connection, cache, job, retry, failure, probe, GC, config and router lines with level
+  words and identifiers; common tokens (`request`, `id`, `ms`, ...) and rare planted tokens (`zq` + 6 base-36
+  characters, one per million rows, about 20 rows each); 1% of the lines hold non-ASCII text (a micro sign, an arrow,
+  Japanese words), so the tokenizer check covers non-ASCII bytes.
+* No real account ids, host names, internal addresses or instance ids: hosts are under `.k8s.example`, pod and client IPs in
+  the RFC 5737 documentation ranges. `obgen w2-check` fails on a twelve-digit number, an
+  instance id, a cloud host name, an ARN or any IPv4 address outside those ranges in any string column or pool.
+
+```
+python -m obgen.cli w2-generate --out OUT --tier S --seed 42 --workers 16
+python -m obgen.cli w2-check --dir OUT --workers 16
+```
+
 ## Reproduce
 
 ```bash
