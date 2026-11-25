@@ -65,7 +65,12 @@ def records(run_paths) -> dict:
 
 
 def _gb(b):
-    return "%.2f GB" % (b / 1e9) if isinstance(b, (int, float)) else "n/a"
+    """Decimal GB; a store under 10 MB in kB or bytes, so an empty or nearly empty index does not read 0.00 GB."""
+    if not isinstance(b, (int, float)):
+        return "n/a"
+    if b < 10**4:
+        return "%d B" % b
+    return ("%.1f kB" % (b / 1e3)) if b < 10**7 else "%.2f GB" % (b / 1e9)
 
 
 def html(recs: dict, concise: bool = False) -> str:
@@ -100,7 +105,8 @@ def html(recs: dict, concise: bool = False) -> str:
             if not concise:
                 out.append('<p class="note">Read right after the load (os-indices.json); the settled storage is '
                            'TC-STO-01\'s.</p>')
-            out.append(table(["index", "docs", "store at the end of the load", "primary shards", "index sort"], rows))
+            out.append('<div style="overflow-x:auto">%s</div>' % table(
+                ["index", "docs", "store at the end of the load", "primary shards", "index sort"], rows))
         elif not r.get("loaded_here"):
             out.append('<p class="note">No capture of the day indices in this run (os-indices.json is written by '
                        'the run that loads the logs).</p>')
