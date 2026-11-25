@@ -347,12 +347,30 @@ def _unpool_mixed(runs: list, run_paths: list) -> None:
             r.setdefault("exclusion_reasons", {})[q] = why
 
 
-def catalog_doc(qids) -> dict:
+W2_NOTE = ("Workload W2: generated container log lines in one table, 19 queries W01-W19 over the whole data range "
+           "(D-305..D-310). Its headline is its own: it is never pooled with a W1 geomean.")
+
+
+def workload_of_runs(run_paths) -> str:
+    from ..rundir import read_json
+    """D-308: the workload of the merged rounds (versions.lock.json `workload`; W1 when absent). Rounds of two
+    workloads are never merged into one report: that raises."""
+    got = set()
+    for p in run_paths or []:
+        lock = read_json(os.path.join(p, "versions.lock.json"), {}) or {}
+        got.add(str(lock.get("workload") or "w1"))
+    if len(got) > 1:
+        raise ValueError("rounds of workloads %s cannot be merged into one report (D-308)" % sorted(got))
+    return got.pop() if got else "w1"
+
+
+def catalog_doc(qids, workload: str = "w1") -> dict:
     """D-189: the catalog's categories (D-104) and title of each compared query, and every category's label, so a
-    comparison of campaigns (obench.report.compare, the Mission Control Compare view) needs no catalog of its own."""
+    comparison of campaigns (obench.report.compare, the Mission Control Compare view) needs no catalog of its own.
+    D-308: the catalog of the rounds' workload."""
     from .. import catalog
     try:
-        cat = catalog.default()
+        cat = catalog.default() if workload == "w1" else catalog.load_for(workload)
     except Exception:  # noqa: BLE001  an archived tree without the catalog: no categories, as in the report
         return {"categories": {}, "titles": {}, "labels": {}, "order": []}
     return {"categories": {q: cat.categories_of(q) for q in qids},
@@ -1384,8 +1402,11 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     rsc = reused_mod.scope(runs)                         # D-294: rounds that read data an earlier run loaded
     if rsc:
         doc["reused_data"] = rsc
+    wl = workload_of_runs(run_paths)
     doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}) |
-                                        {e["qid"] for e in exr}, key=_qkey))      # D-189, D-211, D-228
+                                        {e["qid"] for e in exr}, key=_qkey), wl)      # D-189, D-211, D-228
+    if wl != "w1":
+        doc["workload"] = {"id": wl, "note": W2_NOTE}            # D-309: both views say which workload this is
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
@@ -1409,11 +1430,13 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body>%s'
             '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
-            'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse, %s)</div>'
+            'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse, %s)</div>%s'
             '</header>%s<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
             '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS + evidence.CSS,
                           panel.top_bar(name, views=("full", {"concise": concise.FILE, "full": concise.FULL})), title_html,
-                         len(runs), escape(SYS_LONG[ch_system()].split(", ", 1)[1]), comparison_banner(out_dir),
+                         len(runs), escape(SYS_LONG[ch_system()].split(", ", 1)[1]),
+                         ('<p class="note" id="workload"><b>%s</b></p>' % escape(doc["workload"]["note"])
+                          if doc.get("workload") else ""), comparison_banner(out_dir),
                          panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     from . import extos
     ext_label = extos.label_of_runs(run_paths)          # D-171: None unless a round ran on an external domain or

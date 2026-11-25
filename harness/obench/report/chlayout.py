@@ -38,6 +38,8 @@ def schema_record() -> dict:
     out = {"decision": DECISION, "files": {}}
     logs = []
     for d, _dirs, files in sorted(os.walk(SCHEMA_DIR)):
+        if os.path.relpath(d, SCHEMA_DIR).split(os.sep)[0] == "w2":    # the W2 table (D-306), not a W1 layout
+            continue
         for f in sorted(files):
             if f.endswith(".sql"):
                 with open(os.path.join(d, f), "rb") as fh:

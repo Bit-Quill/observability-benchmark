@@ -287,7 +287,9 @@ def make(env: dict, system: str, lang: str) -> ChBackend:
     """system ch: the exporter schema's database; cs: the ClickStack schema's (obench.chschema)."""
     if system == "cs":
         from ..env import names
-        b = ChBackend(env, database=names(env)["cs_database"])
+        nm = names(env)
+        # D-308: a W2 run's queries read the W2 database (one W2 schema on every ClickHouse system)
+        b = ChBackend(env, database=nm["w2_database"] if env.get("workload") == "w2" else nm["cs_database"])
         b.system = "cs"
         return b
     return ChBackend(env)

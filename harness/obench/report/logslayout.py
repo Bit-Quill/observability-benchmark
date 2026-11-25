@@ -27,6 +27,8 @@ def run_record(run_path: str) -> dict | None:
     from .. import oslayout
     from .envinfo import _unit
     env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
+    if env.get("workload") == "w2":           # D-309: a W2 run reads no W1 logs index, so it has no logs layout
+        return None
     conf = env.get("os_logs_layout")
     qs = _rj(os.path.join(run_path, oslayout.RECORD), None)
     if not conf and not qs:

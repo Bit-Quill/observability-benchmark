@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The second workload W2 (D-305..D-310) on the two kept p1-os39 stacks (D-311), after p1-os39-nr1: per tier one round
+# job of plans/w2-<tier>.yaml (S on stack SA, M on stack MA, the two stacks in parallel). Each job loads the W2 table
+# on both systems under the round's own names (OS-OPT obench-w2-r1, ClickHouse obench_r1_w2; the W1 indices and
+# tables of the stack are not read or written), checks it (G-03, TC-STO-01) and runs the answer checks and the serial
+# latency tests over W01-W19. The W2 data come from `dataset.w2_tiers`, each pinned by its manifest's SHA-256
+# (`dataset.w2_pins`); p1eu1/nr2-add.sh adds the campaign only when every tier is pinned and the manifest under its
+# prefix has that SHA-256. Both tiers were generated with `obgen w2-generate --seed 42` and passed `obgen w2-check`
+# before upload (D-312). Nothing is deployed; `deploy/campaign-add.sh --spec campaigns/p1-os39-nr2.yaml
+# --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both kept stacks. Topology, region, pins and
+# placements are those of campaigns/p1-os39-nr1.yaml. No run signal: adding the campaign is the operator's go. The
+# stacks are kept after the rounds (teardown: false, D-118).
+schema: obench-campaign/1
+name: p1-os39-nr2
+topology: headline-v2-euw1
+region: eu-west-1
+# D-311 estimate (docs/decisions.md): S 1.0 h, M 3.0 h; the jobs of the two stacks run in parallel
+estimate_h: 3.0
+pins:
+  az_id: euw1-az2
+  az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
+  os_engine_version: OpenSearch_3.9
+  os_label: OS 3.9
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az2: [SA, MA]
+dataset:
+  tier: M
+  # the W1 datasets of the stacks (unchanged; a W2 job installs none of them, D-311)
+  tiers: {S: datasets/v5/S/42, M: datasets/v5/M/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  # W2 (obgen w2-generate --seed 42): S 100,000,000 rows in 100 files (7.84 GB of Parquet), M 1,000,000,000 rows in
+  # 100 files of 10M rows (85.95 GB of Parquet)
+  w2_tiers: {S: datasets/w2/v1/S/42, M: datasets/w2/v1/M/42}
+  w2_pins:
+    S: 4a1073bb79aad9add9ef379eb1e515a35a1a4d841a0b7e516b9470043ecdb6b7
+    M: d3047f91ef672af88452f60ddf6485bffa3f893c2e607168c4de795f439ca22f
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+
+jobs:
+  - {id: p1-nr2-w2-s, kind: round, stack: SA, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 1.0, teardown: false, params: {tiers: [S], workload: w2}}
+  - {id: p1-nr2-w2-m, kind: round, stack: MA, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 3.0, teardown: false, params: {tiers: [M], workload: w2}}

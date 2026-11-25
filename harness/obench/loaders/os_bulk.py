@@ -34,11 +34,19 @@ from ..backends.ppl import OsHttp, os_http
 from ..ossettings import REUSE_SKIP, UNSET_UNLESS_BODY, settings_diff  # noqa: F401  (D-249; re-exported)
 from ..env import REPO, names
 from .osdocs import docs
+from .w2docs import docs as w2docs           # D-308: the W2 documents (a module of their own)
 
 BULK_BYTES = 10 * 1024 * 1024
 TARGETS = {"logs": ("os_logs", "logs", osmapping.FILES["logs"]),
            "spans": ("os_spans", "spans", osmapping.FILES["spans"])}
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
+# D-308: the W2 index (obench.w2schema) is not in TARGETS: TARGETS stays the W1 loader's targets, which the W1 reuse
+# check and reports list; spec() gives the (name key, document shape, schema file) of either
+W2_TARGET = ("os_w2", "w2", "w2/obench-w2-index.json")
+
+
+def spec(target: str) -> tuple:
+    return W2_TARGET if target == "w2" else TARGETS[target]
 
 
 def layout(env: dict, manifest: dict | None = None) -> str:
@@ -55,8 +63,13 @@ def layout(env: dict, manifest: dict | None = None) -> str:
 
 def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     """The index body as written in the schema file of the layout (shards, replicas and every setting included);
-    T1 tuning settings (env `tuning`, empty in T0) are added on top."""
-    body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
+    T1 tuning settings (env `tuning`, empty in T0) are added on top. D-308: the W2 index body is obench.w2schema's
+    (the current logs index's settings without its sort, plus the W2 file)."""
+    if target == "w2":
+        from .. import w2schema
+        body = w2schema.os_body()
+    else:
+        body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
     from ..tuning import os_create_settings
     body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
@@ -491,7 +504,7 @@ def _bulk_file(job):
         if deadline and time.time() >= deadline:
             st["partial"] = True
             break
-        for doc in docs(batch, shape, unmapped, lay):
+        for doc in (w2docs(batch) if shape == "w2" else docs(batch, shape, unmapped, lay)):
             # allow_nan=False: no NaN or Infinity in a body (D-164; the documents never hold one)
             line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode() + b"\n"
             if buf and nbytes + len(line) + len(action) > limit:
@@ -606,7 +619,11 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             problems.append("%s: mapping not readable (HTTP %s)" % (idx, code))
             out[idx] = {"http": code}
             continue
-        want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
+        if target == "w2":                            # D-308: the W2 body of obench.w2schema
+            from .. import w2schema
+            want = w2schema.os_body()
+        else:
+            want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
         r = osmapping.check(want, live, int(lim) if lim else None)
         r["limit_source"] = "index settings" if lim else "default (not readable: HTTP %s)" % sc
         out[idx] = dict(r, target=target)
@@ -620,8 +637,10 @@ def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
     layout (D-164, obench.osmapping.types_check), then obench.loaders.layoutcheck. Raises RuntimeError on a type
     mismatch or an attribute key the index layout cannot hold."""
     from . import layoutcheck
-    lay = layout(env or {}, ds.get("manifest"))
     sigs = sorted(set(targets))
+    if sigs == ["w2"]:      # D-308: the W2 table has no attribute maps; obgen w2-check checked its values
+        return {"ok": True, "layout": "w2", "signals": {}}
+    lay = layout(env or {}, ds.get("manifest"))
     tbad = [x for s in sigs for x in osmapping.types_check(ds.get("manifest"), s, lay)]
     if tbad:
         raise RuntimeError("pre-load check: the dataset's attribute_types differ from the %s index bodies: %s"
@@ -697,7 +716,7 @@ class OsLoader:
 
     def ensure_index(self, env: dict, target: str, *, recreate=False, layout_: str | None = None) -> dict:
         o = os_http(env)
-        idx = names(env)[TARGETS[target][0]]
+        idx = names(env)[spec(target)[0]]
         from .. import oslayout
         if target == "logs" and oslayout.logs_name(env) == idx:
             return oslayout.ensure(o, env, idx, recreate=recreate)       # D-299: pipeline, template, write index
@@ -717,7 +736,7 @@ class OsLoader:
         raises when an index stays uneven) and start the load's placement sampler; -> the sampler (stop it after
         the load)."""
         from .. import shardplace
-        lay = layout(env, dataset_manifest)
+        lay = None if list(targets) == ["w2"] else layout(env, dataset_manifest)    # D-308: W2 has no W1 layout
         for t in targets:
             self.ensure_index(env, t, layout_=lay)
         o = os_http(env)
@@ -729,8 +748,9 @@ class OsLoader:
         return shardplace.Sampler(o, indexes, ad).start()
 
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
-        key, shape, _ = TARGETS[target]
-        lay = layout(env, dataset_manifest)        # D-164: the dataset's layout
+        key, shape, _ = spec(target)
+        # D-164: the dataset's layout; D-308: a W2 file has one document shape, whatever the W1 layout of the run
+        lay = "w2" if target == "w2" else layout(env, dataset_manifest)
         self.ensure_index(env, target, layout_=lay)
         idx = names(env)[key]
         o = os_http(env)
@@ -783,10 +803,10 @@ class OsLoader:
     def row_check(self, env: dict, target: str, expected: dict | None = None) -> dict:
         """The G-03 reading of one index (obench.rowcheck)."""
         from ..rowcheck import read_os
-        return read_os(env, names(env)[TARGETS[target][0]], target)
+        return read_os(env, names(env)[spec(target)[0]], target)
 
     def drop(self, env: dict, target: str) -> dict:
-        idx = names(env)[TARGETS[target][0]]
+        idx = names(env)[spec(target)[0]]
         from .. import oslayout
         if target == "logs" and oslayout.logs_name(env) == idx:
             return {"index": idx, "status": 200, "daily": oslayout.drop(os_http(env), idx)}

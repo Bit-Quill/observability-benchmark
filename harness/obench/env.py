@@ -87,19 +87,25 @@ def names(env: dict, load: str | None = None) -> dict:
     derive from the load id (`env["load"]`, default r1). Inside a conductor run, `env["targets"]` (set per unit by
     the run core, e.g. a scaling unit's own suffixed names) wins over both. `cs_database`, the database of the
     ClickStack schema, is always the exporter database with `_cs` appended (obench.chschema)."""
-    def out(load_id, os_logs, os_spans, db):
+    def out(load_id, os_logs, os_spans, db, w2=None):
         if load is None:
             from .oslayout import logs_name
             os_logs = logs_name(env) or os_logs         # D-299: the daily layout's logs name (an alias)
-        return {"load": load_id, "os_logs": os_logs, "os_spans": os_spans, "ch_database": db,
-                "cs_database": db + "_cs"}
+        r = {"load": load_id, "os_logs": os_logs, "os_spans": os_spans, "ch_database": db,
+             "cs_database": db + "_cs"}
+        if env.get("workload") == "w2":                  # D-308: the W2 index and database of the load
+            from . import w2schema
+            r["os_w2"] = (w2 or {}).get("os_w2") or w2schema.os_index(r)
+            r["w2_database"] = (w2 or {}).get("w2_database") or w2schema.database(r)
+        return r
     t = env.get("targets") if load is None else None
     if t and t.get("os_logs") and t.get("clickhouse_database"):
         return out(env.get("_targets_key") or f"r{env.get('round')}", t["os_logs"], t["os_spans"],
-                   t["clickhouse_database"])
+                   t["clickhouse_database"], t)
     rt = (env.get("round_targets") or {}).get(str(env.get("round"))) if load is None else None
     if rt:
-        return out(rt.get("load", f"r{env.get('round')}"), rt["os_logs"], rt["os_spans"], rt["clickhouse_database"])
+        return out(rt.get("load", f"r{env.get('round')}"), rt["os_logs"], rt["os_spans"], rt["clickhouse_database"],
+                   rt)
     load = load or env.get("load", "r1")
     if not LOAD_RX.match(load):
         raise ValueError(f"load id {load!r} must match {LOAD_RX.pattern}")

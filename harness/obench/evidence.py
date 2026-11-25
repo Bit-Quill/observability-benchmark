@@ -277,7 +277,8 @@ def literal_signature(lit: dict) -> str:
     """The literal values that pick the data, without the load's own names (database, load tag, OS-OPT targets): the
     same signature in two rounds means the same question asked of the same generated data."""
     keep = {k: v for k, v in (lit or {}).items()
-            if not k.startswith("os_") and k not in ("clickhouse_database", "clickstack_database", "load")}
+            if not k.startswith("os_") and k not in ("clickhouse_database", "clickstack_database", "load",
+                                                                     "w2_database")}
     return hashlib.sha256(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 

@@ -148,7 +148,9 @@ class RunModel:
         self.state = self.rd.state() or {}
         self.lock = read_json(self.rd.p("versions.lock.json"), {}) or {}
         self.env = read_json(self.rd.p("env.redacted.json"), {}) or {}
-        self.cat = catalog_mod.load() if load_catalog else None
+        # D-308: the catalog of the run's workload (versions.lock.json `workload`; W1 when absent)
+        self.workload = str(self.lock.get("workload") or "w1")
+        self.cat = catalog_mod.load_for(self.workload) if load_catalog else None
         self.plan = None
         if load_catalog and self.run.get("plan") and os.path.exists(self.run["plan"]):
             from .. import plan as plan_mod

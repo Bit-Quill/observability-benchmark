@@ -50,6 +50,11 @@ class Plan:
     doc: dict
     extra_queries: dict = field(default_factory=dict)
 
+    @property
+    def workload(self) -> str:
+        """D-308: the workload the plan runs (`workload` in the plan file; w1 when absent)."""
+        return str(self.doc.get("workload") or "w1")
+
     def test(self, tid: str) -> TestSpec:
         for t in self.tests:
             if t.id == tid:
@@ -136,8 +141,17 @@ def read_doc(path: str, _depth: int = 0) -> dict:
     return out
 
 
+def workload_of(path: str) -> str:
+    """D-308: the workload of a plan file (w1 when it names none)."""
+    return str(read_doc(path).get("workload") or "w1")
+
+
 def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
     doc = read_doc(path)
+    wl = str(doc.get("workload") or "w1")
+    if wl != getattr(catalog, "workload", "w1"):
+        raise PlanError("%s: the plan runs workload %s, the catalog is workload %s (catalog.load_for)"
+                        % (path, wl, getattr(catalog, "workload", "w1")))
     raw = json.dumps(doc, sort_keys=True, default=str).encode()
     n = int(doc["rounds"])
     systems = list(doc.get("systems") or CURRENT)        # D-158: OS-OPT and ClickHouse (ClickStack)

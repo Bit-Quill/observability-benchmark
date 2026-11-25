@@ -69,6 +69,8 @@ def _sha(path):
 class Conductor:
     def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
         self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
+        if getattr(plan, "workload", "w1") != "w1":
+            self.env["workload"] = plan.workload     # D-308: names, datasets and the ClickHouse database follow it
         self.env.setdefault("_fake_state", {})
         self.env["_catalog"] = cat
         self.clocks = {}
@@ -113,7 +115,9 @@ class Conductor:
                 "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
                 "versions": self.env.get("versions") or {}, "datasets": {},
                 "ch_schema": chlayout.schema_record(),             # D-88: which CH layout this run creates
-                "schema_files": schemas.file_hashes()}             # D-125: sha256 of every schema file
+                "schema_files": schemas.file_hashes(workload=getattr(self.plan, "workload", "w1"))}  # D-125, D-308
+        if getattr(self.plan, "workload", "w1") != "w1":
+            lock["workload"] = self.plan.workload
         tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
         for tier in sorted(x for x in tiers if x):
             try:
@@ -231,7 +235,8 @@ class Conductor:
 
     def unloaded_signals(self, st, by_key) -> dict:
         """{round: {system: [signals]}} that steps of this execution read and no load step of it loads."""
-        from .datacheck import SIGNALS
+        from .datacheck import signals_of
+        SIGNALS = signals_of(self.env)              # D-308: the workload's signals (W1: logs, spans)
         loads = self.loaded_targets(st, by_key)
         out = {}
         for rec in st.get("steps") or []:
@@ -1008,7 +1013,7 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     info = read_json(rd.p("run.json"))
     if not info:
         raise FileNotFoundError("run %s not found under %s" % (run_id, runs_dir))
-    cat = catalog_mod.load()
+    cat = catalog_mod.load_for(plan_mod.workload_of(info["plan"]))     # D-308
     plan = plan_mod.load(info["plan"], cat, executor_types())
     if env is None:
         env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")

@@ -42,7 +42,7 @@ def storage(env: dict, system: str, targets: list) -> dict:
     from . import sizes
     nm = names(env)
     if system == "os":
-        return sizes.read_os(env, {t: nm[{"logs": "os_logs", "spans": "os_spans"}[t]] for t in targets})
+        return sizes.read_os(env, {t: nm[{"logs": "os_logs", "spans": "os_spans", "w2": "os_w2"}[t]] for t in targets})
     from .. import chschema
-    db = chschema.database(nm, system)
-    return sizes.read_ch(env, system, {t: (db, chschema.table(system, t)) for t in targets})
+    return sizes.read_ch(env, system, {t: (chschema.database_for(nm, system, t), chschema.table(system, t))
+                                       for t in targets})

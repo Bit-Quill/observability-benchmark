@@ -118,8 +118,31 @@ def table(system: str, target: str) -> str:
     return chschema.table(system, target)
 
 
-def database(env: dict, system: str) -> str:
+def database(env: dict, system: str, target: str | None = None) -> str:
+    """The database of a schema, or of one target (D-308: `w2` has a database of its own)."""
+    if target == chschema.W2:
+        return chschema.database_for(names(env), system, target)
     return chschema.database(names(env), system)
+
+
+# D-308: the W2 Parquet columns (obgen.w2, row_id not read) as input() reads them, and the expression of each column
+W2_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("level", "String"), ("message", "String"), ("host", "String"),
+            ("stream", "String"), ("namespace", "String"), ("pod", "String"), ("container", "String"),
+            ("node", "String"), ("app", "String"), ("app_version", "String"), ("pod_ip", "String"),
+            ("trace_id", "String"), ("span_id", "String"), ("request_id", "String"), ("http_method", "String"),
+            ("http_path", "String"), ("http_status", "UInt16"), ("latency_ms", "Float64"), ("bytes", "UInt64"),
+            ("client_ip", "String"), ("tls_fingerprint", "String"), ("user_id", "String"), ("session_id", "String"),
+            ("region", "String"), ("zone", "String"), ("cluster", "String")]
+W2_EXPR = {"pod_ip": "toIPv4(pod_ip)", "client_ip": "toIPv4(client_ip)"}
+
+
+def w2_insert_sql(db: str, fmt: str = "Parquet") -> str:
+    """The INSERT of one W2 Parquet file into the W2 Distributed table: every column under its own name."""
+    from .. import w2schema
+    struct = ", ".join("%s %s" % (c, t) for c, t in W2_INPUT).replace("'", "''")
+    cols = [c for c, _ in W2_INPUT]
+    return ("INSERT INTO %s.%s (%s) SELECT %s FROM input('%s') FORMAT %s"
+            % (db, w2schema.TABLE, ", ".join(cols), ", ".join(W2_EXPR.get(c, c) for c in cols), struct, fmt))
 
 
 def local_ddl(db: str, target: str, env: dict | None = None, system: str = "ch") -> str:
@@ -146,6 +169,8 @@ def insert_settings(env: dict) -> dict:
 def insert_sql(db: str, target: str, parquet_columns: list, system: str = "ch", fmt: str = "Parquet") -> str:
     """The INSERT of one Parquet file into a schema's Distributed table (PLACEMENT). fmt JSONEachRow: the same
     statement over canonical rows sent as JSON (the ingest streams, TC-ING-02)."""
+    if target == chschema.W2:
+        return w2_insert_sql(db, fmt)
     cols = list(LOGS_INPUT if target == "logs" else SPANS_INPUT)
     fill = {}
     if target == "logs":
@@ -180,7 +205,7 @@ class ChLoader:
 
     def ensure_schema(self, env: dict, target: str) -> dict:
         h = ChHttp(env)
-        db = database(env, self.system)
+        db = database(env, self.system, target)
         tz = tz_check(h)
         if not tz["ok"]:
             raise RuntimeError("a ClickHouse node is not in UTC (the DateTime64(9) columns have no zone): %s"
@@ -195,7 +220,7 @@ class ChLoader:
         import pyarrow.parquet as pq
         self.ensure_schema(env, target)
         h = ChHttp(env)
-        db = database(env, self.system)
+        db = database(env, self.system, target)
         procs = int(env.get("loader", {}).get("ch_procs", 3))
         h.size_pool(procs)                  # one pooled connection per insert thread and node
 
@@ -230,7 +255,7 @@ class ChLoader:
     def drop(self, env: dict, target: str | None = None) -> dict:
         """Drop the schema's database (all targets at once; a second call for another target is a no-op)."""
         h = ChHttp(env)
-        db = database(env, self.system)
+        db = database(env, self.system, target)
         for host in h.hosts:
             # a tier M table can exceed the server's default drop limit; the limit is a Production-tier query setting
             h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host, settings={"max_table_size_to_drop": 0})
