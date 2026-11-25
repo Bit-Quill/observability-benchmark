@@ -59,6 +59,9 @@ def run_record(run_path: str) -> dict | None:
                 write = row
             elif oslayout.is_day_index(ix, out["name"]):
                 days.append(row)
+        if (write or {}).get("primaries") == 1:
+            # D-319: a run from before D-319 had a 1-shard write index and the D-313 names of its pipeline and template
+            out["objects"] = oslayout.object_names(out["name"], legacy=True)
         out["day_indices"], out["write_index"] = days, write
         out["loaded_here"] = bool(live)
     out["ser"], out["catalog_form"] = _ser(run_path)

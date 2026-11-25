@@ -81,13 +81,14 @@ PURPOSE = {
         "OS-OPT daily (ch-exact) logs layout (D-313): the index template of the day indices: the ch-exact mapping "
         "(body with the ch_split_non_alpha analyzer and no keyword sub-field, index: false where ClickHouse has no "
         "index, the six attribute arrays, ts_bucket_5m), its analysis and the sort ts_bucket_5m, service, time "
-        "ascending (the order of ClickStack's otel_logs key); shards, replicas, codec and the composite format come "
-        "from obench-logs-index.json when the index is created; the index caches stay at the engine defaults (D-317)",
+        "ascending (the order of ClickStack's otel_logs key), Parquet ZSTD level 3 with a per-field ZSTD list of 100 "
+        "fields (D-319); shards, replicas, codec and the composite format come from obench-logs-index.json when the "
+        "index is created; the index caches follow the run's cache policy (D-317, D-321)",
         "every day index of a daily-layout run is created from it; every timed OS-OPT logs query of such a run reads "
         "the day indices through the alias"),
     "opensearch/daily/obench-logs-ch-exact-write.json": (
-        "OS-OPT daily (ch-exact) logs layout (D-299, D-313): the empty write index behind the logs alias (1 shard, the "
-        "pipeline as its default pipeline)",
+        "OS-OPT daily (ch-exact) logs layout (D-299, D-313): the empty write index behind the logs alias (the "
+        "template's 6 shards since D-319; 1 shard before; the pipeline as its default pipeline)",
         "TC-ING-01 creates it; the loader writes to the alias, every row moves to its day's index"),
     "opensearch/otel-logs-template.json": ("the AWS-documented OTel logs index template, unmodified",
                                            "gate G-15 re-tests it on the build under test every run"),

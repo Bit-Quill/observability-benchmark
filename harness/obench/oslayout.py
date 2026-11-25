@@ -10,7 +10,7 @@ A run selects the daily layout with env `os_logs_layout` {layout: daily, name: <
 run's logs name (obench.context.targets_for): the loader writes `_bulk` bodies to it and every query reads it, as in
 the single layout. Under that name the cluster holds (schemas/opensearch/daily/, `{logs}` is the name):
 
-  `<logs>-ch-exact`   ingest pipeline (obench-logs-ch-exact-pipeline.json): a script sets `ts_bucket_5m` to
+  `<logs>-daily`      ingest pipeline (obench-logs-ch-exact-pipeline.json): a script sets `ts_bucket_5m` to
                       `@timestamp` rounded down to 300,000 ms (the value of `toStartOfFiveMinutes`); a second script
                       writes the keys and the `key=value` items of the resource, log and scope attributes into six
                       arrays (`resource_attr_keys`, `resource_attr_items`, `log_attr_*`, `scope_attr_*`: the values
@@ -18,16 +18,20 @@ the single layout. Under that name the cluster holds (schemas/opensearch/daily/,
                       to `<logs>-yyyy.MM.dd` of its UTC day (the value of `toDate`); the loader's timestamps are
                       ISO-8601 text with nine fraction digits and `Z` (obench.loaders.osdocs.iso_ns), so the date
                       format is `strict_date_optional_time_nanos` (the processor's default format reads none of them)
-  `<logs>-ch-exact`   composable index template for `<logs>-*` (obench-logs-ch-exact-template.json, priority 200): the
+  `<logs>-daily`      composable index template for `<logs>-*` (obench-logs-ch-exact-template.json, priority 100): the
                       ch-exact mapping (strict; `body` with the `ch_split_non_alpha` analyzer, no norms, no stored
                       copy and no `keyword` sub-field; `index: false` on every keyword ClickHouse does not index; the
                       six arrays as `multi_value` keywords; `ts_bucket_5m`), its analysis and sort
-                      [ts_bucket_5m, service_name, @timestamp] ascending; every other setting (shards, replicas,
+                      [ts_bucket_5m, service_name, @timestamp] ascending, its Parquet compression (ZSTD level 3 for
+                      the whole index and a per-field ZSTD list of 100 fields, D-319); every other setting (shards, replicas,
                       codec, the composite Parquet + Lucene format, T1 settings) is the single layout's logs body's
                       (obench.loaders.os_bulk.index_body), so the two cannot drift; the alias `<logs>`
-  `<logs>-write`      the write index of the alias (obench-logs-ch-exact-write.json): 1 shard,
-                      `index.default_pipeline` `<logs>-ch-exact`; it stays empty, every row moves to its day's index,
-                      which the template creates on its first row
+  `<logs>-write`      the write index of the alias (obench-logs-ch-exact-write.json): the template's settings (6 shards
+                      since D-319), `index.default_pipeline` `<logs>-daily`; it stays empty, every row moves to its
+                      day's index, which the template creates on its first row
+
+Before D-319 the pipeline and the template were named `<logs>-ch-exact` and the write index had 1 shard; `drop` also
+removes objects of those names, and a report of such a run renders from its own records.
 
 `ensure` creates the three, `drop` removes them and every day index, `members` lists the indices behind the alias,
 `align_mappings` (after the load) puts every field any of them maps into the mapping of each that lacks it,
@@ -55,7 +59,11 @@ DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
 # D-313: the settings the template file contributes; every other setting of a day index is the single layout's
-TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis")
+# D-319: plus the Parquet compression of the 17:25 template (ZSTD level 3, and the per-field ZSTD list)
+TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis", "index.parquet.compression_type",
+                     "index.parquet.compression_level", "index.parquet.compression.field",
+                     "index.parquet.compression.value")
+LEGACY_SUFFIX = "-ch-exact"          # D-313 names of the pipeline and the template, before D-319
 ATTR_MAPS = ((("resource",), "resource_attr_keys", "resource_attr_items"), ((), "log_attr_keys", "log_attr_items"),
              (("instrumentationScope",), "scope_attr_keys", "scope_attr_items"))
 PREFILTER = "analytics.query.pre_filter_shard_size"
@@ -116,8 +124,10 @@ def prefilter(env: dict):
     return None if v is None else int(v)
 
 
-def object_names(logs: str) -> dict:
-    return {"alias": logs, "pipeline": logs + "-ch-exact", "template": logs + "-ch-exact", "write": logs + "-write",
+def object_names(logs: str, legacy: bool = False) -> dict:
+    """The names of the layout's objects; `legacy`: the D-313 names of a run from before D-319."""
+    sfx = LEGACY_SUFFIX if legacy else "-daily"
+    return {"alias": logs, "pipeline": logs + sfx, "template": logs + sfx, "write": logs + "-write",
             "pattern": logs + "-*", "day_prefix": logs + "-"}
 
 
@@ -178,7 +188,7 @@ def _date_math(name):
 
 
 def simulate_check(o, logs: str, docs: list) -> dict:
-    """The live `_simulate` test of the pipeline (D-299, D-313): each document through `<logs>-ch-exact`; its
+    """The live `_simulate` test of the pipeline (D-299, D-313): each document through `<logs>-daily`; its
     ts_bucket_5m, day index and six attribute arrays against the models (bucket_ms, day_index, attr_lists). The
     simulated `_index` is the processor's date-math name (`<{logs}-{yyyy.MM.dd||/d{yyyy.MM.dd|UTC}}>`), resolved here;
     the arrays are compared as multisets: the engine iterates an attribute map in its own order (a hash map), and the
@@ -308,6 +318,10 @@ def drop(o, logs: str) -> dict:
         out[ix] = o.json("DELETE", "/%s" % ix, timeout_s=300)[0]
     out["template"] = o.json("DELETE", "/_index_template/%s" % n["template"], timeout_s=120)[0]
     out["pipeline"] = o.json("DELETE", "/_ingest/pipeline/%s" % n["pipeline"], timeout_s=120)[0]
+    for kind, path in (("template", "/_index_template/"), ("pipeline", "/_ingest/pipeline/")):    # D-319: old names
+        c = o.json("HEAD" if kind == "template" else "GET", path + logs + LEGACY_SUFFIX, timeout_s=120)[0]
+        if c == 200:
+            out["legacy " + kind] = o.json("DELETE", path + logs + LEGACY_SUFFIX, timeout_s=120)[0]
     return out
 
 

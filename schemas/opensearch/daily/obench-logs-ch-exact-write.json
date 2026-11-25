@@ -1,7 +1,6 @@
 {
   "settings": {
-    "index.number_of_shards": 1,
-    "index.default_pipeline": "{logs}-ch-exact"
+    "index.default_pipeline": "{logs}-daily"
   },
   "aliases": {
     "{logs}": {
