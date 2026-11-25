@@ -1,25 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The OS-OPT logs layout of a run (D-299): `single` (the default: one logs index, created from
+"""The OS-OPT logs layout of a run (D-299, D-313): `single` (the default: one logs index, created from
 schemas/opensearch/obench-logs-index.json) or `daily` (one logs index per UTC day behind an alias, the layout of
 ClickStack's `otel_logs` table: `PARTITION BY toDate(Timestamp)`, `ORDER BY (toStartOfFiveMinutes(Timestamp),
-ServiceName, Timestamp)`). The spans index is the same in both layouts.
+ServiceName, Timestamp)`, with the index set of that table: the "ch-exact" mapping). The spans index is the same in both
+layouts.
 
 A run selects the daily layout with env `os_logs_layout` {layout: daily, name: <logs name>, pre_filter_shard_size:
 <n> | absent}; the campaign engine writes it from the job's `params.os_logs_layout`. In the daily layout `name` is the
 run's logs name (obench.context.targets_for): the loader writes `_bulk` bodies to it and every query reads it, as in
 the single layout. Under that name the cluster holds (schemas/opensearch/daily/, `{logs}` is the name):
 
-  `<logs>-daily`      ingest pipeline: a script sets `ts_bucket_5m` to `@timestamp` rounded down to 300,000 ms (the
-                      value of `toStartOfFiveMinutes`), and `date_index_name` sends the row to `<logs>-yyyy.MM.dd`
-                      of its UTC day (the value of `toDate`); the loader's timestamps are ISO-8601 text with nine
-                      fraction digits and `Z` (obench.loaders.osdocs.iso_ns), so the date format is
-                      `strict_date_optional_time_nanos` (the processor's default format reads none of them)
-  `<logs>-daily`      composable index template for `<logs>-*`: the settings and mappings of the single layout's
-                      logs body (obench.loaders.os_bulk.index_body, so the two cannot drift), the sort replaced by
-                      [ts_bucket_5m, service_name, @timestamp] ascending, `ts_bucket_5m` (date) added to the strict
-                      mapping, the alias `<logs>`
-  `<logs>-write`      the write index of the alias: 1 shard, `index.default_pipeline` `<logs>-daily`; it stays
-                      empty, every row moves to its day's index, which the template creates on its first row
+  `<logs>-ch-exact`   ingest pipeline (obench-logs-ch-exact-pipeline.json): a script sets `ts_bucket_5m` to
+                      `@timestamp` rounded down to 300,000 ms (the value of `toStartOfFiveMinutes`); a second script
+                      writes the keys and the `key=value` items of the resource, log and scope attributes into six
+                      arrays (`resource_attr_keys`, `resource_attr_items`, `log_attr_*`, `scope_attr_*`: the values
+                      ClickHouse's `mapKeys(...)` and `*AttributeItems` columns index); `date_index_name` sends the row
+                      to `<logs>-yyyy.MM.dd` of its UTC day (the value of `toDate`); the loader's timestamps are
+                      ISO-8601 text with nine fraction digits and `Z` (obench.loaders.osdocs.iso_ns), so the date
+                      format is `strict_date_optional_time_nanos` (the processor's default format reads none of them)
+  `<logs>-ch-exact`   composable index template for `<logs>-*` (obench-logs-ch-exact-template.json, priority 200): the
+                      ch-exact mapping (strict; `body` with the `ch_split_non_alpha` analyzer, no norms, no stored
+                      copy and no `keyword` sub-field; `index: false` on every keyword ClickHouse does not index; the
+                      six arrays as `multi_value` keywords; `ts_bucket_5m`), its analysis and sort
+                      [ts_bucket_5m, service_name, @timestamp] ascending; every other setting (shards, replicas,
+                      codec, the composite Parquet + Lucene format, T1 settings) is the single layout's logs body's
+                      (obench.loaders.os_bulk.index_body), so the two cannot drift; the alias `<logs>`
+  `<logs>-write`      the write index of the alias (obench-logs-ch-exact-write.json): 1 shard,
+                      `index.default_pipeline` `<logs>-ch-exact`; it stays empty, every row moves to its day's index,
+                      which the template creates on its first row
 
 `ensure` creates the three, `drop` removes them and every day index, `members` lists the indices behind the alias,
 `align_mappings` (after the load) puts every field any of them maps into the mapping of each that lacks it,
@@ -44,8 +52,12 @@ from pathlib import Path
 LAYOUTS = ("single", "daily")
 DEFAULT = "single"
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
-FILES = {"pipeline": "obench-logs-daily-pipeline.json", "template": "obench-logs-daily-template.json",
-         "write": "obench-logs-daily-write.json"}
+FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
+         "write": "obench-logs-ch-exact-write.json"}
+# D-313: the settings the template file contributes; every other setting of a day index is the single layout's
+TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis")
+ATTR_MAPS = ((("resource",), "resource_attr_keys", "resource_attr_items"), ((), "log_attr_keys", "log_attr_items"),
+             (("instrumentationScope",), "scope_attr_keys", "scope_attr_items"))
 PREFILTER = "analytics.query.pre_filter_shard_size"
 PREFILTER_DEFAULT = "128"
 RECORD = "os-query-settings.json"
@@ -99,7 +111,7 @@ def prefilter(env: dict):
 
 
 def object_names(logs: str) -> dict:
-    return {"alias": logs, "pipeline": logs + "-daily", "template": logs + "-daily", "write": logs + "-write",
+    return {"alias": logs, "pipeline": logs + "-ch-exact", "template": logs + "-ch-exact", "write": logs + "-write",
             "pattern": logs + "-*", "day_prefix": logs + "-"}
 
 
@@ -113,17 +125,15 @@ def pipeline_body(logs: str) -> dict:
 
 
 def daily_index_body(env: dict, logs: str | None = None) -> dict:
-    """{settings, mappings} every day index must have: the single layout's logs body (os_bulk.index_body: the schema
-    file of the run's D-164 layout plus T1 creation settings) with the template file's settings on top and its
-    properties added to the mapping."""
+    """{settings, mappings} every day index must have (D-313): the settings of the single layout's logs body
+    (os_bulk.index_body: the schema file of the run's D-164 layout plus T1 creation settings) with the template file's
+    sort and analysis in place of the single sort, and the template file's ch-exact mapping."""
     from .loaders.os_bulk import index_body
     base = index_body(env, "logs")
     t = _file("template", logs or "x")["template"]
-    st = dict(base.get("settings") or {})
-    st.update(t["settings"])
-    mp = copy.deepcopy(base.get("mappings") or {})
-    mp.setdefault("properties", {}).update(copy.deepcopy(t["mappings"]["properties"]))
-    return {"settings": st, "mappings": mp}
+    st = {k: v for k, v in (base.get("settings") or {}).items() if not k.startswith("index.sort.")}
+    st.update({k: copy.deepcopy(v) for k, v in t["settings"].items() if k in TEMPLATE_SETTINGS})
+    return {"settings": st, "mappings": copy.deepcopy(t["mappings"])}
 
 
 def template_body(env: dict, logs: str) -> dict:
@@ -144,6 +154,43 @@ def write_index_settings(env: dict, logs: str) -> dict:
     return st
 
 
+def iso_ms(text: str) -> int:
+    """Epoch milliseconds of the loader's timestamp text (ISO-8601 UTC, up to nine fraction digits, `Z`), truncated as
+    the pipeline's ZonedDateTime parse and toEpochMilli truncate it."""
+    import datetime as dt
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z", str(text))
+    if not m:
+        raise ValueError("not an ISO-8601 UTC timestamp: %r" % (text,))
+    base = dt.datetime.fromisoformat(m.group(1)).replace(tzinfo=dt.timezone.utc)
+    return int(base.timestamp()) * 1000 + int(((m.group(2) or "") + "000")[:3])
+
+
+def simulate_check(o, logs: str, docs: list) -> dict:
+    """The live `_simulate` test of the pipeline (D-299, D-313): each document through `<logs>-ch-exact`; its
+    ts_bucket_5m, day index and six attribute arrays against the models (bucket_ms, day_index, attr_lists).
+    -> {ok, http, docs: [{ok, index, want_index, bucket, want_bucket, arrays_equal, error}]}."""
+    n = object_names(logs)
+    code, j = o.json("POST", "/_ingest/pipeline/%s/_simulate" % n["pipeline"],
+                     {"docs": [{"_index": logs, "_source": d} for d in docs]}, timeout_s=120)
+    out, ok = [], code == 200
+    for d, r in zip(docs, ((j or {}).get("docs") or []) if isinstance(j, dict) else []):
+        got = (r or {}).get("doc") or {}
+        src = got.get("_source") or {}
+        ms = iso_ms(d["@timestamp"])
+        want = attr_lists(d)
+        arrays = {k: src.get(k) for f in ATTR_MAPS for k in f[1:] if src.get(k) is not None}
+        rec = {"index": got.get("_index"), "want_index": day_index(logs, ms), "bucket": src.get("ts_bucket_5m"),
+               "want_bucket": bucket_ms(ms), "arrays_equal": arrays == want,
+               "error": json.dumps((r or {}).get("error"))[:300] if (r or {}).get("error") else None}
+        rec["ok"] = (rec["index"] == rec["want_index"] and rec["bucket"] == rec["want_bucket"] and rec["arrays_equal"]
+                     and not rec["error"])
+        if not rec["arrays_equal"]:
+            rec["arrays"], rec["want_arrays"] = arrays, want
+        ok = ok and rec["ok"]
+        out.append(rec)
+    return {"ok": ok and len(out) == len(docs), "http": code, "docs": out}
+
+
 def is_day_index(name: str, logs: str) -> bool:
     return bool(re.fullmatch(re.escape(logs) + r"-\d{4}\.\d\d\.\d\d", name or ""))
 
@@ -151,6 +198,47 @@ def is_day_index(name: str, logs: str) -> bool:
 def bucket_ms(epoch_ms: int) -> int:
     """`ts_bucket_5m` of a row (the pipeline's script, for tests and checks)."""
     return epoch_ms - (epoch_ms % BUCKET_MS)
+
+
+def _java_str(v) -> str:
+    """Painless `v.toString()` of a JSON value of the ingest document (for attr_lists)."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        if v != 0 and not 1e-3 <= abs(v) < 1e7:
+            raise ValueError("no Java form for %r in the model" % v)   # Java writes these with an exponent
+        r = repr(v)
+        return r if "." in r else r + ".0"
+    if isinstance(v, list):
+        return "[" + ", ".join(_java_str(x) for x in v) + "]"
+    return str(v)
+
+
+def attr_lists(doc: dict) -> dict:
+    """The pipeline's second script on one document (D-313): for the resource, log and scope attribute maps, the
+    keys and `key=value` items of every non-null leaf, a nested map's keys joined with `.`; nothing for a missing or
+    empty map. The order is the script's: a map's own leaves in order, its nested maps after them, last pushed first."""
+    out = {}
+    for parent_path, kf, itf in ATTR_MAPS:
+        parent = doc
+        for k in parent_path:
+            parent = parent.get(k) if isinstance(parent, dict) else None
+        attrs = parent.get("attributes") if isinstance(parent, dict) else None
+        if not isinstance(attrs, dict):
+            continue
+        keys, items, stack = [], [], [("", attrs)]
+        while stack:
+            prefix, obj = stack.pop()
+            for k, v in obj.items():
+                key = k if prefix == "" else prefix + "." + k
+                if isinstance(v, dict):
+                    stack.append((key, v))
+                elif v is not None:
+                    keys.append(key)
+                    items.append(key + "=" + _java_str(v))
+        if keys:
+            out[kf], out[itf] = keys, items
+    return out
 
 
 def day_index(logs: str, epoch_ms: int) -> str:

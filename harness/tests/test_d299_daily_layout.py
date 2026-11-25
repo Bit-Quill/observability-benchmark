@@ -122,7 +122,7 @@ def test_layout_selection_and_names():
     assert names(dict(ENV), load="r2")["os_logs"] == "obench-logs-r2"      # an explicit load id keeps its names
 
 
-def test_template_is_the_single_body_plus_sort_and_bucket():
+def test_template_is_the_single_settings_plus_sort_and_the_ch_exact_mapping():
     single = os_bulk.index_body({"os_attr_layout": "typed"}, "logs")
     t = oslayout.template_body(ENV, "obench-logs-d1")
     assert t["index_patterns"] == ["obench-logs-d1-*"] and t["template"]["aliases"] == {"obench-logs-d1": {}}
@@ -132,14 +132,15 @@ def test_template_is_the_single_body_plus_sort_and_bucket():
     for k, v in single["settings"].items():
         if not k.startswith("index.sort."):
             assert st[k] == v, k            # shards, replicas, codec, the composite format: unchanged
-    mp = copy.deepcopy(t["template"]["mappings"])
-    assert mp["properties"].pop("ts_bucket_5m") == {"type": "date"}
-    assert mp == single["mappings"]          # the strict mapping unchanged otherwise
+    # D-313: the mapping is the ch-exact one; test_d313_ch_exact_layout.test_ch_exact_fields_differ_from_single_only_as_listed
+    # lists every field-level difference from the single layout's mapping, so any other drift fails
+    from test_d313_ch_exact_layout import field_differences
+    assert field_differences(single["mappings"], t["template"]["mappings"]) == []
     w = oslayout.write_index_body("obench-logs-d1")
-    assert w["settings"] == {"index.number_of_shards": 1, "index.default_pipeline": "obench-logs-d1-daily"}
+    assert w["settings"] == {"index.number_of_shards": 1, "index.default_pipeline": "obench-logs-d1-ch-exact"}
     assert w["aliases"] == {"obench-logs-d1": {"is_write_index": True}}
     p = oslayout.pipeline_body("obench-logs-d1")
-    d = p["processors"][1]["date_index_name"]
+    d = p["processors"][2]["date_index_name"]
     assert d["index_name_prefix"] == "obench-logs-d1-" and d["timezone"] == "UTC" and d["date_rounding"] == "d"
     # the loader's timestamps are ISO-8601 text with nine fraction digits (osdocs.iso_ns): the processor's default
     # format (yyyy-MM-dd'T'HH:mm:ss.SSSXX) parses none of them
@@ -186,7 +187,7 @@ def test_ensure_members_check_drop():
     # a day index created with another sort, a write index with a document, a changed pipeline: each found
     o.indices["obench-logs-d1-2026.01.02"]["settings"]["index.sort.field"] = ["@timestamp", "service_name"]
     o.indices["obench-logs-d1-write"]["docs"] = 1
-    o.pipelines["obench-logs-d1-daily"] = {"processors": []}
+    o.pipelines["obench-logs-d1-ch-exact"] = {"processors": []}
     chk = oslayout.settings_check(ENV, o)
     assert not chk["ok"] and chk["objects"]["pipeline"] == "differs"
     assert chk["indices"]["obench-logs-d1-2026.01.02"]["status"] == "differs"
@@ -276,7 +277,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
         "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
     assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "refused"
     h = logslayout.html({"r": rec})
-    assert "one index per UTC day" in h and "obench-logs-d1-daily" in h and "refused it (HTTP 401)" in h
+    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "refused it (HTTP 401)" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
     assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards

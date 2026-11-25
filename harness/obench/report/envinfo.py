@@ -662,9 +662,9 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict
         lg, e = daily["name"], {"os_attr_layout": layout}
         if index == oslayout.object_names(lg)["write"]:
             d = dict(oslayout.daily_index_body(e, lg), settings=oslayout.write_index_settings(e, lg))
-            label = "daily/obench-logs-daily-write.json over the template"
+            label = "daily/obench-logs-ch-exact-write.json over the template"
         elif oslayout.is_day_index(index, lg):
-            d, label = oslayout.daily_index_body(e, lg), "daily/obench-logs-daily-template.json"
+            d, label = oslayout.daily_index_body(e, lg), "daily/obench-logs-ch-exact-template.json"
         else:
             label = None
         if label:
