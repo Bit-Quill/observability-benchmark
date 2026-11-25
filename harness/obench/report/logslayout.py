@@ -92,11 +92,19 @@ def _ratio(a, b):
     return ("%.2f" % (a / b)) if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b > 0 else "n/a"
 
 
+def _reason(err: str) -> str:
+    """The engine's `reason` of a recorded error text (HTTP <code>: <JSON>), else the text, at most 300 characters."""
+    import re
+    m = re.search(r'"reason":\s*"((?:[^"\\]|\\.)*)"', str(err or ""))
+    out = ("HTTP 400: " + m.group(1).replace('\\"', '"')) if m else str(err or "")
+    return out[:300]
+
+
 def _cf_cell(c: dict) -> str:
     if c.get("absent"):
         return escape(c["absent"])
     if c.get("refused"):
-        return "catalog text refused: %s" % escape(str(c["refused"])[:300])
+        return "catalog text refused: %s" % escape(_reason(c["refused"]))
     return fmt(c.get("median")) + ((" (%s errors: %s)" % (c["errors"], escape(str(c.get("error"))[:200])))
                                    if c.get("errors") else "")
 
