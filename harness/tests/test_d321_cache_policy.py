@@ -100,12 +100,16 @@ class ConvOs:
             return 200, [{"health": "green" if self.state == "open" else "red", "status": self.state, "pri": "6",
                           "docs.count": str(self.docs), "store.size": "1000"}]
         if "/_stats/" in p:
-            return 200, {"_all": {"primaries": {"segments": {"count": 12}, "docs": {"count": self.docs}}}}
+            tl = 1000 if self.state == "open" and not getattr(self, "flushed", False) else 0
+            return 200, {"_all": {"primaries": {"segments": {"count": 12}, "docs": {"count": self.docs},
+                                                "translog": {"size_in_bytes": tl}}}}
+        if p.startswith("/_cat/segments/"):
+            return 200, [{"shard": "0", "segment": "_0", "docs.count": str(self.docs), "size": "500"}]
         if p.endswith("/_mapping"):
             return 200, {"ix": {"mappings": {"properties": {"a": {"type": "keyword"}}}}}
         if p.endswith("/_close"):
             if self.close_code == 200:
-                self.state = "close"
+                self.state, self.flushed = "close", True
             return self.close_code, {"acknowledged": self.close_code == 200}
         if p.endswith("/_open"):
             self.state = "open"
@@ -126,6 +130,7 @@ def test_convert_ok_and_already():
     o = ConvOs()
     rec = caches.convert(o, "ix", "off", allowed=("ix",))
     assert rec["status"] == "converted" and rec["changed"] == []
+    assert rec["store_change"]["translog_bytes"] == [1000, 0]          # a close flushes: recorded, not a change
     assert [s["step"] for s in rec["steps"]] == ["close", "health while closed", "update settings", "open",
                                                  "wait for green"]
     assert rec["after"]["caches"] == {"index.queries.cache.enabled": "false", "index.requests.cache.enable": "false"}
@@ -138,7 +143,7 @@ def test_convert_refuses():
     with pytest.raises(caches.ConvertRefused, match="refused to close it \\(HTTP 400\\).*loaded again") as e:
         caches.convert(ConvOs(close=400), "ix", "off", allowed=("ix",))
     assert e.value.record["status"] == "refused"
-    with pytest.raises(caches.ConvertRefused, match="docs 100 -> 101.*load it again"):
+    with pytest.raises(caches.ConvertRefused, match="docs 100 -> 101.*segments_list_sha256.*load it again"):
         caches.convert(ConvOs(change_docs=True), "ix", "off", allowed=("ix",))
 
 
