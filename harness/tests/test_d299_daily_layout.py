@@ -87,6 +87,15 @@ class FakeOs:
                 return 200, {"acknowledged": True}
             if method == "DELETE":
                 return (200, {}) if self.indices.pop(i, None) else (404, {})
+        if parts[1:] == ["_mapping"]:
+            if method == "GET":
+                names = [x for x, v in self.indices.items() if i in v["aliases"]] or [i]
+                return 200, {x: {"mappings": {"properties": self.indices[x].setdefault("props", {})}} for x in names}
+            from obench.oslayout import _leaves, _tree
+            cur = _leaves(self.indices[i].setdefault("props", {}))
+            cur.update(_leaves(body["properties"]))
+            self.indices[i]["props"] = _tree(cur)
+            return 200, {"acknowledged": True}
         if parts[1:] == ["_settings"]:
             return (200, {i: {"settings": self.indices[i]["settings"]}}) if i in self.indices else (404, {})
         raise AssertionError("unexpected %s %s" % (method, path))
@@ -299,3 +308,30 @@ def test_the_comparison_tells_the_two_layouts_apart():
     assert [s for _, s in compare.run_labels(runs)] == ["3.9 own single", "3.9 own daily"]
     old = compare.flavour(doc("z", None))
     assert "logs_layout" not in old and "logs:" not in old["label"]
+
+
+def test_align_puts_every_field_into_every_index_behind_the_alias():
+    o = FakeOs()
+    oslayout.ensure(o, ENV, "obench-logs-d1")
+    o.create("obench-logs-d1-2026.01.01")
+    o.create("obench-logs-d1-2026.01.08")
+    kw = {"type": "keyword", "ignore_above": 8191}
+    o.indices["obench-logs-d1-2026.01.01"]["props"] = {"resource": {"properties": {"attributes": {
+        "type": "object", "dynamic": "true", "disable_objects": True,
+        "properties": {"cloud.region": kw, "host.name": kw}}}}, "body": {"type": "text"}}
+    o.indices["obench-logs-d1-2026.01.08"]["props"] = {"resource": {"properties": {"attributes": {
+        "type": "object", "properties": {"cloud.region": kw}}}}}
+    r = oslayout.align_mappings(o, "obench-logs-d1")
+    assert not r["errors"] and r["fields"] == 3
+    assert r["indices"]["obench-logs-d1-2026.01.01"] == []
+    assert r["indices"]["obench-logs-d1-2026.01.08"] == ["body", "resource.attributes.host.name"]
+    assert r["indices"]["obench-logs-d1-write"] == ["body", "resource.attributes.cloud.region",
+                                                     "resource.attributes.host.name"]
+    leaves = oslayout._leaves(o.indices["obench-logs-d1-write"]["props"])
+    assert leaves[("resource", "attributes", "cloud.region")] == kw
+    assert all(v == [] for v in oslayout.align_mappings(o, "obench-logs-d1")["indices"].values())
+    # each object node of the request carries its parameters, so a disable_objects map keeps flat key names
+    t = oslayout._tree({("resource", "attributes", "cloud.region"): {"type": "keyword"}},
+                       {("resource", "attributes"): {"type": "object", "disable_objects": True}})
+    assert t == {"resource": {"properties": {"attributes": {"type": "object", "disable_objects": True, "properties": {
+        "cloud.region": {"type": "keyword"}}}}}}
