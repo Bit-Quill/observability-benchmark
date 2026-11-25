@@ -4,9 +4,9 @@
 # on both systems under the round's own names (OS-OPT obench-w2-r1, ClickHouse obench_r1_w2; the W1 indices and
 # tables of the stack are not read or written), checks it (G-03, TC-STO-01) and runs the answer checks and the serial
 # latency tests over W01-W19. The W2 data come from `dataset.w2_tiers`, each pinned by its manifest's SHA-256
-# (`dataset.w2_pins`); a job whose tier has no pin is not added (p1eu1/nr2-add.sh checks it): the M data are
-# generated with `obgen w2-generate --tier M --seed 42` and uploaded under the M prefix first, and their manifest's
-# SHA-256 is written into w2_pins.M. Nothing is deployed; `deploy/campaign-add.sh --spec campaigns/p1-os39-nr2.yaml
+# (`dataset.w2_pins`); p1eu1/nr2-add.sh adds the campaign only when every tier is pinned and the manifest under its
+# prefix has that SHA-256. Both tiers were generated with `obgen w2-generate --seed 42` and passed `obgen w2-check`
+# before upload (D-312). Nothing is deployed; `deploy/campaign-add.sh --spec campaigns/p1-os39-nr2.yaml
 # --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both kept stacks. Topology, region, pins and
 # placements are those of campaigns/p1-os39-nr1.yaml. No run signal: adding the campaign is the operator's go. The
 # stacks are kept after the rounds (teardown: false, D-118).
@@ -33,11 +33,12 @@ dataset:
     S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
     M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
   manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
-  # W2 (obgen w2-generate --seed 42): S 100,000,000 rows in 100 files (7.4 GB of Parquet), M 1,000,000,000 rows in
-  # 100 files of 10M rows
+  # W2 (obgen w2-generate --seed 42): S 100,000,000 rows in 100 files (7.84 GB of Parquet), M 1,000,000,000 rows in
+  # 100 files of 10M rows (85.95 GB of Parquet)
   w2_tiers: {S: datasets/w2/v1/S/42, M: datasets/w2/v1/M/42}
   w2_pins:
     S: 4a1073bb79aad9add9ef379eb1e515a35a1a4d841a0b7e516b9470043ecdb6b7
+    M: d3047f91ef672af88452f60ddf6485bffa3f893c2e607168c4de795f439ca22f
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 

@@ -76,7 +76,9 @@ def test_the_spec():
         p = cli.load_plan(str(ROOT / j.plan))[0]
         assert p.workload == "w2" and p.tier == tier
         assert j.estimate_h and j.estimate_h <= d["estimate_h"]
-    assert set(d["dataset"]["w2_pins"]) <= {"S", "M"} and len(d["dataset"]["w2_pins"]["S"]) == 64
+    # D-312: every W2 tier is pinned by its manifest's SHA-256
+    assert set(d["dataset"]["w2_pins"]) == set(d["dataset"]["w2_tiers"]) == {"S", "M"}
+    assert all(len(v) == 64 and int(v, 16) >= 0 for v in d["dataset"]["w2_pins"].values())
     txt = SPEC.read_text()
     assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
     assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
