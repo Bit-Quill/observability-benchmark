@@ -60,3 +60,52 @@ def html(concise: bool = False) -> str:
     return note + '<div style="overflow-x:auto">%s</div>' % table(
         ["ClickHouse column", "ClickHouse indexing", "OpenSearch field", "OpenSearch (ch-exact) indexing", "same?"],
         rows)
+
+
+# D-320: ClickHouse's otel_traces table (SHOW CREATE TABLE otel_traces_local, the same as
+# schemas/clickhouse/clickstack/otel_traces.sql) against the Improved spans index
+# (schemas/opensearch/improved/obench-spans-improved-index.json)
+SPANS_ROWS = (
+    ("Timestamp", "PARTITION BY toDate(Timestamp); ORDER BY key 3 toDateTime(Timestamp)", "timestamp",
+     "index sort key 3; date_nanos (columnar); one index, no per-day split", "differs: one spans index, where "
+     "ClickHouse has one partition per day"),
+    ("ServiceName", "ORDER BY key 1; no skip index", "service_name", "index sort key 1; keyword, index: false", "same"),
+    ("SpanName", "ORDER BY key 2; idx_lower_span_name: text(tokenizer = 'splitByNonAlpha') on lower(SpanName)",
+     "span_name, span_name.text", "index sort key 2; keyword, index: false; sub-field text with the "
+     "ch_split_non_alpha analyzer", "differs: span_name.text is not addressable from PPL (\"Field [span_name.text] "
+     "not found\"), so no query can use it; the lowercase filter also lowers non-ASCII letters"),
+    ("TraceId", "idx_trace_id: text(tokenizer = 'array')", "trace_id", "keyword, indexed", "same"),
+    ("ResourceAttributes['rum.sessionId']", "idx_rum_session_id: text(tokenizer = 'array') on the materialized column",
+     "resource_attributes.rum.sessionId", "keyword, indexed", "same"),
+    ("mapKeys(ResourceAttributes)", "idx_res_attr_key: text(tokenizer = 'array')", "resource_attr_keys",
+     "keyword, multi_value, indexed (filled by the pipeline)", "same"),
+    ("ResourceAttributeItems (key=value)", "idx_res_attr_items: text(tokenizer = 'array')", "resource_attr_items",
+     "keyword, multi_value, indexed (filled by the pipeline)",
+     "same keys; a value is the text ClickHouse's Map holds there and the JSON value's text (Painless toString) here"),
+    ("mapKeys(SpanAttributes)", "idx_span_attr_key: text(tokenizer = 'array')", "span_attr_keys",
+     "keyword, multi_value, indexed (filled by the pipeline)", "same"),
+    ("SpanAttributeItems (key=value)", "idx_span_attr_items: text(tokenizer = 'array')", "span_attr_items",
+     "keyword, multi_value, indexed (filled by the pipeline)",
+     "same keys; a value is the text ClickHouse's Map holds there and the JSON value's text (Painless toString) here"),
+    ("Duration", "idx_duration: minmax, GRANULARITY 1", "duration_ns", "long (columnar)",
+     "differs: no min/max skip structure is declared; the Parquet column statistics are the engine's own"),
+    ("SpanId, ParentSpanId, TraceState, SpanKind, StatusCode, StatusMessage, ScopeName, ScopeVersion", "no index",
+     "span_id, parent_span_id, trace_state, span_kind, status_code, status_message, scope_name, scope_version",
+     "keyword, index: false", "same"),
+    ("ResourceAttributes[k], SpanAttributes[k] (other keys)", "no index", "resource_attributes.*, span_attributes.*",
+     "keyword, index: false (string templates); long, double, boolean columnar", "same"),
+    ("Events.Name, Events.Attributes", "no index", "events.name, events.attributes.*",
+     "nested; keyword, index: false", "same"),
+    ("Links.*", "no index", "(none)", "not in the spans documents", "same: no query reads links"),
+)
+
+
+def spans_html(concise: bool = False) -> str:
+    rows = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
+             escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in SPANS_ROWS]
+    note = ('<p class="note"><b>Spans: what each system indexes (D-320).</b> ClickHouse: the ClickStack traces table '
+            '(otel_traces_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: the Improved spans index. '
+            'Rows marked differs are where the two do not index the same thing.</p>')
+    return note + '<div style="overflow-x:auto">%s</div>' % table(
+        ["ClickHouse column", "ClickHouse indexing", "OpenSearch field", "OpenSearch (Improved) indexing", "same?"],
+        rows)
