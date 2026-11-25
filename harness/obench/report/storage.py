@@ -10,6 +10,12 @@ from __future__ import annotations
 from html import escape
 
 TGTS = ("logs", "spans")
+W1_TGTS = TGTS
+
+
+def targets_of(ot: dict, ct: dict) -> tuple:
+    """D-309: the targets a round's storage table shows: `w2` when either system read the W2 table, else W1's."""
+    return ("w2",) if "w2" in (ot or {}) or "w2" in (ct or {}) else W1_TGTS
 ROWS = (("parquet", "Parquet (the dataset files)"),
         ("ch_uncompressed", "CH column data, uncompressed"),
         ("ch_disk", "CH on disk"),
@@ -46,6 +52,7 @@ def _one(d: dict) -> dict:
     ch_u, ch_r = d.get("ch") or ({}, {})
     ot, ct = os_r.get("targets") or {}, ch_r.get("targets") or {}
     ds = os_r.get("dataset") or ch_r.get("dataset") or {}
+    TGTS = targets_of(ot, ct)             # D-309: the W2 table in a W2 round, logs and spans otherwise
     b = {"parquet": {t: (ds.get(t) or {}).get("manifest_bytes") for t in TGTS},
          "ch_uncompressed": {t: (ct.get(t) or {}).get("data_uncompressed_bytes") for t in TGTS},
          "ch_disk": {t: (ct.get(t) or {}).get("bytes") for t in TGTS},
@@ -99,7 +106,7 @@ def _one(d: dict) -> dict:
             "read": read, "checks": checks, "errors": list(dict.fromkeys(errs)),
             "domain": {k: dom.get(k) for k in ("allocation_disk_indices_sum", "all_indices_store_sum",
                                                 "other_indices", "remote_storage_used")} if dom else None,
-            "raw_json": RAW_JSON}
+            "raw_json": RAW_JSON, **({"targets": list(TGTS)} if TGTS != W1_TGTS else {})}
 
 
 def _gb(v):
@@ -135,6 +142,7 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
     out = []
     for rnd, s in summary.items():
         b, bpr = s["bytes"], s["bytes_per_row"]
+        TGTS = tuple(s.get("targets") or W1_TGTS)       # D-309: the round's targets (W2: one table)
         rws = []
         for k, lab in ROWS:
             if k == "os_vs_ch":                   # a ratio, written "N x" so the column reads as the GB above it
@@ -190,10 +198,10 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
                    % "".join("<li>%s</li>" % escape(e) for e in s["errors"]))
         out.append("<h4>%sround %s%s</h4>" % (("Tier %s, " % escape(tier)) if tier else "", escape(str(rnd)),
                                              (mark(rnd) if mark else ""))
-                   + err + table(["", "logs", "spans", "total", "bytes per row"], rws)
+                   + err + table([""] + list(TGTS) + ["total", "bytes per row"], rws)
                    + "<p class=\"%s\">%s %s %s</p>" % (cls, escape(copies), escape(rows_l), escape(RAW_JSON))
                    + "<p class=\"%s\">%s</p>" % (cls, escape(_read_line(s)))
-                   + table(["ratio", "logs", "spans", "total"], rat) + table(["bytes per row", "logs", "spans"], bp)
+                   + table(["ratio"] + list(TGTS) + ["total"], rat) + table(["bytes per row"] + list(TGTS), bp)
                    + dl + "<details><summary>Cross-checks (%d, %d failed)</summary>%s</details>" % (
                        len(chk), sum(1 for x in s["checks"] if not x.get("pass")),
                        table(["system", "target", "check", "value", "against", "result"], chk)))
