@@ -106,9 +106,21 @@ requested value, the value in effect and its source. On the daily layout the
 texts that keep the newest or oldest N logs rows sort by `ts_bucket_5m` and then the time (D-303), the day indices' key
 order, as the ClickHouse texts follow ClickStack's key (D-293), and Q35 filters its `index: false` attribute with the
 LIKE of the ClickHouse text (D-314); these texts are scored (D-315), and the same unit reads them once more in their
-catalog text, unscored, so both views can show the layout's effect and the rewrite's effect. Both OpenSearch index
-caches stay at the engine defaults (on) in both layouts and on the spans index; both views list both systems' caches as
-read live (D-317). The spans index is the same in both layouts. The spans sorts are the same order
+catalog text, unscored, so both views can show the layout's effect and the rewrite's effect. The day indices carry
+the Parquet compression of the document's files: ZSTD level 3 for the whole index and a per-field ZSTD list (D-319).
+The Improved layout adds the Improved spans index (D-320): the index set of ClickStack's `otel_traces` (`index: false`
+where ClickHouse has no index, the trace id and session id indexed, the attribute keys and items in four arrays filled
+by an ingest pipeline), ZSTD with a per-field list; both views compare it field by field with `otel_traces`. From the
+next round both OpenSearch index caches are off on every OpenSearch index (D-321, which reverses D-317 and D-251): the
+request cache keeps whole shard results, so a repeated query could be answered from it, and with both caches off a
+test can be run again on loaded data. An existing index is converted in place (close, set, open, every check before and
+after, D-322). ClickHouse runs with the matching policy (D-323): `use_query_condition_cache = 0` (its counterpart of the
+node query cache) and `enable_filesystem_cache = 0` (for parity; no disk has a filesystem cache), on every query of the
+timed units; the data and index block caches of both systems stay on. Both views list both systems' caches as read
+live (D-317, D-321); earlier rounds ran with the caches on, and both views say so where numbers are compared. The next
+round runs the two layouts on four stacks of one spec in parallel (D-325), so every Improved-vs-original ratio is shown
+beside the stack-to-stack spread (ClickHouse B/A on both tiers, the OpenSearch A/A reading at S). Earlier rounds used
+one spans index for both layouts. The spans sorts are the same order
 on both systems (D-266): the OS-OPT spans index sorts by service, span name, then time, as ClickStack's
 `otel_traces` does. The schemas differ in how they keep attributes (D-141): the OS-OPT logs index has one typed field
 per attribute key while ClickHouse reads maps; the OS-OPT spans index has fields of its own for the HTTP route, the
