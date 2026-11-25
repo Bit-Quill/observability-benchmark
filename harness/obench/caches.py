@@ -40,11 +40,12 @@ PARQUET_KEYS = ("index.parquet.compression_type", "index.parquet.compression_lev
 OS_KEYS = ("index.queries.cache.enabled", "index.requests.cache.enable")
 CH_SETTINGS = ("use_query_cache", "enable_reads_from_query_cache", "enable_writes_to_query_cache", "query_cache_ttl",
                "use_query_condition_cache", "use_uncompressed_cache", "use_page_cache_for_local_disks",
-               "use_text_index_tokens_cache", "use_text_index_postings_cache", "use_text_index_header_cache")
+               "use_text_index_tokens_cache", "use_text_index_postings_cache", "use_text_index_header_cache",
+               "enable_filesystem_cache")
 CH_SERVER = ("mark_cache_size", "index_mark_cache_size", "uncompressed_cache_size", "index_uncompressed_cache_size",
              "primary_index_cache_size", "query_cache.max_size_in_bytes", "query_cache.max_entries",
              "query_condition_cache_size", "page_cache_max_size", "text_index_tokens_cache_size",
-             "text_index_postings_cache_size", "text_index_header_cache_size")
+             "text_index_postings_cache_size", "text_index_header_cache_size", "filesystem_caches_path")
 
 
 def policy(env: dict) -> str:
@@ -145,6 +146,14 @@ def ch_capture(env: dict, ch=None) -> dict:
             table, ", ".join("'%s'" % n for n in names))
         r = ch.query(q, host=host, timeout_s=60)
         out[key] = {row[0]: {"value": str(row[1]), "changed": bool(int(row[2]))} for row in (r or {}).get("rows") or []}
+    # D-323: which disks have a filesystem cache (none on a MergeTree on a local disk) and how much it holds
+    r = ch.query("SELECT name, type, path, cache_path FROM system.disks ORDER BY name", host=host, timeout_s=60)
+    out["disks"] = [list(x) for x in (r or {}).get("rows") or []]
+    r = ch.query("SELECT count() FROM system.filesystem_cache", host=host, timeout_s=60)
+    try:
+        out["filesystem_cache_entries"] = int(((r or {}).get("rows") or [[0]])[0][0])
+    except (TypeError, ValueError, IndexError):
+        out["filesystem_cache_entries"] = None
     return out
 
 

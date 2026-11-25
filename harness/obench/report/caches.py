@@ -30,7 +30,18 @@ EARLIER = ("Earlier rounds ran with both OpenSearch index caches on (the engine 
 STATS_NOTE = ("Cache counters summed over the nodes, read right before and right after each TC-SER-01 unit's scored "
               "pass (OpenSearch: _nodes/stats/indices/query_cache,request_cache; ClickHouse: system.events on every "
               "node). A delta is what that unit's queries did to the cache.")
-CH_EVENTS = ("QueryConditionCacheHits", "QueryConditionCacheMisses", "QueryCacheHits", "QueryCacheMisses",
+CH_FS = ("enable_filesystem_cache = 0 is set for parity with the OpenSearch caches-off policy. The setting does not "
+         "turn a disk's cache on or off (that is disk configuration); it only lets a query bypass a filesystem cache "
+         "(the setting's own description: \"Use cache for remote filesystem. This setting does not turn on/off cache "
+         "for disks (must be done via disk config), but allows to bypass cache for some queries if intended\").")
+CH_FS_NONE = ("It has no effect on these nodes: no disk has a filesystem cache (system.disks: no cache_path) and "
+              "system.filesystem_cache holds no entry; the TC-SER-01 counters CachedReadBufferReadFromCacheBytes and "
+              "CachedReadBufferReadFromSourceBytes below show what the queries read through such a cache.")
+CH_KEPT = ("ClickHouse's data and index block caches (mark cache, uncompressed cache, primary index cache, text index "
+           "caches, the OS page cache) stay as they are, as OpenSearch keeps its own page and Lucene caches: they hold "
+           "the stored data, not query results or filter results.")
+CH_EVENTS = ("CachedReadBufferReadFromCacheBytes", "CachedReadBufferReadFromSourceBytes",
+             "QueryConditionCacheHits", "QueryConditionCacheMisses", "QueryCacheHits", "QueryCacheMisses",
              "MarkCacheHits", "MarkCacheMisses", "PrimaryIndexCacheHits", "PrimaryIndexCacheMisses",
              "UncompressedCacheHits", "UncompressedCacheMisses")
 
@@ -149,6 +160,18 @@ def html(recs: dict, concise: bool = False) -> str:
             out.append('<p class="note">ClickHouse query settings of this run, sent with every query of its timed '
                        'units: %s.</p>' % (escape(", ".join("%s = %s" % kv for kv in sorted(q.items())))
                                            if q else "none (every setting at the value read above)"))
+            if str(q.get("enable_filesystem_cache")) == "0":
+                none = "disks" in ch and not any(d[3] for d in ch.get("disks") or [] if len(d) > 3) and \
+                    not ch.get("filesystem_cache_entries")
+                out.append('<p class="note">%s</p>' % escape(CH_FS + (" " + CH_FS_NONE if none else "")))
+            if q:
+                out.append('<p class="note">%s</p>' % escape(CH_KEPT))
+        if "disks" in ch:
+            drows = [[escape(str(x)) for x in d] for d in ch.get("disks") or []]
+            out.append('<p class="note">ClickHouse disks (system.disks, read live); entries in system.filesystem_cache: '
+                       '%s.</p><div style="overflow-x:auto">%s</div>' % (
+                           escape(str(ch.get("filesystem_cache_entries"))),
+                           table(["disk", "type", "path", "cache_path"], drows)))
         conv = (r.get("convert") or {}).get("conversions") or []
         if conv:                                  # D-322
             crows = [["<code>%s</code>" % escape(str(c.get("index"))), escape(str(c.get("status"))),
