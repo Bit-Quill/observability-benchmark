@@ -19,6 +19,7 @@ ClickHouse, per local table, read on every node by host (not through clusterAllR
                    secondary_indices_compressed_bytes, secondary_indices_uncompressed_bytes, marks_bytes,
                    primary_key_bytes_in_memory, part count
   `system.tables`  total_bytes and total_rows of the same table
+  (each node is named by its position in the run env's host list, "node 1".."node N"; no host name is recorded)
   count() through the Distributed table; `system.clusters` gives the shards and replicas, so the report can say
   how many copies the bytes hold.
 Dataset: the Parquet bytes and rows per signal from the manifest, and the summed size of the local files the loader
@@ -219,7 +220,7 @@ def ch_cluster(rows: list, name: str) -> dict:
         sh.setdefault(int(s), []).append(h)
     reps = sorted({len(v) for v in sh.values()})
     return {"cluster": name, "shards": len(sh), "replicas_per_shard": reps[0] if len(reps) == 1 else reps,
-            "hosts": [h for v in sh.values() for h in v]}
+            "hosts": sum(len(v) for v in sh.values())}
 
 
 def read_ch(env: dict, system: str, targets: dict, ch=None) -> dict:
@@ -232,8 +233,8 @@ def read_ch(env: dict, system: str, targets: dict, ch=None) -> dict:
     for t, (db, dist) in targets.items():
         local = dist + "_local"
         per, tabs = {}, {}
-        for host in h.hosts:
-            node = host.split(".")[0]
+        for i, host in enumerate(h.hosts, 1):
+            node = "node %d" % i            # the position in the run env's host list; no host name in a report
             r = h.query("SELECT count(), %s FROM system.parts WHERE database = '%s' AND table = '%s' AND active"
                         % (", ".join("sum(%s)" % c for c in CH_PART_COLS), db, local), host=host, timeout_s=120)
             if r["rows"] and int(r["rows"][0][0] or 0):
