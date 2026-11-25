@@ -280,3 +280,22 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     old.mkdir()
     (old / "env.redacted.json").write_text("{}")
     assert logslayout.run_record(str(old)) is None and logslayout.html({}) == ""
+
+
+def test_the_comparison_tells_the_two_layouts_apart():
+    """report/compare.py: a campaign that records its logs layout carries it in its flavour and label; two campaigns
+    of the same version and domain differ by it in their short labels; a campaign before D-299 is unchanged."""
+    from obench.report import compare
+
+    def doc(rid, lay):
+        sysd = {"hardware": {rid: {"os": {"masters": {"count": 3}}, "region": "r", "az_id": "a"}},
+                "versions": {rid: {"os_version_number": "3.9.0"}}}
+        if lay:
+            sysd["os_logs_layout"] = {rid: {"layout": lay}}
+        return {"runs": [{"run_id": rid}], "systems": sysd}
+    fs = [compare.flavour(doc("x", "single")), compare.flavour(doc("y", "daily"))]
+    assert fs[0]["logs_layout"] == "single" and fs[1]["label"].endswith("; logs: one index per day")
+    runs = [{"flavour": f, "name": n} for f, n in zip(fs, ("a", "b"))]
+    assert [s for _, s in compare.run_labels(runs)] == ["3.9 own single", "3.9 own daily"]
+    old = compare.flavour(doc("z", None))
+    assert "logs_layout" not in old and "logs:" not in old["label"]
