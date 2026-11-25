@@ -78,3 +78,19 @@ def test_layout_label_and_spans_table(tmp_path):
     assert r2["label"] is None and "Layout:" not in logslayout.html({"r": r2})
     names = [r[2] for r in chexact.SPANS_ROWS]
     assert "trace_id" in names and "span_attr_items" in names
+
+
+def test_filesystem_cache_setting_and_disks():
+    r = json.loads(json.dumps(OFF))
+    r["ch_query_settings"]["enable_filesystem_cache"] = 0
+    r["ch"]["disks"] = [["default", "Local", "/var/lib/clickhouse/", ""]]
+    r["ch"]["filesystem_cache_entries"] = 0
+    for concise in (False, True):
+        h = rcaches.html({"r": r}, concise=concise)
+        assert "enable_filesystem_cache = 0 is set for parity" in h and "Use cache for remote filesystem" in h
+        assert "It has no effect on these nodes: no disk has a filesystem cache" in h
+        assert "mark cache, uncompressed cache, primary index cache" in h
+    r["ch"]["disks"] = [["s3c", "ObjectStorage", "/x/", "/cache/"]]
+    assert "It has no effect on these nodes" not in rcaches.html({"r": r})
+    from obench import caches
+    assert "enable_filesystem_cache" in caches.CH_SETTINGS and "filesystem_caches_path" in caches.CH_SERVER
