@@ -5,6 +5,7 @@ ClickHouse query-level and server caches, as read live (obench.caches, caches.js
 D-317) has no block, so its reports do not change."""
 from __future__ import annotations
 
+import glob
 import json
 import os
 from html import escape
@@ -17,12 +18,83 @@ POLICY = ("Both OpenSearch index caches (index.queries.cache.enabled, the node q
           "cache state is the same for both. ClickHouse's caches are its defaults; the values below are read live.")
 
 
-def run_record(run_path: str) -> dict | None:
+POLICY_OFF = ("Both OpenSearch index caches (index.queries.cache.enabled, the node query cache; "
+              "index.requests.cache.enable, the shard request cache) are off on every OpenSearch index of this run "
+              "(D-321, which reverses D-251 and D-317): the request cache keeps whole shard-level results, so a repeated "
+              "query can be answered from it instead of being executed, and with both caches off a test can be run "
+              "again on the loaded data without a reload. They are set at create time, or by the in-place conversion "
+              "of a reused index (D-322). ClickHouse runs with its own matching policy, read below (D-323).")
+EARLIER = ("Earlier rounds ran with both OpenSearch index caches on (the engine defaults) and with ClickHouse's query "
+           "condition cache on (its default); a number of this run compared with an earlier round compares runs with "
+           "different cache settings.")
+STATS_NOTE = ("Cache counters summed over the nodes, read right before and right after each TC-SER-01 unit's scored "
+              "pass (OpenSearch: _nodes/stats/indices/query_cache,request_cache; ClickHouse: system.events on every "
+              "node). A delta is what that unit's queries did to the cache.")
+CH_EVENTS = ("QueryConditionCacheHits", "QueryConditionCacheMisses", "QueryCacheHits", "QueryCacheMisses",
+             "MarkCacheHits", "MarkCacheMisses", "PrimaryIndexCacheHits", "PrimaryIndexCacheMisses",
+             "UncompressedCacheHits", "UncompressedCacheMisses")
+
+
+def _rj(p, default=None):
     try:
-        with open(os.path.join(run_path, "caches.json"), encoding="utf-8") as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
+        return default
+
+
+def run_record(run_path: str) -> dict | None:
+    rec = _rj(os.path.join(run_path, "caches.json"))
+    conv = _rj(os.path.join(run_path, "caches-convert.json"))
+    stats = {}
+    for d in sorted(glob.glob(os.path.join(run_path, "r*-TC-SER-01-*"))):
+        atts = sorted(glob.glob(os.path.join(d, "a*")), key=lambda x: int(os.path.basename(x)[1:] or 0)
+                      if os.path.basename(x)[1:].isdigit() else 0)
+        res = _rj(os.path.join(atts[-1], "result.json"), {}) if atts else {}
+        cs = (res or {}).get("cache_stats")
+        if cs:
+            stats[os.path.basename(d)] = cs
+    if rec is None and not conv and not stats:
         return None
+    rec = dict(rec or {})
+    if conv:
+        rec["convert"] = conv
+    if stats:
+        rec["stats"] = stats
+    return rec
+
+
+def _pq(d) -> str:
+    """The Parquet compression of one index (D-319), as read live with its source."""
+    p = (d or {}).get("parquet") or {}
+    if not p:
+        return "not read"
+    t, lv = p.get("index.parquet.compression_type") or {}, p.get("index.parquet.compression_level") or {}
+    f = (p.get("index.parquet.compression.field") or {}).get("value")
+    n = len(f) if isinstance(f, list) else 0
+    return "%s level %s (%s)%s" % (escape(str(t.get("value"))), escape(str(lv.get("value"))),
+                                   escape(str(t.get("source"))), "; %d per-field entries" % n if n else "")
+
+
+def stats_rows(stats: dict) -> list:
+    rows = []
+    for unit, cs in sorted((stats or {}).items()):
+        d = cs.get("delta") or {}
+        if "query_cache" in d or "request_cache" in d:
+            q, r = d.get("query_cache") or {}, d.get("request_cache") or {}
+            after = cs.get("after") or {}
+            rows.append([escape(unit), "query cache: hits %s, misses %s, memory %s B (now %s B); request cache: hits %s, "
+                         "misses %s, memory %s B" % (q.get("hit_count"), q.get("miss_count"),
+                                                     q.get("memory_size_in_bytes"),
+                                                     (after.get("query_cache") or {}).get("memory_size_in_bytes"),
+                                                     r.get("hit_count"), r.get("miss_count"),
+                                                     r.get("memory_size_in_bytes"))])
+        elif d:
+            rows.append([escape(unit), ", ".join("%s %s" % (k, d.get(k)) for k in CH_EVENTS if k in d) or
+                         "no cache events changed"])
+        else:
+            rows.append([escape(unit), "not read: %s" % escape(json.dumps(cs.get("before") or cs.get("after"))[:200])])
+    return rows
 
 
 def _cell(r):
@@ -36,22 +108,29 @@ def html(recs: dict, concise: bool = False) -> str:
     recs = {k: v for k, v in (recs or {}).items() if v}
     if not recs:
         return ""
-    out = ['<p class="note"><b>Caches.</b> %s</p>' % escape(POLICY)]
+    off = any((r or {}).get("os_policy") == "off" for r in recs.values())
+    on = any((r or {}).get("os_policy", "default") == "default" and r.get("os") for r in recs.values())
+    out = ['<p class="note"><b>Caches.</b> %s</p>' % escape(POLICY_OFF if off and not on else POLICY if not off else
+                                                          POLICY_OFF + " Runs without the policy: " + POLICY)]
+    if off:
+        out.append('<p class="note"><b>Comparability.</b> %s</p>' % escape(EARLIER))
     for rid, r in sorted(recs.items()):
         head = "<h4>%s</h4>" % escape(rid) if len(recs) > 1 else ""
         rows = []
         for ix, d in sorted((r.get("os") or {}).items(), key=lambda x: (x[1].get("kind", ""), x[0])):
             if d.get("readable") is False:
                 rows.append(["<code>%s</code>" % escape(ix), escape(d.get("kind", "")), "not readable (HTTP %s)" %
-                             escape(str(d.get("http"))), ""])
+                             escape(str(d.get("http"))), "", ""])
                 continue
             rows.append(["<code>%s</code>" % escape(ix), escape(d.get("kind", "")),
-                         _cell(d.get("index.queries.cache.enabled")), _cell(d.get("index.requests.cache.enable"))])
+                         _cell(d.get("index.queries.cache.enabled")), _cell(d.get("index.requests.cache.enable")),
+                         _pq(d)])
         out.append(head + ("<p class=\"note\">OpenSearch, read live at %s (before %s).</p>" % (
             escape(str(r.get("at"))), escape(str(r.get("before_step")))) if not concise else ""))
         if rows:
             out.append('<div style="overflow-x:auto">%s</div>' % table(
-                ["index", "layout / kind", "index.queries.cache.enabled", "index.requests.cache.enable"], rows))
+                ["index", "layout / kind", "index.queries.cache.enabled", "index.requests.cache.enable",
+                 "Parquet compression"], rows))
         if r.get("os_error"):
             out.append('<p class="note bad">OpenSearch caches not read: %s</p>' % escape(r["os_error"]))
         ch = r.get("ch") or {}
@@ -65,4 +144,22 @@ def html(recs: dict, concise: bool = False) -> str:
                 ["ClickHouse table", "setting", "value", "changed from the default"], crow))
         if r.get("ch_error"):
             out.append('<p class="note bad">ClickHouse caches not read: %s</p>' % escape(r["ch_error"]))
+        if "ch_query_settings" in r:              # D-323: the settings the run sent with every ClickHouse query
+            q = r.get("ch_query_settings") or {}
+            out.append('<p class="note">ClickHouse query settings of this run, sent with every query of its timed '
+                       'units: %s.</p>' % (escape(", ".join("%s = %s" % kv for kv in sorted(q.items())))
+                                           if q else "none (every setting at the value read above)"))
+        conv = (r.get("convert") or {}).get("conversions") or []
+        if conv:                                  # D-322
+            crows = [["<code>%s</code>" % escape(str(c.get("index"))), escape(str(c.get("status"))),
+                      escape("%s s" % c.get("total_s") if c.get("total_s") is not None else ""),
+                      escape(str(c.get("reason") or "; ".join("%s HTTP %s %.1f s" % (x["step"], x["http"], x["s"])
+                                                              for x in c.get("steps") or [])))] for c in conv]
+            out.append('<p class="note">Cache conversion of the reused indices without a reload (D-322): close, set '
+                       'both caches, open, then docs, store, segments, sort, settings and mapping compared.</p>'
+                       '<div style="overflow-x:auto">%s</div>' % table(["index", "status", "time", "steps"], crows))
+        st = stats_rows(r.get("stats") or {})
+        if st:
+            out.append('<p class="note">%s</p><div style="overflow-x:auto">%s</div>' % (
+                escape(STATS_NOTE), table(["unit", "cache counters, change during the unit"], st)))
     return "".join(out)

@@ -35,9 +35,17 @@ def run_record(run_path: str) -> dict | None:
     if not conf and not qs:
         return None
     lay = (conf or {}).get("layout") or oslayout.DEFAULT
+    from .. import osspans
+    label = spans_layout = None
+    if "os_spans_layout" in env:                # D-320: "logs: ch-exact daily, spans: improved"; runs before it: none
+        try:
+            label, spans_layout = osspans.label(env), osspans.of(env)
+        except ValueError:
+            pass
     enter = ((qs or {}).get("enter") or [None])[-1]
     effects = _in_effect(run_path)
-    out = {"layout": lay, "name": (conf or {}).get("name"), "pre_filter": enter,
+    out = {"layout": lay, "name": (conf or {}).get("name"), "pre_filter": enter, "label": label,
+           "spans_layout": spans_layout,
            "pre_filter_exit": ((qs or {}).get("exit") or [None])[-1],
            "pre_filter_text": oslayout.prefilter_text(enter, effects[0] if len(effects) == 1 else None)}
     if effects:
@@ -185,6 +193,11 @@ def html(recs: dict, concise: bool = False) -> str:
     out = []
     for rid, r in sorted(recs.items()):
         head = "<h4>%s</h4>" % escape(rid) if len(recs) > 1 else ""
+        if r.get("label"):
+            head += '<p class="note"><b>Layout: %s.</b></p>' % escape(r["label"])
+        if r.get("spans_layout") == "improved":                   # D-320: the spans field table
+            from .chexact import spans_html
+            head += spans_html(concise)
         if r["layout"] != "daily":
             out.append(head + '<p class="note">Logs layout: <b>single index</b> (one logs index, '
                               'schemas/opensearch/obench-logs-index.json). %s</p>' % escape(r.get("pre_filter_text") or ""))
