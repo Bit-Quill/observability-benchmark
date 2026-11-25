@@ -174,7 +174,8 @@ def test_the_merged_report_keeps_its_sections_and_adds_the_new_ones(tmp_path):
                         "validation_notes", "catalog",                         # D-189: the catalog
                         "warmup_failures",                                     # D-233
                         "setup",                                               # D-267
-                        "ch_text_forms"}                                       # D-293
+                        "ch_text_forms",                                       # D-293
+                        "ch_text_decisions"}                                   # D-346
     assert [r["round"] for r in doc["throughput"]] == ["r1", "r2"] and doc["throughput"][0]["knee_rps"] == 12.0
 
 

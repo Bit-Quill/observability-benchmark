@@ -27,6 +27,11 @@ measurements of its own text (its report shows that text, explain.as_run with th
 Both forms were timed, so rounds that ran different forms must not be pooled either: `ch_form` tells which one a
 recorded ClickHouse text of these queries is, `run_forms` lists it under the side "ch", and `mixed` leaves such a
 query out (obench.report.campaign), as for D-250.
+
+D-346 changed the ClickHouse order of the other newest and oldest N logs texts (Q2, Q6, Q27, Q28: `Timestamp DESC`;
+Q4: `Timestamp`) to the sort key's time columns, `(toStartOfFiveMinutes(Timestamp), Timestamp)` in the same direction,
+the order Q32 took in D-293; the rows and their order are the same. It is a timed revision like D-293: `ch_form` gives
+"D-346" for the earlier form of these queries, and rounds of the two forms are not pooled.
 """
 from __future__ import annotations
 
@@ -68,15 +73,27 @@ LOWER_LIKE = Earlier("lower(Body) LIKE lower('", r"lower(Body) LIKE lower('\1')"
 Q32_ORDER = "ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC"
 ILIKE_BODY_Q32 = re.compile(r"\bBody ILIKE '([^']*)'(.*?)" + re.escape(Q32_ORDER), re.S)
 LOWER_LIKE_Q32 = Earlier("lower(Body) LIKE lower('", r"lower(Body) LIKE lower('\1')\2ORDER BY Timestamp DESC")
+# D-346: the order of the other newest and oldest N logs texts, the sort key's time columns now; Timestamp alone before
+KEY_ORDER_DESC = re.compile(re.escape("ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT"))
+KEY_ORDER_ASC = re.compile(re.escape("ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) LIMIT"))
+TS_ORDER_DESC = Earlier("ORDER BY Timestamp DESC LIMIT", "ORDER BY Timestamp DESC LIMIT")
+TS_ORDER_ASC = Earlier("ORDER BY Timestamp LIMIT", "ORDER BY Timestamp LIMIT")
+D314_DESC = ("Q2", "Q6", "Q27", "Q28")
+D314_ASC = ("Q4",)
 REVISIONS = (("D-250", "os", re.compile(r"\bdistinct_count_approx\("), ("dc(", "distinct_count("), None),
              ("D-292", "os", re.compile(re.escape(Q25_PPL)), ("IF(match_phrase(body, '\"level\":\"ERROR\"'), 1, 0)",), ("Q25",)),
              ("D-292", "ch", re.compile(re.escape(Q25_CH)), ("countIf(positionCaseInsensitive(Body, '\"level\":\"error\"') > 0)",),
               ("Q25",)),
              ("D-292", "os", re.compile(re.escape(Q36_PPL)), ("spath input=body",), ("Q36",)),
              ("D-293", "ch", ILIKE_BODY, (LOWER_LIKE,), ("Q30",)),
-             ("D-293", "ch", ILIKE_BODY_Q32, (LOWER_LIKE_Q32,), ("Q32",)))
-# the query-scoped revisions whose earlier form was timed: rounds of the two forms are not pooled (D-293)
-TIMED_EARLIER = {"D-293"}
+             ("D-293", "ch", ILIKE_BODY_Q32, (LOWER_LIKE_Q32,), ("Q32",)),
+             ("D-346", "ch", KEY_ORDER_DESC, (TS_ORDER_DESC,), D314_DESC),
+             ("D-346", "ch", KEY_ORDER_ASC, (TS_ORDER_ASC,), D314_ASC))
+# the query-scoped revisions whose earlier form was timed: rounds of the two forms are not pooled (D-293, D-346)
+TIMED_EARLIER = {"D-293", "D-346"}
+# the decision of each query whose ClickHouse text a timed revision changed
+CH_TEXT_DECISION = {q: dec for dec, sd, _c, _o, qids in REVISIONS if dec in TIMED_EARLIER and sd == "ch"
+                    for q in qids}
 
 
 def _old_rx(old: str):
@@ -190,9 +207,9 @@ def changed(cat, validation: dict | None, layout: str | None = None) -> dict:
 
 
 def ch_form(qid: str, recorded: str | None) -> str | None:
-    """D-293: for a query whose ClickHouse text a timed revision changed (Q30, Q32), the form a recorded ClickHouse
-    text of it uses: the decision ("D-293") for the earlier form, "current" for the current one; None for any other
-    query or text."""
+    """D-293, D-346: for a query whose ClickHouse text a timed revision changed (CH_TEXT_DECISION), the form a recorded
+    ClickHouse text of it uses: the decision ("D-293", "D-346") for the earlier form, "current" for the current one;
+    None for any other query or text."""
     t = str(recorded or "")
     for dec, sd, cur, olds, qids in REVISIONS:
         if dec in TIMED_EARLIER and sd == "ch" and qids and qid in qids and t:
@@ -242,9 +259,11 @@ def run_forms(run_path: str) -> dict:
     return out
 
 
-def _form_label(f) -> str:
+def _form_label(f, qid: str | None = None) -> str:
+    if f == "ch:current":
+        return {"D-346": "the sort key's order"}.get(CH_TEXT_DECISION.get(qid), "Body ILIKE")
     return {"D-250": "dc / distinct_count before D-250", "ch:D-293": "lower(Body) LIKE before D-293",
-            "ch:current": "Body ILIKE"}.get(f, "distinct_count_approx")
+            "ch:D-346": "ORDER BY Timestamp before D-346"}.get(f, "distinct_count_approx")
 
 
 def mixed(runs_forms: list) -> dict:
@@ -261,7 +280,7 @@ def mixed(runs_forms: list) -> dict:
         if len(ppl) > 1:
             why.append("the rounds ran different PPL texts (%s)" % ", ".join(_form_label(f) for f in ppl))
         if len(chf) > 1:
-            why.append("the rounds ran different ClickHouse texts (%s)" % ", ".join(_form_label(f) for f in chf))
+            why.append("the rounds ran different ClickHouse texts (%s)" % ", ".join(_form_label(f, q) for f in chf))
         if why:
             out[q] = "; ".join(why) + ": not pooled"
     return out

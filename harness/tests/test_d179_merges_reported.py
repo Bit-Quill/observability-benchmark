@@ -256,8 +256,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # it: 9655873d9e39... and c5569586e7cd..., D-299)
 # D-319 the daily template and write-index files changed (ZSTD, priority, 6-shard write index; their hashes and verbatim
 # text in the schema appendix; before it: 541201aa6605... and 4e2620ff8fa3..., D-313)
-PRE_D179 = {"clean": "27aa8706611ae854eb3ed68a03e9a6bd6697971942fcfde38abcb5f984270019",   # D-319
-            "invalid-without-records": "ef7f20051a17e5b3a2be3ca5fb03b90878c0fd1482bf917cf8c2dd0d657f2f60"}
+# D-346 the Q2, Q4, Q6, Q27 and Q28 ClickHouse texts (their order), source and text-change notes and the D-346 entry
+# (before it: 27aa8706611a... and ef7f20051a17..., D-319)
+PRE_D179 = {"clean": "f9b79875f80cf6b9a3eae241c0a15cdd1a688fb9d0987419204936e2f8980b99",   # D-346
+            "invalid-without-records": "a7e3089c8fc5448383e8235a669f6464839c6faa2727eb49fdd040354b2d13a0"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

@@ -152,9 +152,10 @@ queries:
       SELECT Timestamp AS `@timestamp`, SeverityText AS `severity.text`, Body AS body, TraceId AS traceId
       FROM otel_logs
       WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      ORDER BY Timestamp DESC LIMIT 100
+      ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
     equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100}
-    source_notes: ['Changed: row_id removed.']
+    source_notes: ['Changed: row_id removed.', "Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form."]
+    report_note: "The catalog's ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-346), the default order ClickStack's search uses for this sort key, so ClickHouse reads the table in reverse key order and stops after the newest matches. The five-minute bucket rises with Timestamp, so the rows and their order are those of ORDER BY Timestamp DESC, which runs before D-346 sent."
 
   - id: Q3
     title: Any 10 logs in the window
@@ -204,9 +205,10 @@ queries:
              SeverityText AS `severity.text`, Body AS body
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
-      ORDER BY Timestamp LIMIT 100
+      ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) LIMIT 100
     equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, note: 'a pooled trace has 5-50 log records, so head 100 cuts nothing'}
-    source_notes: ['Changed: row_id removed and head 100 added.']
+    source_notes: ['Changed: row_id removed and head 100 added.', "Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) (was Timestamp, the same order). Runs before the change sent the earlier form."]
+    report_note: "The catalog's ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) (D-346): the sort key's leading time column first, as the other newest and oldest N logs texts (ClickStack's search has no ascending default) and as the OpenSearch text on the daily logs layout sorts by ts_bucket_5m first (D-303). The five-minute bucket rises with Timestamp, so the rows and their order are those of ORDER BY Timestamp, which runs before D-346 sent."
 
   - id: Q5
     title: Slowest 100 requests of an endpoint, last 24 hours
@@ -253,10 +255,11 @@ queries:
       SELECT ${l_all}
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      ORDER BY Timestamp DESC LIMIT 1000
+      ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 1000
     equivalence: {rule: sorted_prefix, key: '@timestamp', n: 1000, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: rows compared on the scalar fields listed in `columns` (the attribute maps are returned but not compared); ties on timestamp at the cut-off are not compared row by row}
     max_rows: 1000
-    source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter.']
+    source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter.', "Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form."]
+    report_note: "The catalog's ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-346), the default order ClickStack's search uses for this sort key, so ClickHouse reads the table in reverse key order and stops after the newest matches. The five-minute bucket rises with Timestamp, so the rows and their order are those of ORDER BY Timestamp DESC, which runs before D-346 sent."
 
   # ---------------- level 2: Group-by count ----------------
   - id: Q7
@@ -815,11 +818,12 @@ queries:
       SELECT ${l_all}
       FROM otel_logs
       WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      ORDER BY Timestamp DESC LIMIT 100
+      ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
     equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: 'match_phrase on the two analysed tokens method, get and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) select the same rows: on the generated bodies the pair occurs only as the method=GET field of access lines, which both tokenizers split at = into the same two adjacent tokens (measured on tier XS: equal row counts in every hour of the 7 days). The single-token pair it replaces, match(body, ''GET'') and hasToken(lower(Body), ''get''), did not: splitByNonAlpha also splits at _ and ., so ClickHouse matched identifiers such as get_details_callable and waiter.get in Python tracebacks, which the OpenSearch standard analyzer keeps as one token. Rows compared on the scalar fields in `columns`'}
     explain:
       mismatch: "Runs before the rewrite matched the single token GET (OpenSearch `match(body, 'GET')`, ClickHouse `hasToken(lower(Body), 'get')`): ClickHouse's splitByNonAlpha tokenizer also splits at _ and ., so it matched identifiers such as get_details_callable and waiter.get in Python tracebacks, which the OpenSearch standard analyzer keeps as one token, and the extra rows changed the newest 100. The catalog now matches the phrase method=GET, which both engines select identically (equal row counts in every hour of the 7 days at tier XS)."
-    source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole).']
+    source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole).', "Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form."]
+    report_note: "The catalog's ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-346), the default order ClickStack's search uses for this sort key, so ClickHouse reads the table in reverse key order and stops after the newest matches. The five-minute bucket rises with Timestamp, so the rows and their order are those of ORDER BY Timestamp DESC, which runs before D-346 sent."
 
   - id: Q28
     title: Newest 100 logs matching a phrase, last 24 hours
@@ -844,9 +848,10 @@ queries:
       SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
-      ORDER BY Timestamp DESC LIMIT 100
+      ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
     equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, note: 'match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used'}
-    source_notes: ['Changed: row_id removed.']
+    source_notes: ['Changed: row_id removed.', "Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form."]
+    report_note: "The catalog's ClickHouse text orders by (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (D-346), the default order ClickStack's search uses for this sort key, so ClickHouse reads the table in reverse key order and stops after the newest matches. The five-minute bucket rises with Timestamp, so the rows and their order are those of ORDER BY Timestamp DESC, which runs before D-346 sent."
 
   - id: Q29
     title: Full-text term in one service, 5-minute buckets over 24 hours
