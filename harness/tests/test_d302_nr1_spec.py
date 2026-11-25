@@ -96,6 +96,11 @@ def test_the_spec():
     assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
     assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
     assert "D-302" in txt and "campaign-add.sh" in txt
+    # D-318: the ch-exact daily layout, the pre-filter after the load, the catalog-form reading and the cache check
+    for dec in ("D-313", "D-315", "D-316", "D-317", "D-318"):
+        assert dec in txt, dec
+    est = {j.id: j.estimate_h for j in s.jobs}
+    assert (est["p1-nr1-daily-s"], est["p1-nr1-daily-m"], d["estimate_h"]) == (2.0, 6.0, 11.0)
 
 
 def test_every_job_writes_its_layout_into_the_run_env():
