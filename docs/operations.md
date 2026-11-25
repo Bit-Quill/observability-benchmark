@@ -66,8 +66,9 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
     --dataset-root s3://<bucket>/ [--allow-cidr <browser /32>] [--controls true] [--no-start] [--ttl <UTC time>]
 ./deploy/account-add.sh --profile P --campaign-id <id> --account-profile b=<profile of the extra account>
 ./deploy/down.sh --profile P --campaign-id <id> [--account-profile b=<profile>]
-./deploy/start.sh --profile P --campaign-id <id> [--stacks <run id>,<run id>]
-./deploy/campaign-add.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --stack <name>=<run id> ...
+./deploy/start.sh --profile P --campaign-id <id> [--stacks <run id>,<run id> | --stacks all]
+./deploy/campaign-add.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --stack <name>=<run id> ... \
+    [--new-stack <name> ...]
 ```
 
 `deploy/up.sh --help` lists every option with its default. `up` runs 7 steps and logs each as `[n/7]`: preflight
@@ -79,7 +80,8 @@ that reads the engine status without the dashboard. With `--no-start` it stops a
 
 `account-add` creates, in the extra account, a private data bucket and a role that only the controller's role may
 assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine,
-tears down and verifies every stack the engine deployed, detaches the controller from the Mission Control hub (a
+tears down and verifies every stack with an env.json in the controller's `stacks/` (those the engine deployed and
+those an added campaign deployed with `--new-stack`), detaches the controller from the Mission Control hub (a
 final publish marks its campaigns ended and keeps their documents in the hub; the publisher stops; the controller's
 allowlist entry is removed and the denial proven from it; only when the hub exists and lists this deployment, by its
 controller's allowlist entry or a live index file, else `down` logs that there is nothing to detach and goes on) or
@@ -91,7 +93,8 @@ again: they continue from what exists. Pass every `--account-profile` again to `
 `deploy/start.sh`. It finds the controller by its Name tag (`obench-<id>-ctl`), starts it and waits until it runs
 with both status checks ok, on its Elastic IP (the address does not change), and answers on SSH. Then, on the
 controller, it runs `obench env start --env /opt/obench-campaign/stacks/<run id>/env.json` for each stack in
-`--stacks`, and for no other. `obench env start` starts the stack's EC2 hosts (`resources.instances`), waits until
+`--stacks`, and for no other; `--stacks all` lists every stack with an env.json in `/opt/obench-campaign/stacks/` that
+is not torn down, the stacks an added campaign deployed included (D-341), and starts each. `obench env start` starts the stack's EC2 hosts (`resources.instances`), waits until
 they run with both status checks ok, writes their new public addresses into every host record of env.json and its
 S3 copy (`runs/<run id>/env.json`), and refreshes the stack's `known_hosts` next to env.json: the entries of the old
 and new addresses are removed and the clients' host keys recorded, as the first connection after a deploy does. The
@@ -324,6 +327,43 @@ build. The publisher reads the instance's bindings, so the campaign's spec, plan
 Control come from the same tree; the publisher's own code is the controller-wide copy in `/opt/obench-mc/`, updated
 by `deploy/mc-up.sh` (section 6.4). A refused add removes the staging directory. Without `--tree` nothing changes:
 the instance runs from the shared tree, and a drop-in left by an earlier instance of the same name is removed.
+
+**New stacks (`--new-stack <name>`, D-340, D-341).** A stack of the spec that is not deployed yet is named with
+`--new-stack` instead of `--stack`; the instance's engine deploys, checks and prepares it exactly as the controller's
+own campaign deploys its stacks: the spec's topology, the controller's account, the AZ ID of the spec's `placements`
+(else `pins.az_id`) and the account's subnet for it, the instance's TTL (`--ttl`, else the controller's), the
+controller's key directory, data bucket and datasets. The run id is `<deployment><name>` in lower case
+(`p1eu1` + `SB` gives `p1eu1sb`). Before anything is created, `campaign-add` runs a preflight from the checkout and
+prints its arithmetic: on-demand vCPU (`per stack x stacks up at once + the account's reserve_vcpu`, against the
+quota minus every pending or running instance in the region; `--keep-free-vcpu N` keeps more free; stopped hosts of
+the deployment are listed, not counted), Elastic IPs (a benchmark stack allocates none) and the spec's datasets in the
+controller's data bucket (the copy `up` made, read-only). On the controller, `obench campaign add` refuses a new stack
+whose `stacks/<run id>/env.json` exists (bind it with `--stack`, or tear it down first), a run id or stack name that
+the controller's bindings give another entry, an AZ ID with no subnet in the bindings, and a spec whose region or
+external OpenSearch target differs from the controller's. Then, before the unit starts, each new stack becomes a kept
+stack of the controller: `/opt/obench-campaign/stacks/<run id>/` holds its files (the instance home's
+`stacks/<run id>` is a symbolic link to it, so the engine writes env.json, known_hosts and its scripts there), and the
+controller's `bindings.yaml` gets its entry (`run_id`, `prefer`, `az_id`), written atomically after the previous file
+is copied to `bindings.yaml.bak-<UTC time>`; the state directory's bindings get the same entry after the add. The
+first poll must show each job on a new stack `deploying` (or `queued` for capacity); every job on an existing stack
+must be `checking` it as before. From then on the stack is like SA and MA: a later `campaign-add --stack SB=p1eu1sb`
+binds it, `deploy/down.sh` tears it down with the others, `deploy/start.sh --stacks p1eu1sb` (or `--stacks all`)
+starts it, and its cost and TTL are reported in the campaign that deployed it and in each campaign that uses it.
+
+**Pre-create stacks without a run (`kind: provision`, D-342).** A `provision` job deploys (or takes an existing
+stack), checks and prepares its stack and then ends `done` with it kept (`teardown: false` is required): nothing is
+loaded and no plan runs, so it names no plan, round, loader setting, post-plan or run signal. Its engine exits when
+every job is done; the stacks stay up. `campaigns/p1-os39-pool2.yaml` pre-creates SB (tier S) and MB (tier M) next to
+SA and MA on the p1eu1 controller:
+
+```bash
+./deploy/campaign-add.sh --profile P --campaign-id p1eu1 --region eu-west-1 --spec campaigns/p1-os39-pool2.yaml \
+    --new-stack SB --new-stack MB --tree <merged main commit> --wait-s 900
+```
+
+A later campaign runs on all four with `--stack SA=p1eu1sa --stack MA=p1eu1ma --stack SB=p1eu1sb --stack
+MB=p1eu1mb`; its jobs with no `needs` between them run side by side, and another campaign that needs any of the four
+is refused while one of its jobs has not ended.
 
 ### The daily OpenSearch logs layout (D-299, D-300, D-313, D-316)
 
