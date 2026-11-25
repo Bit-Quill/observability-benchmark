@@ -237,3 +237,33 @@ def test_simulate_check_compares_with_the_models():
     assert r["docs"][0]["want_bucket"] == oslayout.iso_ms("2026-01-07T23:55:00Z")
     r = oslayout.simulate_check(SimOs(break_arrays=True), "obench-logs-d1", docs)
     assert not r["ok"] and r["docs"][0]["arrays"] != r["docs"][0]["want_arrays"]
+
+
+def test_q35_attribute_filter_on_the_daily_layout():
+    """D-314: on the daily layout Q35's search-command filter on an index: false attribute becomes the LIKE the
+    ClickHouse text runs; no other text and no single-layout text changes."""
+    lg = "obench-logs-d1"
+    t = "source = %s resource.attributes.cloud.region=us-east-* | where x > 1 | stats count()" % lg
+    assert oslayout.search_like(t, lg) == ("source = %s | where like(resource.attributes.`cloud.region`, 'us-east-%%') "
+                                           "| where x > 1 | stats count()" % lg)
+    for u in ("source = obench-logs-r1 resource.attributes.cloud.region=us-east-* | stats count()",   # single index
+              "source = %s resource.attributes.cloud.region=us_east* | stats count()" % lg,              # LIKE wildcard
+              "source = %s | where service_name = 'a'" % lg, "source = %s body=error | head 5" % lg):
+        assert oslayout.search_like(u, lg) == u
+    from obench import catalog, render
+    from obench.backends import fake
+    from obench.context import render_context
+    cat = catalog.load()
+    rc_d = render_context(dict(fake.fake_env(), **ENV), type("P", (), {"tier": "S"})(), cat, 1)
+    rc_s = render_context(fake.fake_env(), type("P", (), {"tier": "S"})(), cat, 1)
+    q = cat.queries["Q35"]
+    a = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_d))
+    b = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_s))
+    assert a.startswith("source = %s | where like(resource.attributes.`cloud.region`, 'us-east-%%') | where " % lg)
+    assert b.startswith("source = %s resource.attributes.cloud.region=us-east-* | where" % rc_s.targets["os_logs"])
+    assert a.split("| where `@timestamp`", 1)[1] == b.split("| where `@timestamp`", 1)[1]
+    assert "LIKE 'us-east-%'" in q.text("ch", "chsql")
+    hit = [x.id for x in cat.queries.values() if x.text("os", "ppl") and oslayout.search_like(
+        render.render(x, "os", "ppl", render.literals(x, 1, 0, "hot", rc_d)), lg) != render.render(
+        x, "os", "ppl", render.literals(x, 1, 0, "hot", rc_d)) or (x.text("os", "ppl") and "region=" in x.text("os", "ppl"))]
+    assert hit == ["Q35"]
