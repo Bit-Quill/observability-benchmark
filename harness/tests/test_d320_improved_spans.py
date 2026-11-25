@@ -111,3 +111,14 @@ def test_ensure_drop_and_settings_check(monkeypatch):
     assert not chk["ok"] and chk["indices"]["obench-spans-x"]["diff"][-1]["live"] == "differs"
     out = os_bulk.OsLoader().drop(ENV, "spans")
     assert out["pipeline"] == 200 and not o.pipelines and not o.indices
+
+
+def test_spans_name_of_the_layout():
+    from obench.env import names
+    e = dict(ENV, os_spans_layout={"layout": "improved", "name": "obench-spans-i1"})
+    assert names(e)["os_spans"] == "obench-spans-i1" and names(ENV)["os_spans"] == "obench-spans-x"
+    assert names(e, load="r1")["os_spans"] != "obench-spans-i1"          # another load's names are its own
+    assert osspans.spans_name(dict(e, os_spans_layout={"name": "obench-spans-i1"})) is None   # current: no name
+    import pytest
+    with pytest.raises(ValueError):
+        osspans.spans_name(dict(e, os_spans_layout={"layout": "improved", "name": "Bad Name"}))

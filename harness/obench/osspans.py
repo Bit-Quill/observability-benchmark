@@ -16,9 +16,10 @@ The Improved index, used as its file gives it except for names:
     the logs pipeline's attribute script (obench.oslayout) with the maps resource_attributes and span_attributes;
   - both index caches false in the file.
 
-A run selects it with env `os_spans_layout` {layout: improved}; the campaign engine writes it from the job's
-`params.os_spans_layout`. The spans index name is the run's (obench.env.names); the pipeline is created before the
-index and removed after it. obench.loaders.prebuilt.code_hash() reads neither file.
+A run selects it with env `os_spans_layout` {layout: improved, name: <index> | absent}; the campaign engine writes it
+from the job's `params.os_spans_layout`. The spans index name is `name` when given (obench.env.names; a job that loads
+the Improved spans beside the current spans index), else the run's; the pipeline is created before the index and
+removed after it. obench.loaders.prebuilt.code_hash() reads neither file.
 """
 from __future__ import annotations
 
@@ -43,6 +44,20 @@ def of(env: dict) -> str:
     if lay not in LAYOUTS:
         raise ValueError("unknown spans layout %r (one of %s)" % (lay, ", ".join(LAYOUTS)))
     return lay
+
+
+def spans_name(env: dict) -> str | None:
+    """The spans index name a run with the Improved layout gives in `os_spans_layout.name` (a job that loads the
+    Improved spans beside the current spans index), or None (the run's own spans name)."""
+    import re
+    if of(env) != "improved":
+        return None
+    n = ((env or {}).get("os_spans_layout") or {}).get("name")
+    if n is None:
+        return None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(n)):
+        raise ValueError("os_spans_layout.name must be a lower-case index name, got %r" % (n,))
+    return str(n)
 
 
 def pipeline_name(spans: str) -> str:
