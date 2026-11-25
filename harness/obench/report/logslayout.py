@@ -133,6 +133,40 @@ def catalog_form_html(r: dict) -> str:
                  "rewritten/catalog"], rows))
 
 
+def _in_effect(run_path) -> list:
+    """D-316: the distinct pre-filter values in effect the timed OS-OPT units read back before they ran (latest
+    attempt of each unit): [{value, source, units}]."""
+    import glob
+    from .envinfo import _latest_attempt
+    seen = {}
+    for u in sorted(glob.glob(os.path.join(run_path, "r*-*-os"))):
+        a = _latest_attempt(u)
+        man = _rj(os.path.join(a, "manifest.json"), {}) if a else {}
+        e = (((man or {}).get("os_query_settings") or {}).get("analytics.query.pre_filter_shard_size") or {}).get(
+            "in_effect")
+        if e and e.get("value") is not None:
+            seen.setdefault((e["value"], e.get("source")), []).append(os.path.basename(u))
+    return [{"value": v, "source": s, "units": us} for (v, s), us in seen.items()]
+
+
+def records(run_paths) -> dict:
+    out = {}
+    for p in run_paths or []:
+        r = run_record(p)
+        if r:
+            out[os.path.basename(p.rstrip("/"))] = r
+    return out
+
+
+def _gb(b):
+    """Decimal GB; a store under 10 MB in kB or bytes, so an empty or nearly empty index does not read 0.00 GB."""
+    if not isinstance(b, (int, float)):
+        return "n/a"
+    if b < 10**4:
+        return "%d B" % b
+    return ("%.1f kB" % (b / 1e3)) if b < 10**7 else "%.2f GB" % (b / 1e9)
+
+
 def html(recs: dict, concise: bool = False) -> str:
     """The section body for {run id: record}; "" when no run has a record."""
     if not recs:
