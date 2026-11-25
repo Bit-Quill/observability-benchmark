@@ -450,7 +450,7 @@ class Report:
             for q, why in textcheck.changed(cat, v, lay).items():       # D-315: the run's layout form
                 changed.setdefault(q, why)
         # D-250: rounds of this run that ran different forms of a text are not pooled
-        # D-293: likewise the ClickHouse texts of Q30 and Q32 (textcheck.entry_forms)
+        # D-293, D-346: likewise the ClickHouse texts those revisions changed (textcheck.entry_forms)
         forms = [{e.get("qid"): textcheck.entry_forms(e) for e in v.get("entries") or [] if textcheck.entry_forms(e)}
                  for v in vals]
         for q, why in textcheck.mixed(forms).items():
@@ -1082,7 +1082,7 @@ class Report:
         round1 = (self.m.rounds("TC-SER-01") or [None])[0]
         from . import explain
         ran = explain.ran_texts(getattr(self, "ev", None))     # D-250: the PPL texts the run sent
-        ran_ch = explain.ran_ch_texts(getattr(self, "ev", None))     # D-293: its ClickHouse texts of Q30, Q32
+        ran_ch = explain.ran_ch_texts(getattr(self, "ev", None))     # D-293, D-346: the ClickHouse texts they changed
         for q in self.shown_ids():
             qq = self.cat.get(q)
             e = cmp_.get(q)

@@ -116,6 +116,19 @@ test("D-293: campaigns that sent different ClickHouse texts of Q30/Q32 leave the
   assert.ok(!("ch_text_differs" in rows[t.common.ids[0]]));
 });
 
+test("D-346: campaigns that sent different ClickHouse orders of a newest-N text leave it out of the common set, as compare.py", () => {
+  const a = fx("real/flv1-os37-S"), b = fx("real/flv1-os39-nomgr-S");
+  const base = compare([a, b], ["A", "B"]).tiers[0];
+  // a report built after D-346 that sent the sort key's order for Q6, against one built before it (earlier form)
+  const now = { ...a, ch_text_forms: { Q30: ["D-293"], Q32: ["D-293"], Q6: ["current"] }, ch_text_decisions: ["D-293", "D-346"] };
+  const t = compare([now, b], ["A", "B"]).tiers[0];
+  const rows = Object.fromEntries(t.queries.map((q: any) => [q.id, q]));
+  if (base.common.ids.includes("Q6")) assert.deepEqual(t.common.ids, base.common.ids.filter((x: string) => x !== "Q6"));
+  assert.equal(rows["Q6"].ch_text_differs,
+    "ClickHouse text differs (D-346): A sent the D-346 text (the sort key's order); B sent the text before D-346 (ORDER BY Timestamp)");
+  assert.ok(!("ch_text_differs" in (rows["Q30"] || {})));
+});
+
 test("D-299: the logs layout tells two campaigns of one version apart, as compare.py", () => {
   const doc = (rid: string, lay: string | null) => ({ runs: [{ run_id: rid }], systems: {
     hardware: { [rid]: { os: { masters: { count: 3 } }, region: "r", az_id: "a" } },
