@@ -639,9 +639,9 @@ def dataset_html(doc: dict) -> str:
                       tb / 1e9, nf, tb / rows["w2"] if rows.get("w2") else 0)),
                   ("Time range", "%s days, %s to %s (UTC)" % (w.get("days"), _day(w.get("start_ns")),
                                                              escape(str(w.get("end") or "n/a"))[:10])),
-                  ("Shape", "%s apps, %s namespaces, %s pods, %s nodes, %s clients, %s rare tokens" % (
+                  ("Shape", "%s apps, %s namespaces, %s pods, %s nodes, %s clients, %s traces" % (
                       sh.get("apps"), sh.get("namespaces"), _n(sh.get("pods")), sh.get("nodes"), _n(sh.get("clients")),
-                      _n(sh.get("rare_tokens")))),
+                      _n(sh.get("traces")))),
                   ("Generator", "%s %s (w2), seed %s; manifest sha256 <code>%s</code>" % (
                       escape(str(d.get("generator"))), escape(str(d.get("generator_version"))), d.get("seed"),
                       escape(str(d.get("manifest_sha256") or "n/a"))[:16]))]
