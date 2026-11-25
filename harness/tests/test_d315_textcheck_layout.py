@@ -74,5 +74,10 @@ def test_both_views_show_the_catalog_form_reading():
         assert "0.75" in h and "27.14" in h            # Q2 layout effect 60/80; Q32 1900/70
         assert "0.83" in h and "0.07" in h             # Q2 rewrite effect 50/60; Q32 140/1900
         assert "n/a (catalog text refused on the daily layout)" in h
+    daily["catalog_form"]["Q35"]["refused"] = ('HTTP 400: {\n "error": {"context": {"retryable": false}, "reason": '
+                                              '"[query_string] is not supported on [x] for this index.", "code": "U"}}')
+    h = logslayout.html({"d": daily})
+    assert "catalog text refused: HTTP 400: [query_string] is not supported on [x] for this index.<" in h
+    assert "retryable" not in h
     daily["catalog_form"]["Q2"]["single"] = {"absent": "the single logs index x is not on the domain (HTTP 404)"}
     assert "not on the domain (HTTP 404)" in logslayout.html({"d": daily})
