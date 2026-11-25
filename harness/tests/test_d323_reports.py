@@ -56,6 +56,7 @@ def test_run_record_reads_conversion_and_counters(tmp_path):
     h = rcaches.html({"r": rec})
     assert "obench-logs-r1" in h and "converted" in h and "12.5 s" in h and "close HTTP 200 1.2 s" in h
     assert "query cache: hits 0, misses 0" in h and "QueryConditionCacheHits 0" in h
+    assert "CachedReadBufferReadFromCacheBytes 0" in h and "CachedReadBufferReadFromSourceBytes 0" in h
     assert rcaches.run_record(str(tmp_path / "none")) is None
 
 

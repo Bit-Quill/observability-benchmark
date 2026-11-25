@@ -101,8 +101,10 @@ def stats_rows(stats: dict) -> list:
                                                      r.get("hit_count"), r.get("miss_count"),
                                                      r.get("memory_size_in_bytes"))])
         elif d:
-            rows.append([escape(unit), ", ".join("%s %s" % (k, d.get(k)) for k in CH_EVENTS if k in d) or
-                         "no cache events changed"])
+            # the two CachedReadBuffer events have no row in system.events until a read goes through a filesystem
+            # cache: an absent event is 0
+            rows.append([escape(unit), ", ".join("%s %s" % (k, d.get(k, 0)) for k in CH_EVENTS
+                                                 if k in d or k.startswith("CachedReadBuffer"))])
         else:
             rows.append([escape(unit), "not read: %s" % escape(json.dumps(cs.get("before") or cs.get("after"))[:200])])
     return rows
