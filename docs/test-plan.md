@@ -100,9 +100,9 @@ each sorted by `ts_bucket_5m` (the time rounded down to 5 minutes), service and 
 ClickHouse does not index; the attribute keys and `key=value` items in six arrays (the `mapKeys` and `*AttributeItems`
 text indexes), filled by the pipeline; the trace id and the session id indexed. The single layout keeps its mapping
 (with `body.keyword`), the baseline of every earlier round. Both report views compare, field by field, what each
-system indexes. The shard pre-filter `analytics.query.pre_filter_shard_size` is requested for that layout
-only (D-300), set after the logs load and read back before every OS-OPT unit (D-316); both report views give the
-requested value, the value in effect and its source. On the daily layout the
+system indexes. The shard pre-filter `analytics.query.pre_filter_shard_size` is the domain's own value,
+never set by the benchmark (D-345), read before the run and before every OS-OPT unit (D-316); both report views give
+the value in effect and its source. On the daily layout the
 texts that keep the newest or oldest N logs rows sort by `ts_bucket_5m` and then the time (D-303), the day indices' key
 order, as the ClickHouse texts follow ClickStack's key (D-293), and Q35 filters its `index: false` attribute with the
 LIKE of the ClickHouse text (D-314); these texts are scored (D-315), and the same unit reads them once more in their
