@@ -171,9 +171,18 @@ def iso_ms(text: str) -> int:
     return int(base.timestamp()) * 1000 + int(((m.group(2) or "") + "000")[:3])
 
 
+def _date_math(name):
+    """`<p{2026.01.07||/d{yyyy.MM.dd|UTC}}>` (the name date_index_name gives a document) -> `p2026.01.07`."""
+    m = re.fullmatch(r"<(.*)\{(\d{4}\.\d\d\.\d\d)\|\|/d\{yyyy\.MM\.dd\|UTC\}\}>", str(name or ""))
+    return m.group(1) + m.group(2) if m else name
+
+
 def simulate_check(o, logs: str, docs: list) -> dict:
     """The live `_simulate` test of the pipeline (D-299, D-313): each document through `<logs>-ch-exact`; its
-    ts_bucket_5m, day index and six attribute arrays against the models (bucket_ms, day_index, attr_lists).
+    ts_bucket_5m, day index and six attribute arrays against the models (bucket_ms, day_index, attr_lists). The
+    simulated `_index` is the processor's date-math name (`<{logs}-{yyyy.MM.dd||/d{yyyy.MM.dd|UTC}}>`), resolved here;
+    the arrays are compared as multisets: the engine iterates an attribute map in its own order (a hash map), and the
+    order of a `multi_value` keyword is not significant to a query (ClickHouse's `has()` ignores it too).
     -> {ok, http, docs: [{ok, index, want_index, bucket, want_bucket, arrays_equal, error}]}."""
     n = object_names(logs)
     code, j = o.json("POST", "/_ingest/pipeline/%s/_simulate" % n["pipeline"],
@@ -185,8 +194,9 @@ def simulate_check(o, logs: str, docs: list) -> dict:
         ms = iso_ms(d["@timestamp"])
         want = attr_lists(d)
         arrays = {k: src.get(k) for f in ATTR_MAPS for k in f[1:] if src.get(k) is not None}
-        rec = {"index": got.get("_index"), "want_index": day_index(logs, ms), "bucket": src.get("ts_bucket_5m"),
-               "want_bucket": bucket_ms(ms), "arrays_equal": arrays == want,
+        rec = {"index": _date_math(got.get("_index")), "want_index": day_index(logs, ms),
+               "bucket": src.get("ts_bucket_5m"), "want_bucket": bucket_ms(ms),
+               "arrays_equal": {k: sorted(v) for k, v in arrays.items()} == {k: sorted(v) for k, v in want.items()},
                "error": json.dumps((r or {}).get("error"))[:300] if (r or {}).get("error") else None}
         rec["ok"] = (rec["index"] == rec["want_index"] and rec["bucket"] == rec["want_bucket"] and rec["arrays_equal"]
                      and not rec["error"])
@@ -223,7 +233,8 @@ def _java_str(v) -> str:
 def attr_lists(doc: dict) -> dict:
     """The pipeline's second script on one document (D-313): for the resource, log and scope attribute maps, the
     keys and `key=value` items of every non-null leaf, a nested map's keys joined with `.`; nothing for a missing or
-    empty map. The order is the script's: a map's own leaves in order, its nested maps after them, last pushed first."""
+    empty map. The order is the script's over the document's map order (a map's own leaves first, its nested maps after
+    them, last pushed first); the engine's own map order can differ, so compare the arrays as multisets."""
     out = {}
     for parent_path, kf, itf in ATTR_MAPS:
         parent = doc
