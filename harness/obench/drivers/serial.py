@@ -43,7 +43,7 @@ CATALOG_FORM = "catalog_form"
 
 def catalog_form_pass(ctx, be, qids: list, p: dict, rc, block) -> dict:
     """D-315, unscored: on the daily layout, the queries whose layout text differs from the catalog text (the D-303
-    newest-N sort, the D-314 attribute filter) run again in their catalog text after the scored pass, with TC-SER-01's
+    newest-N sort, the D-314 attribute filter, D-347's helper fields) run again in their catalog text after the scored pass, with TC-SER-01's
     procedure (`warmup` executions, then hot ones up to `max_iter` or `max_s`) and literals of their own D-94 block:
     first on the daily alias, then on the single logs index of the run's load when the domain has it (the index
     the daily job loads beside), so the layout's effect is measured in one unit. Requests carry the purposes

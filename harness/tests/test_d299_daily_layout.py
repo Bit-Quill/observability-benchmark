@@ -344,6 +344,7 @@ def test_newest_n_texts_take_the_day_indices_sort():
         if not q.text("os", "ppl") or q.id == "Q35":      # Q35: its attribute filter (D-314, test_d313_ch_exact_layout)
             continue
         a = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_d))
+        a = a.replace(" | fields - " + ", ".join(oslayout.HELPER_FIELDS), "")      # D-347, test_d347_helper_fields
         b = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_s))
         if a.replace("ts_bucket_5m, - ", "").replace("ts_bucket_5m, ", "").replace(rc_d.targets["os_logs"], "X") != \
                 b.replace(rc_s.targets["os_logs"], "X"):

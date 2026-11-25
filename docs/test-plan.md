@@ -105,7 +105,9 @@ never set by the benchmark (D-345), read before the run and before every OS-OPT 
 the value in effect and its source. On the daily layout the
 texts that keep the newest or oldest N logs rows sort by `ts_bucket_5m` and then the time (D-303), the day indices' key
 order, as the ClickHouse texts follow ClickStack's key (D-293, D-346), and Q35 filters its `index: false` attribute with the
-LIKE of the ClickHouse text (D-314); these texts are scored (D-315), and the same unit reads them once more in their
+LIKE of the ClickHouse text (D-314), and the texts that return whole rows (Q3, Q6, Q27, Q33, Q39) leave out the
+layout's helper fields, `ts_bucket_5m` and the six attribute arrays, so they return the same record as on the single
+layout and as the ClickHouse texts (D-347); these texts are scored (D-315), and the same unit reads them once more in their
 catalog text, unscored, so both views can show the layout's effect and the rewrite's effect. The day indices carry
 the Parquet compression of the document's files: ZSTD level 3 for the whole index and a per-field ZSTD list (D-319).
 The Improved layout adds the Improved spans index (D-320): the index set of ClickStack's `otel_traces` (`index: false`
