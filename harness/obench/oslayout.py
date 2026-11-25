@@ -75,6 +75,12 @@ NEWEST_TEXT = (
     "sort by ts_bucket_5m first and then by the time, in the same direction (D-303): the same rows in the same order, "
     "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293); the query texts listed "
     "in the catalog are those of the single layout.")
+SEARCH_TEXT = (
+    "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
+    "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314): the attribute keywords have "
+    "index: false here, and the engine refuses a search-command filter on them (HTTP 400 \"[query_string] is not "
+    "supported\"); the LIKE is the one the ClickHouse text runs (ResourceAttributes['cloud.region'] LIKE "
+    "'us-east-%').")
 
 
 def conf(env: dict) -> dict:
@@ -414,6 +420,28 @@ def newest_sort(text: str, logs: str) -> str:
             raw[i] = lead + "sort %sts_bucket_5m, %s%s" % (d, d, m.group(2)) + tail     # the text's own spacing
             return "|".join(raw)
     return text
+
+
+# D-314: a search-command filter `<attr field>=<prefix>*` on an attribute keyword. With `index: false` (the ch-exact
+# mapping) the engine answers HTTP 400 "[query_string] is not supported on [<field>] for this index"; the daily layout's
+# text filters with the LIKE the ClickHouse text runs instead (same rows: a prefix wildcard is a LIKE prefix match).
+_SEARCH_ATTR = re.compile(r"^(\s*source\s*=\s*)(\S+)\s+(resource\.attributes|attributes)\.([A-Za-z0-9_.-]+)="
+                          r"([A-Za-z0-9-]+)\*\s*\|")
+
+
+def search_like(text: str, logs: str) -> str:
+    """The daily layout's form of a PPL text whose search command filters one attribute keyword by a prefix
+    wildcard: the same filter as `where like(<field>, '<prefix>%')`. Any other text is returned unchanged."""
+    m = _SEARCH_ATTR.match(text)
+    if not m or m.group(2) != logs:
+        return text
+    return "%s%s | where like(%s.`%s`, '%s%%') |%s" % (m.group(1), logs, m.group(3), m.group(4), m.group(5),
+                                                      text[m.end():])
+
+
+def layout_text(text: str, logs: str) -> str:
+    """Every rewrite of the daily layout (D-303 newest-N sort, D-314 attribute filter) on one PPL text over `logs`."""
+    return search_like(newest_sort(text, logs), logs)
 
 
 # ------------------------------------------------------------------ the mappings behind the alias
