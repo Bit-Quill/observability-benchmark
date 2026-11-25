@@ -88,6 +88,9 @@ def names(env: dict, load: str | None = None) -> dict:
     the run core, e.g. a scaling unit's own suffixed names) wins over both. `cs_database`, the database of the
     ClickStack schema, is always the exporter database with `_cs` appended (obench.chschema)."""
     def out(load_id, os_logs, os_spans, db):
+        if load is None:
+            from .oslayout import logs_name
+            os_logs = logs_name(env) or os_logs         # D-299: the daily layout's logs name (an alias)
         return {"load": load_id, "os_logs": os_logs, "os_spans": os_spans, "ch_database": db,
                 "cs_database": db + "_cs"}
     t = env.get("targets") if load is None else None

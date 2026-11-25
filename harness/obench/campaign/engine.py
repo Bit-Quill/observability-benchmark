@@ -1709,9 +1709,15 @@ class Engine:
                                                   if isinstance(df, dict) else {"job": str(df)})
             # the spec's name of the OpenSearch system (pins.os_label) on every round, also on an existing stack, whose
             # env.json kept the label of the spec that deployed it (or none: a domain of the stack's own)
-            lab = (self.spec.doc.get("pins") or {}).get("os_label")
+            lab = job.params.get("os_label") or (self.spec.doc.get("pins") or {}).get("os_label")
             if lab:
                 extra["os_label"] = str(lab)
+            # D-299: the job's OpenSearch logs layout, written on every round job (env-run.json is merged, so a job
+            # without the parameter must not inherit an earlier job's daily layout)
+            extra["os_logs_layout"] = dict(job.params.get("os_logs_layout") or {"layout": "single"})
+            from .. import oslayout
+            oslayout.of(extra)
+            oslayout.logs_name(extra)
             rec_extra = None
             if job.kind == "tuned_round":
                 src = job.params.get("tuning_from") or next((d for d in job.needs if self.spec.job(d).kind == "tune"),
