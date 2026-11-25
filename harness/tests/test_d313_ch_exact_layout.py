@@ -221,7 +221,11 @@ class SimOs:
             src.update(oslayout.attr_lists(src))
             if self.break_arrays:
                 src.pop("log_attr_keys", None)
-            out.append({"doc": {"_index": oslayout.day_index("obench-logs-d1", ms), "_source": src}})
+            day = oslayout.day_index("obench-logs-d1", ms).rsplit("-", 1)[1]
+            for k in ("resource_attr_keys", "log_attr_items"):          # the engine's map order is its own
+                if k in src:
+                    src[k] = list(reversed(src[k]))
+            out.append({"doc": {"_index": "<obench-logs-d1-{%s||/d{yyyy.MM.dd|UTC}}>" % day, "_source": src}})
         return 200, {"docs": out}
 
 
