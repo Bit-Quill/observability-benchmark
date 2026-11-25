@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# W2 has no concurrency mixes, dashboards or alerts: its plans run the serial and answer tests only.
+schema: obench-catalog-mixes/1
+mixes: {}

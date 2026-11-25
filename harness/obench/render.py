@@ -332,6 +332,12 @@ def literals(q, round_no: int, i: int, purpose: str, ctx: RenderContext, window:
         if p == "phrase":
             parts = str(v).split(" ")
             lit["phrase_t1"], lit["phrase_t2"] = parts[0], parts[-1]
+        names = (ctx.pools.spec.get(p) or {}).get("parts")
+        if names:                   # a paired element "a|b" (W2 pools): its parts are literals of their own
+            vals = str(v).split("|")
+            if len(vals) != len(names):
+                raise RenderError("%s: element %r of %s does not have the parts %s" % (q.id, v, p, names))
+            lit.update(zip(names, vals))
     lit.update({k2: str(v) for k2, v in ((q.meta or {}).get("literals") or {}).items()})
     lit.update({k2: str(v) for k2, v in (extra or {}).items()})
     return lit
