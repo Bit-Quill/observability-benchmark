@@ -136,7 +136,20 @@ def _cw_remote(env: dict, client=None) -> dict:
         return {"value": p.get("Maximum"), "unit": p.get("Unit"), "time": p["Timestamp"].strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "statistic": "Maximum over 300 s"}
     except Exception as e:  # noqa: BLE001  best effort: the reason is the record
-        return {"value": None, "note": "not readable: %s: %s" % (type(e).__name__, str(e)[:200])}
+        return {"value": None, "note": "not readable: %s" % _reason(e)}
+
+
+def _reason(e) -> str:
+    """The reason of a failed CloudWatch reading without the caller's identity: the service's error code where it
+    gives one (an AccessDenied message names the role ARN and the account), else the exception text with any ARN
+    and 12-digit number masked."""
+    import re
+    code = ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code")
+    if code:
+        return "%s: %s (the client role's permission)" % (type(e).__name__, code) if "Denied" in code or \
+            "Unauthorized" in code else "%s: %s" % (type(e).__name__, code)
+    t = re.sub(r"\barn:[^\s,;'\"]+", "<arn>", str(e))
+    return "%s: %s" % (type(e).__name__, re.sub(r"\b\d{12}\b", "<account>", t)[:200])
 
 
 def read_os(env: dict, targets: dict, http=None, count=None, cw=None) -> dict:
