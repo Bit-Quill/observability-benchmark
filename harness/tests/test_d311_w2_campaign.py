@@ -71,7 +71,9 @@ def test_the_spec():
                                                        ("p1-nr2-w2-m", "MA", "plans/w2-M.yaml")]
     for j in s.jobs:
         tier = j.plan.split("-")[-1][:-5]
-        assert j.params == {"tiers": [tier], "workload": "w2"} and not j.teardown and not j.needs
+        assert j.params == {"tiers": [tier], "workload": "w2", "os_index_caches": "off",          # D-321, D-323
+                            "ch_query_settings": {"use_query_condition_cache": 0, "enable_filesystem_cache": 0}} \
+            and not j.teardown and not j.needs
         assert "run_signal" not in j.params and j.post_plan is None and "data_from" not in j.params
         p = cli.load_plan(str(ROOT / j.plan))[0]
         assert p.workload == "w2" and p.tier == tier
