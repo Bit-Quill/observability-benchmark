@@ -671,6 +671,8 @@ def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
         return ""
     st, want = enter.get("status"), enter.get("requested")
     eff = dict(enter)
+    if not eff.get("source"):              # a record written before D-316: the source from its read-back
+        eff["source"] = _source(eff.get("read") or {})
     if effect and effect.get("value") is not None:
         eff.update(effective=effect["value"], source=effect.get("source"))
     val = eff.get("effective") or "not readable"
