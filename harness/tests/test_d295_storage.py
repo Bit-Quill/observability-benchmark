@@ -111,6 +111,16 @@ def test_cloudwatch_is_best_effort():
             raise RuntimeError("AccessDenied: not authorized to perform cloudwatch:GetMetricStatistics")
     r = sizes._cw_remote({"os": {"domain": "d"}, "region": "r", "account": "123456789012"}, client=Bad())
     assert r["value"] is None and r["note"].startswith("not readable: RuntimeError: AccessDenied")
+
+    class Denied(Exception):
+        response = {"Error": {"Code": "AccessDenied", "Message": "User: arn:aws:sts::123456789012:assumed-role/x"}}
+
+    class Bad2:
+        def get_metric_statistics(self, **kw):
+            raise Denied("User: arn:aws:sts::123456789012:assumed-role/x/i-1 is not authorized")
+    n = sizes._cw_remote({"os": {"domain": "d"}, "region": "r", "account": "123456789012"}, client=Bad2())["note"]
+    assert n == "not readable: Denied: AccessDenied (the client role's permission)"
+    assert sizes._reason(RuntimeError("arn:aws:iam::123456789012:role/r failed")) == "RuntimeError: <arn> failed"
     assert sizes._cw_remote({"os": {"external": True}})["note"].startswith("not readable: an external domain")
 
 
