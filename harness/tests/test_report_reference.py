@@ -35,6 +35,9 @@ D-295..D-297 rebuilt the two index.html references: the explainer entries of TC-
 rows now list what is read and how failed or skipped cells are recorded) and the new D-295 and D-297 entries they
 link; concise.html and campaign-report.json are unchanged (the synthetic campaign's TC-STO-01 and TC-WIN-01 records
 are of the earlier shape, which keep their earlier tables).
+D-299 rebuilt the four index.html and campaign-report.json references: the schema file list gains the three files of
+the daily logs layout (schemas/opensearch/daily/; "13 files", their rows and the `build_tree_schema_files` keys) and
+the explainer entries of the decision they link; concise.html is unchanged. Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

@@ -536,6 +536,9 @@ def os_live(run_path) -> dict:
     rec = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
     if rec:
         rec["layout"] = run_layout(run_path)
+        env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
+        if (env.get("os_logs_layout") or {}).get("layout") == "daily":
+            rec["logs_layout"] = env["os_logs_layout"]                                       # D-299
         st = settled_store(run_path)
         if st:
             rec["settled_store"] = st
@@ -632,7 +635,7 @@ def _same(a, b) -> bool:
         json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
 
 
-def template_diff(index, live, repo_root, layout, lock=None) -> dict:
+def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict:
     """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
     `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
     file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
@@ -643,6 +646,22 @@ def template_diff(index, live, repo_root, layout, lock=None) -> dict:
         return {"template": None, "layout": layout}
     fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
     d = _rj(fp)
+    if daily and daily.get("name"):
+        # D-299: a day index against the template's body, the write index against its own (oslayout)
+        from .. import oslayout
+        lg, e = daily["name"], {"os_attr_layout": layout}
+        if index == oslayout.object_names(lg)["write"]:
+            d = dict(oslayout.daily_index_body(e, lg), settings=oslayout.write_index_settings(e, lg))
+            label = "daily/obench-logs-daily-write.json over the template"
+        elif oslayout.is_day_index(index, lg):
+            d, label = oslayout.daily_index_body(e, lg), "daily/obench-logs-daily-template.json"
+        else:
+            label = None
+        if label:
+            fp = os.path.join(repo_root, "schemas", "opensearch", _template_name("obench-logs", layout))
+            ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+            changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+            return _diff_rest(d, live, layout, label, changed, sorted(k for k in ls if k not in ts), None)
     if not d:
         return {"template": None, "layout": layout}
     rec = ((lock or {}).get("schema_files") or {}).get("opensearch/" + _template_name(index, layout))
@@ -654,6 +673,10 @@ def template_diff(index, live, repo_root, layout, lock=None) -> dict:
     ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
     changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
     added = sorted(k for k in ls if k not in ts)
+    return _diff_rest(d, live, layout, _template_name(index, layout), changed, added, other)
+
+
+def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
     tf, lf = _fields(d.get("mappings")), _fields(live.get("mapping"))
     mdiff, madd = {}, []
     for f in sorted(set(tf) | set(lf)):
@@ -670,7 +693,7 @@ def template_diff(index, live, repo_root, layout, lock=None) -> dict:
     for k in set(tl) | set(ll):
         if not _same(tl.get(k), ll.get(k)):
             mdiff[k] = (tl.get(k), ll.get(k))
-    out = {"template": _template_name(index, layout), "layout": layout, "settings_changed": changed,
+    out = {"template": name, "layout": layout, "settings_changed": changed,
            "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
     if other:
         out["other_version"] = other
@@ -715,7 +738,7 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
     for ix, d in sorted((rec.get("indices") or {}).items()):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
-        td = template_diff(ix, d, repo_root, rec.get("layout"), lock)      # the run's layout (os_live)
+        td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"))   # the run's layouts
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
         if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed
@@ -846,7 +869,13 @@ def collect(run_path) -> dict:
             "versions": v, "audits": audits(run_path), "datasets": datasets(run_path, env, lock),
             "identity": osident.identity(run_path, env, v),                       # D-188
             "cluster_settings": clustersettings.run_record(run_path),             # D-271
-            "shard_placement": shardplacement.run_record(run_path)}              # D-274
+            "shard_placement": shardplacement.run_record(run_path),              # D-274
+            "logs_layout": _logs_layout(run_path)}                               # D-299
+
+
+def _logs_layout(run_path):
+    from .logslayout import run_record
+    return run_record(run_path)
 
 
 def versions_rows(info) -> list:
@@ -888,8 +917,16 @@ def run_section(run_path, repo_root) -> str:
                                           hardware_rows(info["env"], info["audits"]))
             + table(["", ""], placement_rows(info))
             + "<h3>Data</h3>" + dataset_html(info["datasets"])
+            + _layout_html({info["id"]: info.get("logs_layout")})
             + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
             '<a href="#schemas">Schemas</a>.</p>')
+
+
+def _layout_html(recs: dict) -> str:
+    """D-299: the OpenSearch logs layout block ("" for runs before it)."""
+    from .logslayout import html as lhtml
+    body = lhtml({k: v for k, v in recs.items() if v})
+    return ("<h3>OpenSearch logs layout</h3>" + body) if body else ""
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
@@ -922,6 +959,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + table(["", ""], placement_rows(infos[0]))
             + "<h3>Data</h3>" + dataset_html(ds, {i["id"]: (i["datasets"].get(t) or {}).get("loaded_pods") or {}
                                                   for i in infos for t in list(i["datasets"])[:1]})
+            + _layout_html({i["id"]: i.get("logs_layout") for i in infos})
             + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
             '<a href="#schemas">Schemas</a>.</p>')
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
@@ -931,4 +969,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
            "ec2_hosts": hosts, "os_identity": {i["id"]: i["identity"] for i in infos},
            "os_cluster_settings": {i["id"]: i["cluster_settings"] for i in infos},              # D-271
            "os_shard_placement": {i["id"]: i["shard_placement"] for i in infos}}                # D-274
+    lay = {i["id"]: i["logs_layout"] for i in infos if i.get("logs_layout")}
+    if lay:
+        doc["os_logs_layout"] = lay                                                            # D-299
     return html, doc

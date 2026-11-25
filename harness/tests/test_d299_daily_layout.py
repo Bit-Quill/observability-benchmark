@@ -245,3 +245,38 @@ def test_storage_reads_the_alias_as_one_target():
     assert r["pri"] == 13 and r["indices_count"] == 3 and r["segments"]["primary"] == {"count": 3, "bytes": 300}
     assert [m["index"] for m in r["members"]] == mem and "errors" not in r
     assert sizes.os_alias("x", [], [], {}, [], None)["errors"]
+
+
+def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
+    """The record and the section of a daily run (day indices, write index, pre-filter refused) and of a single run;
+    a run from before D-299 has none."""
+    from obench.report import logslayout
+    run = tmp_path / "r"
+    (run / "r1-TC-ING-01-os" / "a1").mkdir(parents=True)
+    (run / "env.redacted.json").write_text(json.dumps(ENV))
+    o = FakeOs(refuse_settings=True)
+    enter = oslayout.prefilter_enter(ENV, o)
+    (run / oslayout.RECORD).write_text(json.dumps({"enter": [enter]}))
+    srt = {"field": ["ts_bucket_5m", "service_name", "@timestamp"], "order": ["asc"] * 3}
+    idx = {"obench-logs-d1-2026.01.0%d" % d: {"docs": 10 * d, "store_bytes": 10**9, "primaries": 6,
+                                             "settings": {"sort": srt}} for d in (1, 2)}
+    idx["obench-logs-d1-write"] = {"docs": 0, "store_bytes": 577, "primaries": 1, "settings": {"sort": srt}}
+    (run / "r1-TC-ING-01-os" / "a1" / "os-indices.json").write_text(json.dumps({"indices": idx}))
+    rec = logslayout.run_record(str(run))
+    assert rec["layout"] == "daily" and [d["index"] for d in rec["day_indices"]] == [
+        "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
+    assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "refused"
+    h = logslayout.html({"r": rec})
+    assert "one index per UTC day" in h and "obench-logs-d1-daily" in h and "refused it (HTTP 401)" in h
+    assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
+    assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
+    single = tmp_path / "s"
+    single.mkdir()
+    (single / "env.redacted.json").write_text(json.dumps({"os_logs_layout": {"layout": "single"}}))
+    (single / oslayout.RECORD).write_text(json.dumps({"enter": [oslayout.prefilter_enter({}, FakeOs())]}))
+    hs = logslayout.html({"s": logslayout.run_record(str(single))})
+    assert "single index" in hs and "at its default (128)" in hs
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "env.redacted.json").write_text("{}")
+    assert logslayout.run_record(str(old)) is None and logslayout.html({}) == ""

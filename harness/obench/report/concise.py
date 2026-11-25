@@ -1079,6 +1079,10 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
              + storage_errors_html(doc) + window_errors_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs))]
+    from .logslayout import html as layout_html
+    lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)
+    if lay:                                       # D-299: the OpenSearch logs layout and the pre-filter
+        secs.append(("logs-layout", "OpenSearch logs layout", lay))
     if storage_html(doc):
         secs.append(("storage", "Storage (TC-STO-01)", storage_html(doc)))
     if window_html(doc):
