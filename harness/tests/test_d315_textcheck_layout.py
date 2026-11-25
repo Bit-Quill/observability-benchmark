@@ -63,16 +63,16 @@ def test_layout_template_is_the_rendered_form():
 def test_both_views_show_the_catalog_form_reading():
     daily = {"layout": "daily", "name": "obench-logs-d1", "objects": oslayout.object_names("obench-logs-d1"),
              "ser": {"Q2": 50.0, "Q32": 140.0, "Q35": 30.0},
-             "catalog_form": {"Q2": {"median": 60.0, "n": 20, "errors": 0},
-                              "Q32": {"median": 1900.0, "n": 20, "errors": 0},
+             "catalog_form": {"Q2": {"median": 60.0, "n": 20, "errors": 0, "single": {"median": 80.0}},
+                              "Q32": {"median": 1900.0, "n": 20, "errors": 0, "single": {"median": 70.0}},
                               "Q35": {"refused": "[query_string] is not supported on [resource.attributes.cloud.region]",
-                                      "text": "x"}}}
-    single = {"layout": "single", "ser": {"Q2": 80.0, "Q32": 70.0, "Q35": 40.0}}
+                                      "text": "x", "single": {"median": 40.0}}}}
     for concise in (False, True):
-        h = logslayout.html({"d": daily, "s": single}, concise=concise)
+        h = logslayout.html({"d": daily}, concise=concise)
         assert "Catalog form, unscored (D-315)" in h and "never in the headline or a geomean" in h
         assert "catalog text refused: [query_string] is not supported" in h
         assert "0.75" in h and "27.14" in h            # Q2 layout effect 60/80; Q32 1900/70
         assert "0.83" in h and "0.07" in h             # Q2 rewrite effect 50/60; Q32 140/1900
-    h = logslayout.html({"d": daily}, concise=True)
-    assert "no single-layout run here" in h
+        assert "n/a (catalog text refused on the daily layout)" in h
+    daily["catalog_form"]["Q2"]["single"] = {"absent": "the single logs index x is not on the domain (HTTP 404)"}
+    assert "not on the domain (HTTP 404)" in logslayout.html({"d": daily})

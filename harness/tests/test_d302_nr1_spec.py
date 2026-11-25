@@ -139,5 +139,6 @@ def test_every_job_runs_end_to_end_on_the_fake_backend(tmp_path, tier, kind):
     if kind == "daily":                  # D-315: the unscored catalog-form reading of the rewritten texts
         assert sorted(ser["catalog_form"], key=lambda q: int(q[1:])) == ["Q2", "Q4", "Q6", "Q27", "Q28", "Q32", "Q35"]
         assert all(v["hot"] and "ts_bucket_5m" not in v["text"] for v in ser["catalog_form"].values())
+        assert all(v["single"]["hot"] and v["single"]["index"] == "obench-logs-r1" for v in ser["catalog_form"].values())
     else:
         assert "catalog_form" not in ser
