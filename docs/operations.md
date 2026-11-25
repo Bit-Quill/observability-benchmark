@@ -472,6 +472,47 @@ What the engine and the harness do differently for an external domain:
 Before a run, list the indexes that already exist on the domain (`GET _cat/indices`) and keep the list with the
 run's notes: the harness never touches them.
 
+### Update the service software of kept stacks (D-343, D-344)
+
+A new service-software build of the domain's engine version shows on `describe-domain` as `NewVersion` with
+`UpdateAvailable` true (`obench targets` lists it). Automatic software updates are off on every stack (D-02), so a kept
+stack stays on its build until the operator updates it, and a stack deployed later gets the newest build. To bring
+kept stacks to the build of the newer ones, run the committed command, never the console or a one-off CLI call:
+
+```bash
+deploy/os-update.sh --campaign-id <id> --profile <profile> --region <region> \
+    --stacks <run>,<run> --to <build> --tree <merged commit> --dry-run      # every check, read-only
+deploy/os-update.sh --campaign-id <id> --profile <profile> --region <region> \
+    --stacks <run>,<run> --to <build> --tree <merged commit>                # dry runs again, then the updates
+deploy/os-update.sh --campaign-id <id> --stacks <run>,<run> --status        # watch: read-only
+```
+
+`--tree` names the commit whose code runs the update (unpacked in `/opt/obench-campaign/tools/os-update-<commit>`;
+nothing else of the controller's code changes). Every listed stack gets a dry run first; the updates start only when
+all of them pass, detached on the controller, one stack after the other in the order given and stopping at the first
+failure (`--parallel`: all at once). Each stack writes `stacks/<run>/software-update-<UTC>.log` and `.json`.
+
+| Step | What `obench env software-update` does |
+|---|---|
+| refusals | an external domain; the stack leased in the registry; an active campaign with a job on the stack that has not ended; the domain Processing or an update pending or in progress; a target that is not `NewVersion` with `UpdateAvailable` true; a failed check before. Already on the target: "already on <build>", rc 0 |
+| before | on client A: indices (all, hidden included), aliases, index templates, ingest pipelines, cluster settings with defaults, every index's settings and mapping (SHA-256), shards per data node and documents per shard copy, health; the D-294 data check and the D-249 settings check; on the controller `describe-domain` |
+| update | the stack leased to `os-software-update`; `start-service-software-update --schedule-at NOW`; `describe-domain` every 60 s until COMPLETED on the target and not Processing; `--timeout-h` 6 by default (rc 5, nothing cancelled) |
+| after | green with nothing relocating, the capture and both checks again, compared (rc 4 on a difference outside the allowed list) |
+| record | env.json `os.service_software`, `os.domain_config`, `os.service_software_updates` (backup `env.json.bak-<UTC>`) and its S3 copy; the JSON record with every step, the state changes with their times and the diff |
+
+Allowed to differ, and recorded: store bytes and segment counts, which data node holds which shard (the update is a
+blue/green deployment to new nodes), cluster-setting defaults (a new build may ship new ones), and service-owned
+indexes (names starting with `.`). Everything the benchmark reads must be equal. The reports of a later run on the
+stack show "service software <build> (updated from <earlier build> on <date>)" in both views (D-344).
+
+Rounds before and after an update are not pooled (D-02). Pin the new build in the next spec
+(`pins.os_service_software`, as `campaigns/p1-os39-nr1.yaml` and `campaigns/p1-os39-nr2.yaml` do): adding such a spec
+before its stacks are updated is accepted, but the guard on the first check of each job on a stack with the old build
+rejects it (G-01, `g01_mismatch`), while the jobs on the other stacks run. So update first, then add the spec.
+
+The service keeps a rollback of an explicitly started software update for 15 days (`RollbackServiceSoftwareUpdate`,
+see the AWS guide "Service software updates"); this repository has no command for it.
+
 ## 5. Running tests by hand
 
 The engine starts every conductor itself; a test can also be run by hand on a stack that is up, for example to

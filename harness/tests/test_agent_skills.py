@@ -60,7 +60,8 @@ def test_up_options_listed_exist_in_the_parser():
     for o in opts:
         assert '"%s"' % o in src, o
     parser = set(re.findall(r'ap\.add_argument\("(--[a-z-]+)"', src)) - {"--account-profile", "--stacks"} - {
-        "--stack", "--hold", "--replace", "--wait-s", "--tree", "--new-stack"}  # campaign-add only (its own section)
+        "--stack", "--hold", "--replace", "--wait-s", "--tree", "--new-stack"} - {  # campaign-add only (its section)
+        "--to", "--dry-run", "--parallel", "--status", "--timeout-h", "--poll-s"}        # os-update only (D-343)
     assert parser <= set(opts), parser - set(opts)
     # the options of the other commands are in their own sections
     ca = t[t.index("## `deploy/campaign-add.sh`"):t.index("## `deploy/mc-hub.sh`")]
@@ -68,3 +69,6 @@ def test_up_options_listed_exist_in_the_parser():
                                  "--new-stack", "--keep-free-vcpu"))
     assert "--account-profile" in t[t.index("## `deploy/account-add.sh`"):t.index("## `deploy/start.sh`")]
     assert "--stacks" in t[t.index("## `deploy/start.sh`"):t.index("## `deploy/mc-hub.sh`")]
+    ou = t[t.index("## `deploy/os-update.sh`"):t.index("## `deploy/mc-hub.sh`")]
+    assert all(o in ou for o in ("--stacks", "--to", "--tree", "--dry-run", "--parallel", "--timeout-h", "--poll-s",
+                                 "--status"))

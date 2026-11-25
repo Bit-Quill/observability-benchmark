@@ -72,6 +72,29 @@ HOME = "/opt/obench-campaign"
 # exactly these
 STACK_ENVS = HOME + "/stacks/*/env.json"
 
+# D-343: the os-update code tree on the controller (%s: the commit's first 12 hex), and the read-only status of the
+# listed stacks (python3 - <home> <run ids> on the controller): each stack's latest software-update record and the
+# end of its log
+OS_UPDATE_TOOLS = HOME + "/tools/os-update-%s"
+OS_UPDATE_STATUS = r"""
+import glob, json, os, sys
+for r in sys.argv[2:]:
+    d = "%s/stacks/%s" % (sys.argv[1], r)
+    print("== %s" % r)
+    js, ls = sorted(glob.glob(d + "/software-update-*.json")), sorted(glob.glob(d + "/software-update-*.log"))
+    if not js and not ls:
+        print("no software update recorded")
+    if js:
+        rec = json.load(open(js[-1]))
+        st = (rec.get("steps") or [{}])[-1]
+        print(os.path.basename(js[-1]), "| result:", rec.get("result") or "running", "| last step:", st.get("step"),
+              st.get("at"))
+        for c in rec.get("status_changes") or []:
+            print("  ", c.get("at"), c.get("UpdateStatus"), c.get("CurrentVersion"), "Processing", c.get("Processing"))
+    if ls:
+        print("".join(open(ls[-1]).readlines()[-5:]), end="")
+"""
+
 
 def stacks_list_cmd(envs: str = STACK_ENVS) -> str:
     """D-341: prints the run id of every stack of the controller (STACK_ENVS) whose env.json does not say torn down,
@@ -1200,6 +1223,89 @@ class Env:
         log("CAMPAIGN_ADD=%s (rc %s)" % ("ok" if rc == 0 else "fail", rc))
         return rc
 
+    # ------------------------------------------------------------ os-update (D-343)
+    def tools_upload(self, ip, commit) -> str:
+        """`git archive` of `commit`, unpacked once on the controller in OS_UPDATE_TOOLS; -> that directory."""
+        r = self.git("rev-parse", "--verify", "%s^{commit}" % commit, text=True)
+        if r.returncode or not re.match(r"^[0-9a-f]{40}$", r.stdout.strip()):
+            raise SystemExit("--tree %s: not a commit of this checkout" % commit)
+        full = r.stdout.strip()
+        if self.git("cat-file", "-e", "%s:harness/obench/swupdate.py" % full).returncode:
+            raise SystemExit("--tree %s: the commit has no harness/obench/swupdate.py" % full[:12])
+        d = OS_UPDATE_TOOLS % full[:12]
+        tgz = self.state / ("tools-%s.tgz" % full[:12])
+        if self.git("archive", "--format=tar.gz", "-o", str(tgz), full).returncode:
+            raise SystemExit("git archive %s failed" % full[:12])
+        self.ssh_out(ip, "mkdir -p %s/tools" % HOME)
+        self.scp(ip, tgz, d + ".tgz")
+        r = self.ssh_out(ip, "test -f %s/harness/obench/swupdate.py || { rm -rf %s.new && mkdir %s.new && tar -xzf "
+                             "%s.tgz -C %s.new && mv %s.new %s; }; rm -f %s.tgz; test -f %s/harness/obench/swupdate.py"
+                         % ((d,) * 9), timeout=600)
+        if r.returncode:
+            raise SystemExit("unpacking %s on the controller failed: %s" % (full[:12], (r.stderr or "")[-300:]))
+        return d
+
+    def os_update(self, stacks, to, tree, dry_run=False, parallel=False, status=False, timeout_h=6.0,
+                  poll_s=60.0) -> int:
+        """D-343: the service-software update of kept stacks (deploy/os-update.sh)."""
+        from obench.swupdate import BUILD_RX
+        if not stacks or any(not RUN_ID.match(r) for r in stacks) or len(set(stacks)) != len(stacks):
+            raise SystemExit("--stacks %s: give the run ids of kept stacks, each once" % ",".join(stacks))
+        ip = self.controller_address()
+        if status:
+            r = subprocess.run(["ssh"] + self.ssh_base(ip) + ["ubuntu@" + ip, "python3 - %s %s" % (
+                HOME, " ".join(stacks))], input=OS_UPDATE_STATUS, capture_output=True, text=True, timeout=120)
+            print(r.stdout, end="")
+            return r.returncode
+        if not BUILD_RX.match(to or ""):
+            raise SystemExit("--to %r: give a service-software build like OpenSearch_3_9_R20261119-P2" % to)
+        if not tree:
+            raise SystemExit("--tree <commit> is required: the code that runs the update")
+        if not 0 < float(timeout_h) <= 48 or not 1 <= float(poll_s) <= 600:
+            raise SystemExit("--timeout-h %s --poll-s %s: give 0 < hours <= 48 and 1 <= seconds <= 600" % (
+                timeout_h, poll_s))
+        log("[1/3] controller %s: the code of %s" % (ip, tree))
+        tools = self.tools_upload(ip, tree)
+        py = "%s/venv/bin/python" % HOME
+        todo = []
+        log("[2/3] dry run of every stack (read-only): %s" % ", ".join(stacks))
+        for r in stacks:
+            e = "%s/stacks/%s/env.json" % (HOME, r)
+            out = self.ssh_out(ip, "test -f %s || { echo 'no %s on the controller'; exit 3; }; cd %s/harness && %s -m "
+                                   "obench.env software-update --env %s --to %s --home %s --dry-run" % (
+                                       e, e, tools, py, e, shlex.quote(to), HOME), timeout=7200)
+            print(out.stdout, end="")
+            if out.returncode:
+                print(out.stderr[-2000:], end="", file=sys.stderr)
+                log("OS_UPDATE=refused (dry run of %s rc %s): nothing was started" % (r, out.returncode))
+                return out.returncode or 3
+            if "already on %s" % to in out.stdout:
+                log("%s: already on %s, skipped" % (r, to))
+                continue
+            todo.append(r)
+        if dry_run or not todo:
+            log("OS_UPDATE=%s" % ("dry-run ok: nothing was started" if dry_run else "nothing to do"))
+            return 0
+        st = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        cmds = {r: "cd %s/harness && %s -m obench.env software-update --env %s/stacks/%s/env.json --to %s --confirm "
+                   "%s --home %s --timeout-h %s --poll-s %s > %s/stacks/%s/software-update-%s.log 2>&1" % (
+                       tools, py, HOME, r, shlex.quote(to), r, HOME, float(timeout_h), float(poll_s), HOME, r, st)
+                for r in todo}
+        chains = [[cmds[r]] for r in todo] if parallel else [[cmds[r] for r in todo]]
+        log("[3/3] start %s: %s" % ("in parallel" if parallel else "one after the other, stopping at the first "
+                                    "failure", ", ".join(todo)))
+        for ch in chains:
+            r = self.ssh_out(ip, "nohup setsid bash -c %s > /dev/null 2>&1 < /dev/null & echo started $!" % (
+                shlex.quote(" && ".join(ch)),))
+            if r.returncode:
+                raise SystemExit("starting the update failed: %s" % (r.stderr or "")[-300:])
+            print(r.stdout, end="")
+        for r in todo:
+            log("log: %s/stacks/%s/software-update-%s.log" % (HOME, r, st))
+        log("watch: deploy/os-update.sh --campaign-id %s --stacks %s --status" % (self.cid, ",".join(todo)))
+        log("OS_UPDATE=started")
+        return 0
+
     # ------------------------------------------------------------ account-add
     def account_add(self, key, prof) -> int:
         """Add an extra account to a running campaign environment: a private data bucket there, a role the
@@ -1324,7 +1430,7 @@ class Env:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oneclick")
     ap.add_argument("cmd", choices=("up", "down", "start", "verify-empty", "account-add", "dataset-check",
-                                    "campaign-add"))
+                                    "campaign-add", "os-update"))
     ap.add_argument("--campaign-id")
     ap.add_argument("--spec", default=None, help="campaign spec, relative to the repository (default "
                     "campaigns/smoke-v1.yaml; campaign-add: required)")
@@ -1368,6 +1474,13 @@ def main(argv=None) -> int:
                     "topology has an external domain")
     ap.add_argument("--tree", default=None, help="campaign-add: run the instance from its own code tree, `git "
                     "archive` of this commit in /opt/obench-campaign/src-<name> (default: the shared tree)")
+    ap.add_argument("--to", help="os-update (D-343): the target service-software build")
+    ap.add_argument("--dry-run", action="store_true", help="os-update: every check, read-only; nothing started")
+    ap.add_argument("--parallel", action="store_true", help="os-update: all stacks at once (default: one after the "
+                    "other, stopping at the first failure)")
+    ap.add_argument("--status", action="store_true", help="os-update: each stack's latest record, read-only")
+    ap.add_argument("--timeout-h", type=float, default=6.0, help="os-update: per stack, until the update completes")
+    ap.add_argument("--poll-s", type=float, default=60.0, help="os-update: seconds between describe-domain reads")
     a = ap.parse_args(argv)
     if a.cmd == "campaign-add":
         if not a.spec:
@@ -1408,6 +1521,10 @@ def main(argv=None) -> int:
     if a.cmd == "campaign-add":
         return e.campaign_add(a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, wait_s=a.wait_s,
                               tree=a.tree, new=a.new_stack, keep_free=a.keep_free_vcpu)
+    if a.cmd == "os-update":
+        return e.os_update([x.strip() for x in a.stacks.split(",") if x.strip()], a.to, a.tree, dry_run=a.dry_run,
+                           parallel=a.parallel, status=a.status, timeout_h=a.timeout_h,
+                           poll_s=a.poll_s)
     if a.cmd == "start":
         e.start([x.strip() for x in a.stacks.split(",") if x.strip()])
         return 0

@@ -30,7 +30,7 @@
 # Nothing is deployed: `deploy/campaign-add.sh --spec campaigns/p1-os39-nr1.yaml --stack SA=<SA run> --stack
 # MA=<MA run> --stack SB=<SB run> --stack MB=<MB run> --tree <commit>` binds the four kept stacks (D-170, D-173; SB
 # and MB come from their own deploy). Topology, region, pins, dataset, pre-built bodies and frozen loader settings are
-# those of campaigns/p1-os39-stowin.yaml. No run signal: adding the campaign is the operator's go. The stacks are kept
+# those of campaigns/p1-os39-stowin.yaml, plus the service-software pin of D-343. No run signal: adding the campaign is the operator's go. The stacks are kept
 # after the rounds (teardown: false, D-118).
 schema: obench-campaign/1
 name: p1-os39-nr1
@@ -44,6 +44,9 @@ pins:
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
   os_engine_version: OpenSearch_3.9   # the deploy's --os-version; the guard checks the domain's EngineVersion
   os_label: OS 3.9                 # the OpenSearch system's name in the reports
+  # D-343: the build of all four kept stacks once SA and MA are updated (deploy/os-update.sh); G-01 rejects a
+  # stack on any other build, so this spec is refused on SA and MA while they are on the earlier build
+  os_service_software: OpenSearch_3_9_R20261119-P2
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
