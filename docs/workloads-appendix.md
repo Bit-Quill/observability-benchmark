@@ -205,7 +205,7 @@ WHERE ServiceName = 'checkout' AND Timestamp >= '2026-01-07 23:50:00' AND Timest
 | What it measures | Live tail of a misbehaving service. |
 | Level | level 1: Filter, then count or fetch rows |
 | Use cases | SRE / on-call, Search / investigation |
-| Source | S5 (also covers S10, T1-12, QB1); Changed: row_id removed. |
+| Source | S5 (also covers S10, T1-12, QB1); Changed: row_id removed. Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | low |
@@ -240,7 +240,7 @@ ClickHouse SQL:
 SELECT Timestamp AS `@timestamp`, SeverityText AS `severity.text`, Body AS body, TraceId AS traceId
 FROM otel_logs
 WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 **Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`load-generator`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
@@ -261,7 +261,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 SELECT Timestamp AS `@timestamp`, SeverityText AS `severity.text`, Body AS body, TraceId AS traceId
 FROM otel_logs
 WHERE ServiceName = 'load-generator' AND SeverityNumber >= 13 AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are returned.
@@ -342,7 +342,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | Jump from a trace to its logs. |
 | Level | level 1: Filter, then count or fetch rows |
 | Use cases | SRE / on-call, Developer / APM |
-| Source | S6 (also covers T1-09, A3); Changed: row_id removed and head 100 added. |
+| Source | S6 (also covers T1-09, A3); Changed: row_id removed and head 100 added. Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) (was Timestamp, the same order). Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | point lookup (5-50 rows) |
@@ -387,7 +387,7 @@ SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.na
        SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
-ORDER BY Timestamp LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) LIMIT 100
 ```
 
 **Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`c6f63b57205618353e9961f5c2c52400`, window=`24h`
@@ -418,7 +418,7 @@ SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.na
        SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
 WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND TraceId = 'c6f63b57205618353e9961f5c2c52400'
-ORDER BY Timestamp LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) LIMIT 100
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are returned.
@@ -511,7 +511,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | The first page of a log search with every field. |
 | Level | level 1: Filter, then count or fetch rows |
 | Use cases | Search / investigation |
-| Source | T1-19; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Source | T1-19; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 7d (offsets 0d) |
 | Selectivity | high (whole window, newest 1,000 rows) |
@@ -543,7 +543,7 @@ ClickHouse SQL:
 SELECT ${l_all}
 FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC LIMIT 1000
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 1000
 ```
 
 Macros of the file used here: `${l_all}` = `` Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes ``
@@ -562,7 +562,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
 FROM otel_logs
 WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC LIMIT 1000
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 1000
 ```
 
 - `` `__otel_materialized_k8s.namespace.name` `` -> `` `__hdx_materialized_k8s.namespace.name` ``: ClickStack's UI reads its MATERIALIZED column `__hdx_materialized_k8s.namespace.name`, which ClickHouse fills from the same map key at insert (the exporter text reads the exporter's materialized column of that expression)
@@ -2195,7 +2195,7 @@ WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' A
 | What it measures | Newest rows that contain a common token, every field. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Search / investigation |
-| Source | T1-15; Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
+| Source | T1-15; Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 10h (offsets 0h, 10h, 20h, 30h, 40h, 50h, 60h, 70h, 80h, 90h, 100h, 110h) |
 | Selectivity | about a third of logs (the method=GET field of the frontend-proxy access lines) |
@@ -2227,7 +2227,7 @@ ClickHouse SQL:
 SELECT ${l_all}
 FROM otel_logs
 WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 Macros of the file used here: `${l_all}` = `` Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes ``
@@ -2246,7 +2246,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
 FROM otel_logs
 WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '2026-01-07 14:00:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 - `` `__otel_materialized_k8s.namespace.name` `` -> `` `__hdx_materialized_k8s.namespace.name` ``: ClickStack's UI reads its MATERIALIZED column `__hdx_materialized_k8s.namespace.name`, which ClickHouse fills from the same map key at insert (the exporter text reads the exporter's materialized column of that expression)
@@ -2266,7 +2266,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | Find example lines for a known message. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | SRE / on-call, Search / investigation |
-| Source | S4 (also covers T1-13, QB3); Changed: row_id removed. |
+| Source | S4 (also covers T1-13, QB3); Changed: row_id removed. Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.01%-0.1% |
@@ -2301,7 +2301,7 @@ ClickHouse SQL:
 SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 **Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): phrase=`q3686h3kr mzm29hsvw`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
@@ -2322,7 +2322,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
 FROM otel_logs
 WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasPhrase(lower(Body), lower('q3686h3kr mzm29hsvw'))
-ORDER BY Timestamp DESC LIMIT 100
+ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC LIMIT 100
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are returned.

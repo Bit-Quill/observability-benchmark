@@ -83,7 +83,7 @@ def test_q32_orders_by_a_tuple_ending_in_timestamp_desc():
     def bucket(x):
         return x.replace(minute=x.minute - x.minute % 5, second=0, microsecond=0)
     assert sorted(ts, key=lambda x: (bucket(x), x), reverse=True) == sorted(ts, reverse=True)
-    assert "Q28" in cat.queries and "toStartOfFiveMinutes" not in cat.get("Q28").text("cs", "chsql")   # unchanged
+    assert "toStartOfFiveMinutes" in cat.get("Q28").text("cs", "chsql")   # D-346: Q28 takes the tuple too
 
 
 def test_the_answer_check_helpers_take_the_tuple_order():
@@ -240,7 +240,8 @@ def test_a_comparison_of_campaigns_that_sent_different_texts_leaves_them_out_of_
         assert rows[q]["per_run"] == {x["id"]: x for x in base["queries"]}[q]["per_run"]   # its numbers still shown
         assert any(w.startswith("%s left out of the common set: ClickHouse text differs (D-293)" % q) for w in t["warnings"])
     assert t["runs"][0]["common"]["n"] == base["common"]["n"] - 2           # every score over the smaller set
-    assert C.ch_text_forms({}) == {"Q30": ["D-293"], "Q32": ["D-293"]}      # a report built before D-293
+    assert C.ch_text_forms({}) == dict({"Q30": ["D-293"], "Q32": ["D-293"]},     # a report built before D-293
+                                       **{q: ["D-346"] for q in ("Q2", "Q4", "Q6", "Q27", "Q28")})
     # a campaign that sent both texts is marked even against itself
     assert "Q30" in C.ch_text_differs([dict(a, ch_text_forms={"Q30": ["D-293", "current"]})], ["A"])
 

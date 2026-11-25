@@ -176,9 +176,12 @@ The unified set changes some source texts and notes how each query is run. The n
 |---|---|---|
 | Q1 | T1-06 | Changed: mapped to the benchmark schema; endTime >= a fixed time became a 10-minute window on timestamp (the benchmark spans store start time and duration, not end time). |
 | Q2 | S5 | Changed: row_id removed. |
+| Q2 | S5 | Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | Q4 | S6 | Changed: row_id removed and head 100 added. |
+| Q4 | S6 | Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) (was Timestamp, the same order). Runs before the change sent the earlier form. |
 | Q5 | A4 | Changed: row_id removed. |
 | Q6 | T1-19 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q6 | T1-19 | Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | Q9 | T1-05 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; trace_id added as a second sort key, because many traces share the largest span count (at tier S, 1,545 traces have 169 spans), so without it the top 20 is not one fixed answer. |
 | Q12 | L1 | Covers QA7 except its timechart command, which no query in the set uses. |
 | Q17 | L12 | Covers QA10 except its table command, which no query in the set uses. |
@@ -186,7 +189,9 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q25 | QA11 | Changed (D-292): OpenSearch PPL refuses match_phrase(body, ...) inside eval/IF (HTTP 400), so the error test is LIKE(LOWER(body), '%"level":"error"%'), the case-insensitive substring test the ClickHouse text already made with positionCaseInsensitive; both engines also count the substring "log_level":"error" (in the LIKE pattern `log\_level`, the _ escaped so LIKE matches it literally), because the generated JSON error bodies carry the level under the key LOG_LEVEL and no generated body has "level":"error" in any case, so the source test counted 0 errors in every namespace. Runs before the change sent the source form and did not time it. |
 | Q26 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
 | Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
+| Q27 | T1-15 | Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | Q28 | S4 | Changed: row_id removed. |
+| Q28 | S4 | Changed (D-346): the ClickHouse order is (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order), ClickStack's default search order for this sort key. Runs before the change sent the earlier form. |
 | Q30 | L6 | Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
 | Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. Changed (D-293): the ClickHouse predicate is Body ILIKE '%${frag}%' (was lower(Body) LIKE lower('%${frag}%'), the text-index form of D-88) and the order (toStartOfFiveMinutes(Timestamp), Timestamp) DESC (was Timestamp DESC, the same order); the same rows for the ASCII pool fragments. Runs before the change sent the earlier form. |
 | Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |

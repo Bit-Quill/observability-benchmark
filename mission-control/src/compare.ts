@@ -855,16 +855,29 @@ function catDoc(docs: Doc[]): [Doc, string | null] {
   return [{ categories: {}, titles: {}, labels: {}, order: [] }, null];
 }
 
-// D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
-export const CH_TEXT_QUERIES = ["Q30", "Q32"];
-const CH_FORM_LABEL: Record<string, string> = { "D-293": "the text before D-293 (lower(Body) LIKE)", current: "the D-293 text (Body ILIKE)" };
+// D-293, D-346: the queries whose ClickHouse text changed while both texts were timed (the decision of each), and the
+// label of each form (obench.report.compare.CH_TEXT_DECISION, CH_FORM_LABEL)
+const CH_TEXT_DECISION: Record<string, string> = {
+  Q30: "D-293", Q32: "D-293", Q2: "D-346", Q4: "D-346", Q6: "D-346", Q27: "D-346", Q28: "D-346",
+};
+export const CH_TEXT_QUERIES = Object.keys(CH_TEXT_DECISION);
+const CH_FORM_LABEL: Record<string, Record<string, string>> = {
+  "D-293": { "D-293": "the text before D-293 (lower(Body) LIKE)", current: "the D-293 text (Body ILIKE)" },
+  "D-346": { "D-346": "the text before D-346 (ORDER BY Timestamp)", current: "the D-346 text (the sort key's order)" },
+};
 
-// {qid: forms} of the ClickHouse texts of Q30 and Q32 a campaign's runs sent (campaign-report.json ch_text_forms); a
-// report without the field was built before D-293, so its runs sent the earlier form
+// {qid: forms} of the ClickHouse texts of CH_TEXT_QUERIES a campaign's runs sent (campaign-report.json
+// ch_text_forms); a report built before a revision (not in its ch_text_decisions; a report without that field covers
+// D-293 only, one without ch_text_forms none) is read as runs that sent the revision's earlier form
 export function chTextForms(doc: Doc): Record<string, string[]> {
   const f = doc.ch_text_forms;
-  if (f && typeof f === "object" && !Array.isArray(f)) return Object.fromEntries(Object.entries(f).map(([q, v]) => [q, [...((v as string[]) || [])]]));
-  return Object.fromEntries(CH_TEXT_QUERIES.map((q) => [q, ["D-293"]]));
+  const isMap = !!f && typeof f === "object" && !Array.isArray(f);
+  const out: Record<string, string[]> = isMap
+    ? Object.fromEntries(Object.entries(f).map(([q, v]) => [q, [...((v as string[]) || [])]]))
+    : {};
+  const covered = new Set<string>((doc.ch_text_decisions as string[] | undefined) || (isMap ? ["D-293"] : []));
+  for (const [q, dec] of Object.entries(CH_TEXT_DECISION)) if (!covered.has(dec)) out[q] = [dec];
+  return out;
 }
 
 // {qid: reason} of the queries whose campaigns sent different ClickHouse texts (or one campaign both): out of the
@@ -872,11 +885,12 @@ export function chTextForms(doc: Doc): Record<string, string[]> {
 export function chTextDiffers(docs: Doc[], names: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const q of CH_TEXT_QUERIES) {
+    const dec = CH_TEXT_DECISION[q];
     const fs = docs.map((d) => chTextForms(d)[q] || []);
     const known = new Set(fs.filter((f) => f.length).map((f) => JSON.stringify(f)));
     if (known.size > 1 || fs.some((f) => f.length > 1)) {
-      out[q] = "ClickHouse text differs (D-293): " + names.map((n, i) => [n, fs[i]] as [string, string[]]).filter(([, f]) => f.length)
-        .map(([n, f]) => `${n} sent ${f.map((x) => CH_FORM_LABEL[x] || x).join(" and ")}`).join("; ");
+      out[q] = `ClickHouse text differs (${dec}): ` + names.map((n, i) => [n, fs[i]] as [string, string[]]).filter(([, f]) => f.length)
+        .map(([n, f]) => `${n} sent ${f.map((x) => CH_FORM_LABEL[dec][x] || x).join(" and ")}`).join("; ");
     }
   }
   return out;
@@ -888,7 +902,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
     const s = new Set<string>(ownSet(d));
     common = common === null ? [...s] : (common as string[]).filter((x: string) => s.has(x));
   }
-  const differs = chTextDiffers(docs, names);     // D-293: not compared like for like, out of the common set
+  const differs = chTextDiffers(docs, names);     // D-293, D-346: not compared like for like, out of the common set
   const cm = [...new Set<string>(common || [])].filter((x) => !(x in differs)).sort(qkeyCmp);
   const runs = docs.map((d, i) => campaignEntry(d, names[i], cm));
   runLabels(runs).forEach(([lg, sh], i) => Object.assign(runs[i], { label: lg, short: sh, colour: i % SHAPES.length, shape: SHAPES[i % SHAPES.length] }));
