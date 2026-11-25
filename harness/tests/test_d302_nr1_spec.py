@@ -100,8 +100,7 @@ def test_the_spec():
         assert RUN_RX.match(rid.split("-")[0]) and len(rid) <= 36
         imp = "-imp-" in j.id
         assert bool(j.params.get("os_cache_convert")) == ("-cur-" in j.id)
-        assert (j.params.get("os_logs_layout") == {"layout": "daily", "name": "obench-logs-d1",
-                                                   "pre_filter_shard_size": 1}) == imp
+        assert (j.params.get("os_logs_layout") == {"layout": "daily", "name": "obench-logs-d1"}) == imp
         assert (j.params.get("os_spans_layout") == {"layout": "improved", "name": "obench-spans-i1"}) == imp
         if "-cur-" in j.id:
             assert j.params["data_from"] == o["params"]["data_from"]
@@ -114,7 +113,7 @@ def test_the_spec():
     assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
     assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
     assert "D-302" in txt and "campaign-add.sh" in txt and "--stack SB=" in txt and "--stack MB=" in txt
-    for dec in ("D-313", "D-315", "D-316", "D-320", "D-321", "D-322", "D-323", "D-325"):
+    for dec in ("D-313", "D-315", "D-320", "D-321", "D-322", "D-323", "D-325", "D-345"):
         assert dec in txt, dec
 
 
@@ -147,7 +146,7 @@ def test_every_job_writes_its_layout_into_the_run_env():
              "os_spans_layout": dict(j.params.get("os_spans_layout") or {"layout": "current"})}
         assert oslayout.of(x) == ("daily" if "-imp-" in j.id else "single")
         assert osspans.of(x) == ("improved" if "-imp-" in j.id else "current")
-        assert oslayout.prefilter(x) == (1 if "-imp-" in j.id else None)
+        oslayout.check(x)            # D-345: no pre_filter_shard_size, the domain's value is read
 
 
 def _env_of(job):
