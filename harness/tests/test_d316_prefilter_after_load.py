@@ -90,3 +90,10 @@ def test_both_views_say_what_the_setting_does(tmp_path):
         assert "requested 1, in effect 128 (engine default; the domain refused the setting, HTTP 401)" in h
         assert "was not measured" in h and "docs.opensearch.org/latest/api-reference/search-apis/search/" in h
         assert "not a documented fact" in h
+
+
+def test_a_record_from_before_d316_names_its_source():
+    """A run recorded before D-316 has no `source`: the text takes it from the record's read-back."""
+    old = {"layout": "single", "requested": None, "status": "default", "effective": "128",
+           "read": {"readable": True, "persistent": None, "transient": None, "default": "128"}}
+    assert oslayout.prefilter_text(old) == "%s was 128 (engine default) for every unit." % P
