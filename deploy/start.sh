@@ -1,10 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Start a stopped deployment again: its controller, then the listed stacks (see deploy/oneclick.py for the steps).
-#   deploy/start.sh --campaign-id ID [--state DIR] [--stacks RUN,...] [--profile P] [--region R]
+#   deploy/start.sh --campaign-id ID [--state DIR] [--stacks RUN,...|all] [--profile P] [--region R]
 # The controller is found by its Name tag and keeps its Elastic IP. Each listed stack is started on the controller
 # with `obench env start` (hosts running with status checks ok, new addresses in env.json, known_hosts refreshed);
-# stacks not listed stay as they are. A rerun continues from what is running.
+# stacks not listed stay as they are. --stacks all: every stack with an env.json in the controller's stacks/ that is
+# not torn down, those an added campaign deployed included (D-341). A rerun continues from what is running.
 # Needs: aws CLI v2, python3 (3.9+), ssh, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
