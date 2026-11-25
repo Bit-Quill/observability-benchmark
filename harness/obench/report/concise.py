@@ -590,7 +590,14 @@ def systems_html(doc: dict) -> str:
     return (head + '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % r for r in rows)
             + osident.html(sysd.get("os_identity") or {}, "<h3>Identity</h3>")           # D-188
             + clustersettings.html(_cs_recs(doc), concise=True)                           # D-271
-            + shardplacement.concise_html(_sp_recs(doc)))                                 # D-274
+            + shardplacement.concise_html(_sp_recs(doc))                                  # D-274
+            + _caches_html(sysd))                                                         # D-317
+
+
+def _caches_html(sysd: dict) -> str:
+    from .caches import html as chtml
+    body = chtml(sysd.get("caches") or {}, concise=True)
+    return ("<h3>Caches</h3>" + body) if body else ""
 
 
 def _sp_recs(doc: dict) -> dict:
