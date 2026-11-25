@@ -1724,12 +1724,13 @@ class Engine:
             from .. import caches, oslayout, osspans
             oslayout.of(extra)
             oslayout.logs_name(extra)
-            # D-320, D-321, D-322: the spans layout, the OS-OPT cache policy and the in-place cache conversion of reused
-            # indices of the job, written on every round job (env-run.json is merged; a job without them gets the
-            # defaults: current spans, engine-default caches, no conversion)
+            # D-320, D-321, D-322, D-323: the spans layout, the OS-OPT cache policy, the in-place cache conversion of
+            # reused indices and the ClickHouse query settings of the job, written on every round job (env-run.json is
+            # merged; a job without them gets the defaults: current spans, engine-default caches, no settings)
             extra["os_spans_layout"] = dict(job.params.get("os_spans_layout") or {"layout": "current"})
             extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
             extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
+            extra["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
             osspans.of(extra)
             caches.policy(extra)
             rec_extra = None
