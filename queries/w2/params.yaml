@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Parameters of the W2 query catalog (queries/w2/queries.yaml; data: generator/obgen/w2.py, D-305). The harness renders
+# ${name} placeholders from these rules (obench.render), as for the W1 catalog.
+schema: obench-catalog-params/1
+# The query window, not the data: the W2 data covers 2026-01-01T00:00:00Z .. 2026-01-08T00:00:00Z, and the window of
+# every W2 query, [dataset_end - 9d, dataset_end - s) with s the D-94 shift of the execution (1 .. 43,200 s), always
+# contains all of it, so each query reads the whole data range (W2 measures index structures, not time pruning) and
+# still never repeats a text on a load.
+dataset_end: "2026-01-09T00:00:00Z"
+dataset_days: 9d
+timestamp_format: "YYYY-MM-DD hh:mm:ss"
+targets:
+  os_w2: "obench-w2-<load>"            # the OS-OPT W2 index of the load (obench.w2schema.os_index)
+  clickhouse_database: "obench_<load>_w2"  # the W2 database: w2_logs (Distributed) and w2_logs_local
+windows:
+  all: {length: 9d, offsets: [0d], shift_max_s: 43200}
+pools:
+  # pools.json is written by obgen w2-generate beside the data; every element carries its row count, so no literal
+  # set is empty. `parts`: the element is "a|b"; the query reads the parts as the named literals.
+  trace_id:        {source: pools.json#trace_ids,       size: 64, note: "trace ids of 4 rows each"}
+  span_id:         {source: pools.json#span_ids,        size: 64, note: "span ids of 1 row each"}
+  rare:            {source: pools.json#rare_tokens,     size: 64, note: "planted message tokens of about 20 rows each (5 at XS)"}
+  common:          {source: pools.json#common_tokens,   note: "message tokens of a large share of the rows"}
+  pod:             {source: pools.json#pods,            size: 64, note: "the pods with the most rows (stateful pods live through the whole range)"}
+  container_trace: {source: pools.json#container_trace, size: 64, parts: [ct_container, ct_trace],
+                    note: "the container of a trace's first row and the trace id"}
+  container_rare:  {source: pools.json#container_rare,  size: 64, parts: [cr_container, cr_rare],
+                    note: "a container and a rare token that occur on one row at least"}
+  common_rare:     {source: pools.json#common_rare,     size: 64, parts: [pair_common, pair_rare],
+                    note: "a common token and a rare token of the same line (the lines that hold a rare token also hold request, info and for)"}
+rotation:
+  rule: "iteration i of query q uses pool element (h(q, round) + i) mod size for each param (as for W1)"
+  same_sequence_both_engines: true
+unique_texts:
+  blocks:
+    TC-VAL-01: 8
+    TC-VAL-02: 16
+    TC-CAL-01: 304
+    TC-SER-02: 2
+    TC-SER-01: 32
+    TC-AA-01:pass1: 32
+    TC-AA-01:pass2: 32
+    TC-SER-03: 4
+    TC-SER-04: 32
+    TC-SER-05: 32
+    TC-WIN-01: 16
+    TC-CAP-01: 4
