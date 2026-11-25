@@ -720,10 +720,21 @@ def appendix_b(qs, params, pools_doc, mem, ans):
 
 # ------------------------------------------------------------------------------------------------- Appendix C
 CHECKS = {
-    "storage_os": "GET /_cat/indices/{index}?format=json&bytes=b",
-    "storage_ch": "SELECT sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes),\n"
-                  "        sum(data_uncompressed_bytes), count() FROM clusterAllReplicas(obench, system.parts)\n"
-                  "        WHERE database = '{db}' AND table = '{t}_local' AND active",
+    "storage_os": "GET /_cat/indices/{index}?format=json&bytes=b&expand_wildcards=all&h=index,health,status,pri,rep,"
+                  "docs.count,docs.deleted,store.size,pri.store.size,creation.date.string",
+    "storage_os_more": ["GET /{index}/_stats/store,docs,merge,segments",
+                        "GET /_cat/segments/{index}?format=json&bytes=b&h=index,shard,prirep,segment,size",
+                        "GET /_cat/allocation?format=json&bytes=b&h=shards,disk.indices,node",
+                        "GET /_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,store.size"],
+    "storage_ch": "-- on every node, by host\n"
+                  "SELECT count(), sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes), sum(data_uncompressed_bytes),\n"
+                  "       sum(secondary_indices_compressed_bytes), sum(secondary_indices_uncompressed_bytes),\n"
+                  "       sum(marks_bytes), sum(primary_key_bytes_in_memory)\n"
+                  "FROM system.parts WHERE database = '{db}' AND table = '{t}_local' AND active;\n"
+                  "SELECT total_rows, total_bytes FROM system.tables WHERE database = '{db}' AND name = '{t}_local';\n"
+                  "-- once\n"
+                  "SELECT count() FROM {db}.{t};\n"
+                  "SELECT shard_num, replica_num, host_name FROM system.clusters WHERE cluster = 'obench'",
     "health_os": "GET /_cluster/health?timeout=5s",
     "health_ch": "SELECT (SELECT count() FROM system.merges), (SELECT count() FROM system.mutations WHERE NOT is_done), "
                  "uptime()",
@@ -874,10 +885,24 @@ TYPE_TEXT = {
         "item errors; per client a 5 s CPU sample. Scored rate: logs + spans rows over the time until both "
         "finished. Gate: G-03 (row check below) on every target."],
     "storage": lambda t, p, rows: [
-        "After the load has settled, per target: OS-OPT %s (`store.size`, `pri.store.size`; one number per index) "
-        "and a PPL row count; ClickHouse (the ClickStack database):" % code(CHECKS["storage_os"].format(index="<index>")),
+        "Read-only, once every target has settled (the TC-ING-01 settle reading, polled until two readings 5 s apart "
+        "show no merge and the same segment or active part count, or the G-04 settle limit, recorded per target), all "
+        "sizes in exact bytes. OS-OPT, per index: %s, then %s, and the PPL row count `source=<index> | stats count()`; "
+        "the domain once: %s (disk.indices per data node and their sum, against the store of every index on the "
+        "domain, hidden ones included and listed) and the latest CloudWatch `RemoteStorageUsedSpace` datapoint "
+        "(domain-level, best effort, in no ratio). ClickHouse (the ClickStack database), per target:" % (
+            code(CHECKS["storage_os"].format(index="<index>")),
+            ", ".join(code(x.format(index="<index>")) for x in CHECKS["storage_os_more"][:2]),
+            ", ".join(code(x) for x in CHECKS["storage_os_more"][2:])),
         fence(CHECKS["storage_ch"].format(db=CS_DB, t="otel_logs | otel_traces"), "sql"),
-        "plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over the load (OS-OPT)."],
+        "Dataset: the Parquet bytes and rows per signal from the manifest and the summed size of the local files the "
+        "loader reads. Derived: bytes per row on each system and in Parquet, OS-OPT / ClickHouse on disk, each system "
+        "/ Parquet, ClickHouse uncompressed / compressed column data, the secondary-index share of the ClickHouse disk "
+        "bytes. Cross-checks, each recorded with both values: rows equal the manifest; `_cat/indices` store equals "
+        "`_stats` total store; the allocation sum equals the store of every index within 16 MiB; per ClickHouse node "
+        "`system.parts` bytes equal `system.tables` total_bytes; the local Parquet files equal the manifest. The unit "
+        "fails when a size cannot be read or a row count differs from the manifest. The raw JSON size is not measured "
+        "(no exact source)."],
     "validate": lambda t, p, rows: [
         "Joint unit, every system. For every query and literal sets 0..%d of the round (`val` purpose): the "
         "rendered PPL to OS-OPT once, the ClickStack text, then, by rule, the exact reference, the row-count and "
@@ -966,8 +991,9 @@ TYPE_TEXT = {
     "window": lambda t, p, rows: [
         "Per query and window %s: %s warm-up and %s hot executions with rotated offsets of that window, each on a "
         "window of its own (D-94; texts on 15-minute windows change only in their time literals); a cell whose warm-up answer "
-        "reaches the result cap is skipped. Timeout "
-        "%s s." % (p.get("windows"), p.get("warmup"), p.get("iters"), p.get("timeout_s"))],
+        "reaches the result cap (the OS-OPT size limit, on both systems) is skipped. Timeout "
+        "%s s; every failed execution is recorded in its cell, and a cell with a failed timed execution forms no "
+        "ratio." % (p.get("windows"), p.get("warmup"), p.get("iters"), p.get("timeout_s"))],
     "isolation": lambda t, p, rows: [
         "Mix %s open-loop at %s of the lower TC-CON-01 knee, %s s warm-up + %s s measured, with %s closed-loop heavy "
         "streams; a heavy stream runs %s on %s windows back to back (timeout %s s), each execution on a window of its "

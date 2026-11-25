@@ -616,10 +616,13 @@ class Report:
                                  fmt(v.get("time_to_queryable_s")), fmt(v.get("time_to_settled_s")), v.get("errors"),
                                  v.get("rejected"), status_span("pass" if (res.get("identity") or {}).get(t) else "fail")])
         self.data["ingest"] = scored_rates
-        st_rows = []
+        st_rows, st_units = [], []
         for r in m.rounds("TC-STO-01"):
             for s in SYS:
-                for t, v in ((m.result("TC-STO-01", s, r) or {}).get("targets") or {}).items():
+                res = m.result("TC-STO-01", s, r) or {}
+                if res.get("checks") is not None:      # the TC-STO-01 record of obench.loaders.sizes
+                    st_units.append({"system": s, "round": r, "result": res, "status": res.get("status")})
+                for t, v in (res.get("targets") or {}).items():
                     st_rows.append([NAME[s], r, t, v.get("bytes"), fmt(v.get("bytes_per_row")),
                                     fmt(v.get("ratio_vs_parquet"), 2), fmt(v.get("ratio_vs_raw_json"), 2)])
         if rows or st_rows:
@@ -628,8 +631,17 @@ class Report:
             self.add("ingest", "Ingest (TC-ING-01) and storage (TC-STO-01)", lab + hbars(bars, "rows/s")
                      + table(["system", "round", "target", "rows", "rows/s", "MB/s", "queryable s", "settled s",
                               "errors", "429", "G-03"], rows)
-                     + "<h3>Storage</h3>" + table(["system", "round", "target", "bytes", "bytes/row", "vs Parquet",
-                                                   "vs OTLP JSON"], st_rows))
+                     + "<h3>Storage</h3>" + self._storage(st_units, st_rows))
+
+    def _storage(self, st_units, st_rows) -> str:
+        """TC-STO-01: the storage table of report.storage for a record with its cross-checks; an earlier record
+        keeps its own table."""
+        if st_units:
+            from . import storage as sto
+            sm = sto.summarize(st_units)
+            self.data["storage"] = sm
+            return sto.html(sm, table)
+        return table(["system", "round", "target", "bytes", "bytes/row", "vs Parquet", "vs OTLP JSON"], st_rows)
 
     def fresh_mix(self):
         m = self.m

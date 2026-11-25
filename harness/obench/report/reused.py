@@ -16,6 +16,8 @@ import re
 from html import escape
 
 LOAD_UNIT = re.compile(r"^r\d+-(?:TC-ING-01|LOAD)-")
+STO_UNIT = re.compile(r"^r\d+-TC-STO-01-")
+SER_UNIT = re.compile(r"^r\d+-TC-SER-01-")
 
 
 def _rj(p):
@@ -37,6 +39,10 @@ def of_run(path: str, env: dict | None = None) -> dict | None:
     dc = _rj(os.path.join(path, "data-check.json")) or {}
     last = (dc.get("checks") or [None])[-1]
     out = {"data_check": None, "data_from": ((env or {}).get("campaign") or {}).get("data_from")}
+    if any(STO_UNIT.match(n) for n in names):       # D-295: storage is measured on the reused data
+        out["storage"] = True
+    if not any(SER_UNIT.match(n) for n in names):
+        out["no_serial"] = True
     if last:
         rows = []
         for r, rec in sorted((last.get("rounds") or {}).items()):
@@ -65,8 +71,13 @@ def scope(runs: list) -> dict | None:
         d = _df(r["reused_data"].get("data_from"))
         if d and d not in src:
             src.append(d)
-    return {"runs": [r.get("run_id") for r in rr], "all_rounds": len(rr) == len(runs), "data_from": src,
-            "data_check": {r.get("run_id"): (r["reused_data"].get("data_check") or {}).get("ok") for r in rr}}
+    out = {"runs": [r.get("run_id") for r in rr], "all_rounds": len(rr) == len(runs), "data_from": src,
+           "data_check": {r.get("run_id"): (r["reused_data"].get("data_check") or {}).get("ok") for r in rr}}
+    if all(r["reused_data"].get("storage") for r in rr):
+        out["storage"] = True
+    if all(r["reused_data"].get("no_serial") for r in rr):
+        out["no_serial"] = True
+    return out
 
 
 def _name(d: dict) -> str:
@@ -85,8 +96,9 @@ def html(sc: dict | None) -> str:
     many = len(sc["runs"]) > 1
     subj = ("These rounds" if many else "This round") if sc.get("all_rounds") else \
         ("Rounds %s" if many else "Round %s") % escape(", ".join(sc["runs"]))
-    txt = ("<b>Latency rerun on loaded data (D-294).</b> %s did not load the data again: %s the indexes and "
-           "tables that %s loaded on the same stack. " % (subj, "each read" if many else "it read", escape(who)))
+    txt = ("<b>%s on loaded data (D-294).</b> %s did not load the data again: %s the indexes and "
+           "tables that %s loaded on the same stack. " % ("Tests" if sc.get("no_serial") else "Latency rerun", subj,
+                                                          "each read" if many else "it read", escape(who)))
     if checked:
         txt += ("Before its first unit, the data check proved that they hold exactly the tier's dataset (row "
                 "counts per service, day and severity or status code, and the row check's totals) and that the "
@@ -95,8 +107,15 @@ def html(sc: dict | None) -> str:
     if unchecked:
         txt += "No passed data check is recorded for %s. " % escape(", ".join(unchecked))
     camps = [d["campaign"] or d["job"] for d in src]
-    txt += ("The latency, answer-check and floor results on this page are the tier's, over every query the rounds "
-            "scored. Ingest and storage are not part of this campaign: %s." % (
-                ("they are reported by %s (the load these rounds read)" % escape(", ".join(camps))) if camps else
-                "they are reported by the run that loaded the data"))
+    by = ("%s (the load these rounds read)" % escape(", ".join(camps))) if camps else "the run that loaded the data"
+    if sc.get("no_serial"):              # D-295: a run of other tests on the loaded data (no serial latency pass)
+        txt += "The results on this page are measured on that data. "
+    else:
+        txt += ("The latency, answer-check and floor results on this page are the tier's, over every query the "
+                "rounds scored. ")
+    if sc.get("storage"):
+        txt += ("Ingest is not part of this campaign: it is reported by %s. Storage is measured on this data "
+                "(TC-STO-01, after every target settled)." % by)
+    else:
+        txt += "Ingest and storage are not part of this campaign: they are reported by %s." % by
     return '<div class="callout" role="note" id="rerun-scope"><p>%s</p></div>' % txt

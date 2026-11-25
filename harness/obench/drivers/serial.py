@@ -154,40 +154,57 @@ def run_cold(ctx) -> dict:
 
 
 def run_window(ctx) -> dict:
+    """TC-WIN-01: each query at each window, `warmup` + `iters` executions per cell, each on a window of its own
+    (D-94). A cell is skipped when a warm-up answer reaches the result cap, the OS-OPT size limit on both systems
+    (the cap of the answers OS-OPT can return; a lower cap on one system would skip a cell there only). Every failed
+    execution (time-out, refusal, engine error) is recorded in its cell (`failed`); a cell with a failed timed
+    execution is incomplete (`complete` false): its median covers only the executions that succeeded, and no ratio
+    is formed from it."""
     p = ctx.params
     be, rc = ctx.backend(), ctx.rctx()
-    cap = int(ctx.env.get("os_size_limit", 10000)) if ctx.system == "os" else 1000
+    cap = int(ctx.env.get("os_size_limit", 10000))
     tmo = float(p.get("timeout_s", 60))
+    wins = list(p.get("windows") or ["15m", "1h", "6h", "24h", "7d"])
+    nw, ni = int(p.get("warmup", 3)), int(p.get("iters", 10))
     out = {}
     for qid in ctx.step.queries:
         q = ctx.cat.get(qid)
         out[qid] = {}
-        for w in p.get("windows") or ["15m", "1h", "6h", "24h", "7d"]:
-            cell = {"warmup": [], "hot": []}
+        for w in wins:
+            cell = {"warmup": [], "hot": [], "failed": []}
             skip = None
             ub = ublock(ctx)
-            nw = int(p.get("warmup", 3))
             for i in range(nw):
                 r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=w, block=ub), "warmup",
                                 i, tmo, step=w)
                 cell["warmup"].append(r.latency_ms if r.ok else None)
+                if not r.ok:
+                    cell["failed"].append({"phase": "warmup", "i": i, "status": r.status,
+                                           "error": str(r.error or "")[:300]})
                 if r.ok and r.n_rows >= cap:
                     skip = "answer reaches the result cap (%d rows)" % r.n_rows
                     break
             if not skip:
-                for i in range(int(p.get("iters", 10))):
+                for i in range(ni):
                     r = execute_one(ctx, be, q, render.literals(q, ctx.round, (nw + i) if ub else 100 + i, "hot", rc,
                                                                 window=w, block=ub), "hot", 100 + i, tmo, step=w)
                     if r.ok:
                         cell["hot"].append(r.latency_ms)
+                    else:
+                        cell["failed"].append({"phase": "hot", "i": i, "status": r.status,
+                                               "error": str(r.error or "")[:300]})
             cell["skipped"] = skip
+            cell["timeouts"] = sum(1 for f in cell["failed"] if f["status"] == "timeout")
+            cell["complete"] = not skip and len(cell["hot"]) == ni
             cell["summary"] = stats.summary(cell["hot"])
             out[qid][w] = cell
-        base = (out[qid].get((p.get("windows") or ["15m"])[0]) or {}).get("summary", {}).get("median")
+        base = out[qid].get(wins[0]) or {}
+        bm = base.get("summary", {}).get("median") if base.get("complete") else None
         for w, cell in out[qid].items():
             m = cell["summary"].get("median")
-            cell["ratio_to_first"] = (m / base) if (m and base) else None
-    return {"status": "ok", "queries": out}
+            cell["ratio_to_first"] = (m / bm) if (m and bm and cell["complete"]) else None
+    return {"status": "ok", "queries": out, "windows": wins, "warmup": nw, "iters": ni, "timeout_s": tmo,
+            "result_cap": cap}
 
 
 def run_limits(ctx) -> dict:

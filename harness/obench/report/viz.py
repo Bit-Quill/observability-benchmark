@@ -136,7 +136,7 @@ def ingest(js: dict) -> str:
 
 def storage(js: dict) -> str:
     gb, bpr = [], []
-    for key in sorted(js):
+    for key in sorted(k for k in js if "/" in k):        # "summary" is the per-round storage table (report.storage)
         s, t = key.split("/", 1)
         d = js[key].get("rounds") or {}
         for r in _sorted_rounds(d):
