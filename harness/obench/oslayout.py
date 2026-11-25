@@ -282,6 +282,47 @@ def settings_problem(rec: dict) -> str | None:
             "load the logs again: " + "; ".join(parts))[:1500]
 
 
+# ------------------------------------------------------------------ newest-N in the day indices' key order
+# D-303: a PPL top-N on time is answered from the index sort only when the sort's leading key is the query's sort
+# key: on the single index (sort @timestamp first) `sort - @timestamp | head N` reads each shard from its end and
+# stops; on a day index (sort ts_bucket_5m first) the same text sorts every matching row of every shard. In the daily
+# layout the logs texts sort by (ts_bucket_5m, @timestamp) in the same direction instead, which is the same order
+# (the bucket is @timestamp rounded down, so it never decreases as @timestamp grows) and the same rows, as the
+# ClickHouse texts order by (toStartOfFiveMinutes(Timestamp), Timestamp) for ClickStack's key (D-293).
+_DROPS = ("stats", "eventstats", "fields", "join", "lookup", "top", "rare", "timechart", "chart", "dedup", "rename",
+          "patterns", "parse", "grok", "spath")
+_SORT = re.compile(r"^sort\s+(-\s*)?(`@timestamp`|@timestamp|(\w+))\s*$")
+
+
+def newest_sort(text: str, logs: str) -> str:
+    """The daily layout's form of a PPL text over `logs`: its first sort, when it orders raw rows by @timestamp (or
+    by a field `eval`'d from it) alone, becomes (ts_bucket_5m, that key) in the same direction. Any other text is
+    returned unchanged."""
+    raw = text.split("|")
+    pipes = [x.strip() for x in raw]
+    m0 = re.match(r"^source\s*=\s*([^\s|]+)\s*$", pipes[0] if pipes else "")
+    if not m0 or m0.group(1) != logs:
+        return text
+    alias = {"`@timestamp`", "@timestamp"}
+    for i, cmd in enumerate(pipes[1:], 1):
+        word = cmd.split(None, 1)[0] if cmd else ""
+        if word == "eval":
+            for a, b in re.findall(r"(\w+)\s*=\s*(`@timestamp`|@timestamp)\s*(?:,|$)", cmd[4:]):
+                alias.add(a)
+            continue
+        if word in _DROPS:
+            return text
+        if word == "sort":
+            m = _SORT.match(cmd)
+            if not m or m.group(2) not in alias:
+                return text
+            d = "- " if m.group(1) else ""
+            lead, tail = raw[i][:len(raw[i]) - len(raw[i].lstrip())], raw[i][len(raw[i].rstrip()):]
+            raw[i] = lead + "sort %sts_bucket_5m, %s%s" % (d, d, m.group(2)) + tail     # the text's own spacing
+            return "|".join(raw)
+    return text
+
+
 # ------------------------------------------------------------------ the mappings behind the alias
 def _leaves(props: dict, path=()) -> dict:
     """{(name, ...): leaf mapping} of a `properties` tree; an object node's own parameters stay out (a key of a

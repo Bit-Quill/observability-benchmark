@@ -336,3 +336,43 @@ def test_align_puts_every_field_into_every_index_behind_the_alias():
                        {("resource", "attributes"): {"type": "object", "disable_objects": True}})
     assert t == {"resource": {"properties": {"attributes": {"type": "object", "disable_objects": True, "properties": {
         "cloud.region": {"type": "keyword"}}}}}}
+
+
+def test_newest_n_texts_take_the_day_indices_sort():
+    """D-303: on the daily layout a top-N on time sorts by (ts_bucket_5m, the time key) in the same direction; every
+    other text, and every text of the single layout and of the spans, is unchanged."""
+    lg = "obench-logs-d1"
+    w = "where `@timestamp` >= 'a' and `@timestamp` < 'b'"
+    assert oslayout.newest_sort("source=%s | %s | sort - `@timestamp` | head 1000" % (lg, w), lg) == \
+        "source=%s | %s | sort - ts_bucket_5m, - `@timestamp` | head 1000" % (lg, w)
+    assert oslayout.newest_sort("source=%s | %s | sort `@timestamp` | head 100 | fields body" % (lg, w), lg) == \
+        "source=%s | %s | sort ts_bucket_5m, `@timestamp` | head 100 | fields body" % (lg, w)
+    q32 = "source=%s | where ilike(body, '%%x%%') | eval ts = `@timestamp` | sort - ts | head 100 | fields ts" % lg
+    assert oslayout.newest_sort(q32, lg) == ("source=%s | where ilike(body, '%%x%%') | eval ts = `@timestamp` | "
+                                             "sort - ts_bucket_5m, - ts | head 100 | fields ts" % lg)
+    for t in ("source=%s | stats count() by service_name | sort - `@timestamp`" % lg,          # after stats
+              "source=%s | sort - n | head 5" % lg,                                           # another key
+              "source=%s | sort - `@timestamp`, service_name | head 5" % lg,                  # two keys
+              "source=obench-spans-r1 | sort - timestamp | head 5",                           # not the logs
+              "source=obench-logs-r1 | sort - `@timestamp` | head 5"):                        # the single index
+        assert oslayout.newest_sort(t, lg) == t
+    from obench import catalog, render
+    from obench.context import render_context
+    from obench.backends import fake
+    cat = catalog.load()
+    env = dict(fake.fake_env(), **ENV)
+    rc_d = render_context(env, type("P", (), {"tier": "S"})(), cat, 1)
+    rc_s = render_context(fake.fake_env(), type("P", (), {"tier": "S"})(), cat, 1)
+    changed = []
+    for q in cat.queries.values() if isinstance(cat.queries, dict) else cat.queries:
+        if not q.text("os", "ppl"):
+            continue
+        a = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_d))
+        b = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_s))
+        if a.replace("ts_bucket_5m, - ", "").replace("ts_bucket_5m, ", "").replace(rc_d.targets["os_logs"], "X") != \
+                b.replace(rc_s.targets["os_logs"], "X"):
+            raise AssertionError("%s differs beyond the sort: %s / %s" % (q.id, a, b))
+        if "ts_bucket_5m" in a:
+            changed.append(q.id)
+        assert "ts_bucket_5m" not in render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_s))
+    assert sorted(changed, key=lambda x: int(x[1:])) == ["Q2", "Q4", "Q6", "Q27", "Q28", "Q32"]
