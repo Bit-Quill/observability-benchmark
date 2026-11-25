@@ -79,8 +79,12 @@ def _ser(run_path):
     ser = {q: _med(v) for q, v in (res.get("queries") or {}).items() if isinstance(v, dict)}
     cf = {}
     for q, v in (res.get("catalog_form") or {}).items():
+        sg = v.get("single") or {}
         cf[q] = {"median": _med(v), "n": ((v.get("summary") or {}).get("n")), "errors": v.get("errors"),
-                 "refused": v.get("refused"), "error": v.get("error"), "text": v.get("text")}
+                 "refused": v.get("refused"), "error": v.get("error"), "text": v.get("text"),
+                 "single": {"index": sg.get("index"), "median": _med(sg), "n": (sg.get("summary") or {}).get("n"),
+                            "errors": sg.get("errors"), "refused": sg.get("refused"), "error": sg.get("error"),
+                            "absent": sg.get("absent")}}
     return ser, cf
 
 
@@ -88,70 +92,45 @@ def _ratio(a, b):
     return ("%.2f" % (a / b)) if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b > 0 else "n/a"
 
 
-def catalog_form_html(r: dict, single: dict | None) -> str:
-    """D-315: per query that the daily layout rewrites, its scored (rewritten) median, the unscored catalog-form
-    median on the same layout, and the single layout's median when a single-layout run is in the same report: the
-    layout's effect (catalog form, daily / single) and the rewrite's effect (rewritten / catalog form, both daily)."""
+def _cf_cell(c: dict) -> str:
+    if c.get("absent"):
+        return escape(c["absent"])
+    if c.get("refused"):
+        return "catalog text refused: %s" % escape(str(c["refused"])[:300])
+    return fmt(c.get("median")) + ((" (%s errors: %s)" % (c["errors"], escape(str(c.get("error"))[:200])))
+                                   if c.get("errors") else "")
+
+
+def catalog_form_html(r: dict) -> str:
+    """D-315: per query that the daily layout rewrites: its scored (rewritten) median on the daily layout, and the
+    unscored catalog-form medians on the daily layout and on the single logs index, read in the same unit after the
+    scored pass: the layout's effect (catalog form, daily / single) and the rewrite's effect (rewritten / catalog
+    form, both daily)."""
     cf = r.get("catalog_form") or {}
     if not cf:
         return ""
     ser = r.get("ser") or {}
-    sg = (single or {}).get("ser") or {}
     rows = []
     for q in sorted(cf, key=lambda x: int("".join(c for c in x if c.isdigit()) or 0)):
         c = cf[q]
-        if c.get("refused"):
-            cat_cell = "catalog text refused: %s" % escape(str(c["refused"])[:300])
-            lay, rew = "n/a (catalog text refused)", "n/a (catalog text refused)"
-        else:
-            cat_cell = fmt(c.get("median")) + ((" (%s errors: %s)" % (c["errors"], escape(str(c.get("error"))[:200])))
-                                               if c.get("errors") else "")
-            lay, rew = _ratio(c.get("median"), sg.get(q)), _ratio(ser.get(q), c.get("median"))
-        rows.append([escape(q), fmt(ser.get(q)), cat_cell, fmt(sg.get(q)) if sg else "no single-layout run here",
-                     lay if sg else "n/a", rew])
+        sg = c.get("single") or {}
+        ok_d = not c.get("refused") and c.get("median") is not None
+        ok_s = not sg.get("refused") and not sg.get("absent") and sg.get("median") is not None
+        lay = _ratio(c.get("median"), sg.get("median")) if ok_d and ok_s else (
+            "n/a (catalog text refused on the daily layout)" if c.get("refused") else "n/a")
+        rew = _ratio(ser.get(q), c.get("median")) if ok_d else (
+            "n/a (catalog text refused on the daily layout)" if c.get("refused") else "n/a")
+        rows.append([escape(q), fmt(ser.get(q)), _cf_cell(c), _cf_cell(sg), lay, rew])
     return ('<p class="note"><b>Catalog form, unscored (D-315).</b> The daily layout rewrites these texts (the newest-N '
             'sort, D-303; the attribute filter, D-314). After the scored TC-SER-01 pass the same unit runs each of them '
             'again in its catalog text, with the same procedure (warm-up, then hot executions with literals of their '
-            'own). These readings are never in the headline or a geomean. Layout effect: catalog form on the daily '
-            'layout / the single layout (whose text is the catalog form). Rewrite effect: rewritten / catalog form, '
-            'both on the daily layout. Hot medians in ms.</p>'
+            'own), first on the daily alias, then on the single logs index. These readings are never in the headline '
+            'or a geomean. Layout effect: catalog form, daily / single. Rewrite effect: rewritten (scored) / catalog '
+            'form, both on the daily layout. Hot medians in ms.</p>'
             + '<div style="overflow-x:auto">%s</div>' % table(
-                ["query", "daily, rewritten (scored)", "daily, catalog form (unscored)", "single (scored)",
-                 "layout effect daily/single", "rewrite effect rewritten/catalog"], rows))
-
-
-def _in_effect(run_path) -> list:
-    """D-316: the distinct pre-filter values in effect the timed OS-OPT units read back before they ran (latest
-    attempt of each unit): [{value, source, units}]."""
-    import glob
-    from .envinfo import _latest_attempt
-    seen = {}
-    for u in sorted(glob.glob(os.path.join(run_path, "r*-*-os"))):
-        a = _latest_attempt(u)
-        man = _rj(os.path.join(a, "manifest.json"), {}) if a else {}
-        e = (((man or {}).get("os_query_settings") or {}).get("analytics.query.pre_filter_shard_size") or {}).get(
-            "in_effect")
-        if e and e.get("value") is not None:
-            seen.setdefault((e["value"], e.get("source")), []).append(os.path.basename(u))
-    return [{"value": v, "source": s, "units": us} for (v, s), us in seen.items()]
-
-
-def records(run_paths) -> dict:
-    out = {}
-    for p in run_paths or []:
-        r = run_record(p)
-        if r:
-            out[os.path.basename(p.rstrip("/"))] = r
-    return out
-
-
-def _gb(b):
-    """Decimal GB; a store under 10 MB in kB or bytes, so an empty or nearly empty index does not read 0.00 GB."""
-    if not isinstance(b, (int, float)):
-        return "n/a"
-    if b < 10**4:
-        return "%d B" % b
-    return ("%.1f kB" % (b / 1e3)) if b < 10**7 else "%.2f GB" % (b / 1e9)
+                ["query", "daily, rewritten (scored)", "daily, catalog form (unscored)",
+                 "single index, catalog form (unscored)", "layout effect daily/single", "rewrite effect "
+                 "rewritten/catalog"], rows))
 
 
 def html(recs: dict, concise: bool = False) -> str:
@@ -194,6 +173,5 @@ def html(recs: dict, concise: bool = False) -> str:
                        'the run that loads the logs).</p>')
         from .chexact import html as field_html
         out.append(field_html(concise))                     # D-313: what each system indexes
-        single = next((x for x in recs.values() if x.get("layout") != "daily" and x.get("ser")), None)
-        out.append(catalog_form_html(r, single))
+        out.append(catalog_form_html(r))
     return "".join(out)
