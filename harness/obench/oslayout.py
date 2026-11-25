@@ -83,6 +83,13 @@ NEWEST_TEXT = (
     "sort by ts_bucket_5m first and then by the time, in the same direction (D-303): the same rows in the same order, "
     "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293); the query texts listed "
     "in the catalog are those of the single layout.")
+PIPELINE_TEXT = (
+    "Only the write index runs the ingest pipeline (its index.default_pipeline); the day indices have none. The loader "
+    "always writes to the alias (each action line of a Parquet-built body names the alias; pre-built bodies are posted "
+    "to /<alias>/_bulk), so every row passes through the pipeline; a bulk naming a day index directly would skip it and "
+    "leave ts_bucket_5m and the six attribute arrays empty. The second script writes each attribute value as text "
+    "(Painless toString: a long 200 gives http.response.status_code=200, a boolean gives =true), which is the text "
+    "ClickHouse's string maps hold for the same rows; the S data was checked for long, double and boolean values.")
 SEARCH_TEXT = (
     "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
     "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314): the attribute keywords have "

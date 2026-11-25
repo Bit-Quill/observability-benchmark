@@ -78,6 +78,9 @@ def test_old_runs_render_with_their_own_names(tmp_path):
     new = _run(tmp_path, 6)
     assert new["objects"]["pipeline"] == "obench-logs-d1-daily"
     assert "obench-logs-d1-daily" in logslayout.html({"r": new})
+    for concise in (False, True):                      # the pipeline note in both views
+        h = logslayout.html({"r": new}, concise=concise)
+        assert "Only the write index runs the ingest pipeline" in h and "http.response.status_code=200" in h
 
 
 def test_drop_removes_the_legacy_names_too():
