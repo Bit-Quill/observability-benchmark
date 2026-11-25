@@ -9,9 +9,11 @@
               timestamp alone, the analyzer) and mappings. Indexed: trace_id, span_id, pod (keyword) and message
               (text, analyzer w2_split); every other string a keyword with `index: false`.
 
-Shard key: cityHash64(request_id). The request id is unique per row, so rows spread evenly over the shards and the
-layout is the same on every load (rand() would differ per load); no W2 query filters on it, so the key gives no
-query a shard-pruning advantage. The OS-OPT index routes documents by its own id, also evenly.
+Shard key: cityHash64(timestamp, pod) (D-348). A request id is shared by the lines of one hop and is empty on the
+background lines, so it no longer spreads rows evenly; the nanosecond time and the pod together are close to unique
+per row, so rows spread evenly over the shards and the layout is the same on every load (rand() would differ per
+load); no W2 query filters on both, so the key gives no query a shard-pruning advantage. The OS-OPT index routes
+documents by its own id, also evenly.
 
 The message tokens: ClickHouse `tokens(lower(m), 'splitByNonAlpha')` lowers the ASCII letters (lower() changes no
 other character) and splits on every byte that is neither an ASCII letter or digit nor a byte >= 0x80, so a
@@ -31,7 +33,7 @@ CH_FILE = REPO_ROOT + "/schemas/clickhouse/w2/w2_logs.sql"
 OS_FILE = REPO_ROOT + "/schemas/opensearch/w2/obench-w2-index.json"
 LOGS_FILE = REPO_ROOT + "/schemas/opensearch/obench-logs-index.json"
 TABLE = "w2_logs"
-SHARD_KEY = "cityHash64(request_id)"
+SHARD_KEY = "cityHash64(timestamp, pod)"
 INDEXED_OS = ("message", "pod", "span_id", "trace_id")
 OS_TOKEN_SPLIT = r"[\u0000-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u007F]+"
 NAME_RX = re.compile(r"^[a-z][a-z0-9_]*$")
