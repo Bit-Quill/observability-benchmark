@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-325: the Improved layout on stack MB (tier M), which starts empty: plans/p1-nr1-daily-M.yaml with TC-ING-01 also
+# loading both ClickHouse tables (the same schema and data as MA's), so MB's ClickHouse is its own and measures the
+# stack-to-stack spread against MA's ClickHouse.
+schema: obench-plan/1
+extends: p1-nr1-daily-M.yaml
+name: p1-nr1-daily-full-M
+drop_tests: [TC-ING-01, TC-STO-01]
+tests:
+  - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
+     params: {targets: {os: [logs, spans], cs: [logs, spans]}, scored_targets: [logs, spans], exclusive: true}}
+  - {id: TC-STO-01, title: Storage, type: storage, phase: load,
+     params: {targets: {os: [logs, spans], cs: [logs, spans]}}}
