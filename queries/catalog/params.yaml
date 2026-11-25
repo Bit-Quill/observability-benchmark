@@ -75,3 +75,4 @@ unique_texts:
     TC-SCL-01: 32
     TC-SCL-02: 32
     TC-CAP-01: 4
+    TC-SER-01:catalog-form: 32   # D-315: the unscored catalog-form reading of the daily layout (after every other block)

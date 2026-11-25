@@ -441,8 +441,13 @@ class Report:
         if cat is None:
             from .. import catalog
             cat = catalog.default()
+        from ..oslayout import of as layout_of
+        try:
+            lay = layout_of(getattr(self.m, "env", None) or {})
+        except ValueError:
+            lay = None
         for v in vals:
-            for q, why in textcheck.changed(cat, v).items():
+            for q, why in textcheck.changed(cat, v, lay).items():       # D-315: the run's layout form
                 changed.setdefault(q, why)
         # D-250: rounds of this run that ran different forms of a text are not pooled
         # D-293: likewise the ClickHouse texts of Q30 and Q32 (textcheck.entry_forms)

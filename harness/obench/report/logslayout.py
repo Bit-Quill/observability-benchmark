@@ -54,7 +54,63 @@ def run_record(run_path: str) -> dict | None:
                 days.append(row)
         out["day_indices"], out["write_index"] = days, write
         out["loaded_here"] = bool(live)
+    out["ser"], out["catalog_form"] = _ser(run_path)
     return out
+
+
+def _med(rec):
+    m = ((rec or {}).get("summary") or {}).get("median")
+    return round(m, 3) if isinstance(m, (int, float)) else None
+
+
+def _ser(run_path):
+    """D-315: {qid: TC-SER-01 OS-OPT hot median ms} of the run's first round, and its unscored catalog-form reading
+    {qid: {median, n, errors, refused, error, text}} (a daily run; {} otherwise)."""
+    from .envinfo import _unit
+    a = _unit(run_path, "TC-SER-01-os")
+    res = (_rj(os.path.join(a, "result.json"), {}) or {}) if a else {}
+    ser = {q: _med(v) for q, v in (res.get("queries") or {}).items() if isinstance(v, dict)}
+    cf = {}
+    for q, v in (res.get("catalog_form") or {}).items():
+        cf[q] = {"median": _med(v), "n": ((v.get("summary") or {}).get("n")), "errors": v.get("errors"),
+                 "refused": v.get("refused"), "error": v.get("error"), "text": v.get("text")}
+    return ser, cf
+
+
+def _ratio(a, b):
+    return ("%.2f" % (a / b)) if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b > 0 else "n/a"
+
+
+def catalog_form_html(r: dict, single: dict | None) -> str:
+    """D-315: per query that the daily layout rewrites, its scored (rewritten) median, the unscored catalog-form
+    median on the same layout, and the single layout's median when a single-layout run is in the same report: the
+    layout's effect (catalog form, daily / single) and the rewrite's effect (rewritten / catalog form, both daily)."""
+    cf = r.get("catalog_form") or {}
+    if not cf:
+        return ""
+    ser = r.get("ser") or {}
+    sg = (single or {}).get("ser") or {}
+    rows = []
+    for q in sorted(cf, key=lambda x: int("".join(c for c in x if c.isdigit()) or 0)):
+        c = cf[q]
+        if c.get("refused"):
+            cat_cell = "catalog text refused: %s" % escape(str(c["refused"])[:300])
+            lay, rew = "n/a (catalog text refused)", "n/a (catalog text refused)"
+        else:
+            cat_cell = fmt(c.get("median")) + ((" (%s errors: %s)" % (c["errors"], escape(str(c.get("error"))[:200])))
+                                               if c.get("errors") else "")
+            lay, rew = _ratio(c.get("median"), sg.get(q)), _ratio(ser.get(q), c.get("median"))
+        rows.append([escape(q), fmt(ser.get(q)), cat_cell, fmt(sg.get(q)) if sg else "no single-layout run here",
+                     lay if sg else "n/a", rew])
+    return ('<p class="note"><b>Catalog form, unscored (D-315).</b> The daily layout rewrites these texts (the newest-N '
+            'sort, D-303; the attribute filter, D-314). After the scored TC-SER-01 pass the same unit runs each of them '
+            'again in its catalog text, with the same procedure (warm-up, then hot executions with literals of their '
+            'own). These readings are never in the headline or a geomean. Layout effect: catalog form on the daily '
+            'layout / the single layout (whose text is the catalog form). Rewrite effect: rewritten / catalog form, '
+            'both on the daily layout. Hot medians in ms.</p>'
+            + '<div style="overflow-x:auto">%s</div>' % table(
+                ["query", "daily, rewritten (scored)", "daily, catalog form (unscored)", "single (scored)",
+                 "layout effect daily/single", "rewrite effect rewritten/catalog"], rows))
 
 
 def records(run_paths) -> dict:
@@ -112,4 +168,6 @@ def html(recs: dict, concise: bool = False) -> str:
         elif not r.get("loaded_here"):
             out.append('<p class="note">No capture of the day indices in this run (os-indices.json is written by '
                        'the run that loads the logs).</p>')
+        single = next((x for x in recs.values() if x.get("layout") != "daily" and x.get("ser")), None)
+        out.append(catalog_form_html(r, single))
     return "".join(out)

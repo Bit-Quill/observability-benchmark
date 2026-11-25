@@ -23,9 +23,63 @@ def run_serial(ctx) -> dict:
     if p.get("ch_settings"):
         env = dict(env, ch_query_settings={**(env.get("ch_query_settings") or {}), **p["ch_settings"]})
     be = ctx.backend(env=env) if env is not ctx.env else ctx.backend()
-    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=ctx.rctx(), block=ublock(ctx))}
+    rc = ctx.rctx()
+    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=rc, block=ublock(ctx))}
     if p.get("ch_settings"):
         out["ch_settings"] = dict(p["ch_settings"])
+    from .. import oslayout
+    if (be.system == "os" and ctx.test_id == "TC-SER-01" and p.get("catalog_form") is not False
+            and oslayout.of(ctx.env) == "daily"):
+        out[CATALOG_FORM] = catalog_form_pass(ctx, be, ctx.step.queries, p, rc, ublock(ctx, ":catalog-form"))
+    return out
+
+
+CATALOG_FORM = "catalog_form"
+
+
+def catalog_form_pass(ctx, be, qids: list, p: dict, rc, block) -> dict:
+    """D-315, unscored: on the daily layout, the queries whose layout text differs from the catalog text (the D-303
+    newest-N sort, the D-314 attribute filter) run again in their catalog form, after the scored pass, with
+    TC-SER-01's procedure (`warmup` executions, then hot ones up to `max_iter` or `max_s`) and literals of their own
+    D-94 block. Requests carry the purposes `catalog_form_warmup` / `catalog_form`, which no gate or score reads. A
+    catalog text the engine refuses with HTTP 400 on its first execution is recorded with the error and not repeated.
+    -> {qid: {warmup, hot, errors, summary, text} | {refused, http, text}}."""
+    warm, mn, mx = int(p.get("warmup", 10)), int(p.get("min_iter", 5)), int(p.get("max_iter", 20))
+    max_ns = int(ctx.scale(p.get("max_s", 120)) * 1e9)
+    tmo = float(p.get("timeout_s", 60))
+    out = {}
+
+    def lit_of(q, i):
+        return dict(render.literals(q, ctx.round, i, "hot", rc, block=block), os_logs_layout="catalog")
+    for qid in ordered(ctx, qids, bool(p.get("shuffle", True)), "catalog-form"):
+        q = ctx.cat.get(qid)
+        if q.text(be.system, be.lang) is None:
+            continue
+        l0 = render.literals(q, ctx.round, 0, "hot", rc, block=block)
+        if render.render(q, be.system, be.lang, l0) == render.render(q, be.system, be.lang, lit_of(q, 0)):
+            continue
+        rec = {"text": render.render(q, be.system, be.lang, lit_of(q, 0))}
+        w, hot, errs = [], [], 0
+        for i in range(warm):
+            r = execute_one(ctx, be, q, lit_of(q, i), "catalog_form_warmup", i, tmo, step="catalog-form")
+            if not r.ok and i == 0 and r.http_status == 400:
+                rec.update(refused=str(r.error or "")[:600], http=400)
+                break
+            w.append(r.latency_ms if r.ok else None)
+        if "refused" in rec:
+            out[qid] = rec
+            continue
+        t0, i = ctx.clock.now_ns(), 0
+        while i < mx and (i < mn or ctx.clock.now_ns() - t0 < max_ns):
+            r = execute_one(ctx, be, q, lit_of(q, warm + i), "catalog_form", warm + i, tmo, step="catalog-form")
+            if r.ok:
+                hot.append(r.latency_ms)
+            else:
+                errs += 1
+                rec.setdefault("error", str(r.error or r.status)[:600])
+            i += 1
+        rec.update(warmup=w, hot=hot, errors=errs, summary=stats.summary(hot))
+        out[qid] = rec
     return out
 
 
