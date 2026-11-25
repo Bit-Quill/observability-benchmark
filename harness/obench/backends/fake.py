@@ -570,18 +570,59 @@ def qualify(env, test_id, system, params, out_dir):
     return ev
 
 
-def storage(env, system, target):
+def storage(env, system, targets):
+    """TC-STO-01 on the fake backend: synthetic raw responses (BYTES_PER_ROW) through the same record builders as the
+    real reader (obench.loaders.sizes), so every check and report path runs. Knobs (env `fake`): `sto_rows_off`
+    [target@system] one row fewer than the manifest; `sto_unreadable` [target@system] the size not readable;
+    `sto_stats_differ` [target@os] _stats one byte more than _cat/indices."""
+    from ..loaders import sizes
+    knobs = env.get("fake") or {}
     loaded = _state(env).get("loaded", {})
-    rows = 0
-    for (s, t, _k), (_sig, n) in loaded.items():
-        if s == system and t == target:
-            rows = n
-    if not rows:  # storage read without a load in this process (e.g. a rerun): rows from the manifest
-        man = env.get("_dataset_manifest") or {}
-        rows = int(((man.get("checksums") or {}).get(SIGNAL[target]) or {}).get("count", 0))
-    b = BYTES_PER_ROW[system][target]
-    return {"target": target, "rows": rows, "bytes": int(rows * b), "bytes_per_row": b,
-            "compressed_bytes": int(rows * b), "uncompressed_bytes": int(rows * b * 6), "synthetic": True}
+    man = env.get("_dataset_manifest") or {}
+
+    def rows_of(t):
+        rows = 0
+        for (s, tt, _k), (_sig, n) in loaded.items():
+            if s == system and tt == t:
+                rows = n
+        if not rows:  # storage read without a load in this process (e.g. a reused load): rows from the manifest
+            rows = int(((man.get("checksums") or {}).get(SIGNAL[t]) or {}).get("count", 0))
+        if "%s@%s" % (t, system) in (knobs.get("sto_rows_off") or []):
+            rows -= 1
+        return rows
+    out = {}
+    if system == "os":
+        cat, segs, stats = [], [], {"indices": {}}
+        for t in targets:
+            ix, n = "obench-%s-fake" % t, rows_of(t)
+            b = int(n * BYTES_PER_ROW[system][t])
+            un = "%s@os" % t in (knobs.get("sto_unreadable") or [])
+            cat.append({"index": ix, "health": "green", "status": "open", "pri": "6", "rep": "0", "docs.count": str(n),
+                        "docs.deleted": "0", "store.size": None if un else str(b), "pri.store.size": str(b),
+                        "creation.date.string": "2026-01-01T00:00:00.000Z"})
+            tb = b + (1 if "%s@os" % t in (knobs.get("sto_stats_differ") or []) else 0)
+            stats["indices"][ix] = {"primaries": {"store": {"size_in_bytes": b}, "docs": {"count": n}},
+                                    "total": {"store": {"size_in_bytes": tb}, "docs": {"count": n},
+                                              "merges": {"current": 0}, "segments": {"count": 12}}}
+            segs += [{"index": ix, "prirep": "p", "size": str(b // 12 + (b % 12 if i == 0 else 0))} for i in range(12)]
+            out[t] = sizes.os_index(ix, cat, stats, segs, n)
+        tot = sum(int(c["pri.store.size"]) for c in cat)
+        alloc = [{"node": "fake-os-%d" % i, "disk.indices": str(tot // 3 + (tot % 3 if i == 0 else 0)), "shards": "4"}
+                 for i in range(3)]
+        dom = sizes.os_domain(alloc, [{"index": c["index"], "store.size": c["pri.store.size"]} for c in cat],
+                              [c["index"] for c in cat], {"value": None, "note": "not readable: fake backend"})
+        return {"targets": out, "domain": dom, "read_at": "2026-01-01T00:00:00Z", "synthetic": True}
+    for t in targets:
+        n = rows_of(t)
+        b = int(n * BYTES_PER_ROW[system][t])
+        un = "%s@%s" % (t, system) in (knobs.get("sto_unreadable") or [])
+        per = {} if un else {"fake-ch-%d" % i: [4, n // 3 + (n % 3 if i == 0 else 0), b // 3 + (b % 3 if i == 0 else 0),
+                                                 int(b * 0.9) // 3, b * 6 // 3, b // 10 // 3, b // 3, b // 100 // 3,
+                                                 1000] for i in range(1, 4)}
+        tabs = {k: [v[1], v[2]] for k, v in per.items()}
+        out[t] = sizes.ch_table("obench_fake.%s_local" % t, per, tabs, n)
+    return {"targets": out, "cluster": sizes.ch_cluster([[i, 1, "fake-ch-%d" % i] for i in range(1, 4)], "obench"),
+            "read_at": "2026-01-01T00:00:00Z", "synthetic": True}
 
 
 class FakeStream:

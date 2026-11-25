@@ -536,7 +536,42 @@ def os_live(run_path) -> dict:
     rec = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
     if rec:
         rec["layout"] = run_layout(run_path)
+        st = settled_store(run_path)
+        if st:
+            rec["settled_store"] = st
     return rec
+
+
+LOAD_END = "at the end of the load, before background merges finished"
+
+
+def settled_store(run_path) -> dict:
+    """H-73: {index: {bytes, read_at, settled}} of the run's TC-STO-01 OS-OPT reading (obench.loaders.sizes), the
+    settled store; {} when the run has none (os-indices.json is read when the load ends, before merges finish)."""
+    out = {}
+    for d in sorted(glob.glob(os.path.join(str(run_path), "r*-TC-STO-01-os"))):
+        a = _latest_attempt(d)
+        res = (_rj(os.path.join(a, "result.json"), {}) or {}) if a else {}
+        if res.get("checks") is None:           # an earlier TC-STO-01 record: no settled reading to show
+            continue
+        for t, v in (res.get("targets") or {}).items():
+            if v.get("index") and v.get("bytes") is not None:
+                out[v["index"]] = {"bytes": v["bytes"], "read_at": res.get("read_at"), "settled": v.get("settled")}
+    return out
+
+
+def _store_cell(rec, ix, d) -> str:
+    """The store of one index: the TC-STO-01 reading when the run has one, the load-end reading beside it only
+    where it differs; else the load-end reading, labelled."""
+    le = d.get("store_bytes")
+    st = (rec.get("settled_store") or {}).get(ix)
+    if st:
+        out = "%s (TC-STO-01, read %s%s)" % (_gb(st["bytes"]), st.get("read_at") or "",
+                                             "" if st.get("settled") else ", not settled")
+        if le is not None and le != st["bytes"]:
+            out += "; %s %s" % (_gb(le), LOAD_END)
+        return escape(out)
+    return escape("%s %s" % (_gb(le), LOAD_END)) if le is not None else "n/a"
 
 
 def run_layout(run_path) -> str | None:
@@ -686,7 +721,7 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
         if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed
             rows.append(([escape(str(rnd))] if rnd is not None else []) + [
                 "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
-                _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
+                _store_cell(rec, ix, d),
                 escape(", ".join("%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or [])) or "none"),
                 escape(str((st.get("composite") or {}).get("primary_data_format") or "n/a")),
                 len((d.get("mapping") or {}).get("properties") or {}),
@@ -700,7 +735,7 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
             continue
         rows.append(([escape(str(rnd))] if rnd is not None else []) + [
             "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
-            _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
+            _store_cell(rec, ix, d),
             escape(", ".join("%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or [])) or "none"),
             escape(str((st.get("composite") or {}).get("primary_data_format") or "n/a")),
             len((d.get("mapping") or {}).get("properties") or {}),
