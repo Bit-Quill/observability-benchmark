@@ -369,7 +369,8 @@ def settings_check(env: dict, http=None) -> dict:
                                                                     + "yyyy.MM.dd or " + n["write"], "live": ix}]}
             ok = False
             continue
-        d = settings_diff(want_w if kind == "write" else want_day, live, skip)
+        from .caches import explain
+        d = explain(settings_diff(want_w if kind == "write" else want_day, live, skip))
         if kind == "write":
             c2, cnt = o.json("GET", "/_cat/indices/%s?format=json&h=docs.count" % ix, timeout_s=120)
             docs = int((cnt or [{}])[0].get("docs.count") or 0) if c2 == 200 and isinstance(cnt, list) else None

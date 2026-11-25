@@ -238,6 +238,46 @@ class Conductor:
         write_json(self.run.p("reuse-check.json"), prev)
         return why
 
+    def caches_convert(self, st, by_key) -> str | None:
+        """D-322: with env `os_cache_convert` and the policy `off`, each OS-OPT index this execution reads without
+        loading it is converted to the policy in place (obench.caches.convert: close, set both caches, open, every
+        check before and after), before D-249 checks it; caches-convert.json. A refused conversion halts the run with
+        the step's reason (the index must be loaded again). -> the halt reason, or None."""
+        if self.env.get("kind") == "fake" or not self.env.get("os_cache_convert"):
+            return None
+        from . import caches, oslayout
+        if caches.policy(self.env) != "off":
+            return None
+        rounds = self.reused_os_rounds(st, by_key)
+        if not rounds:
+            return None
+        from .backends.ppl import os_http
+        from .env import names
+        from .loaders.os_bulk import TARGETS
+        doc = read_json(self.run.p(caches.CONVERT_FILE), {}) or {}
+        why = None
+        for r in rounds:
+            env = self.lane_env("os", r)
+            nm = names(env)
+            skip = (self.loaded_targets(st, by_key).get(r) or {}).get("os") or set()
+            o = os_http(env)
+            ixs = oslayout.expand(env, [nm[k] for t, (k, _, _) in TARGETS.items() if t not in skip and nm.get(k)], o)
+            for ix in ixs:
+                try:
+                    rec = caches.convert(o, ix, "off", allowed=tuple(ixs))
+                except caches.ConvertRefused as e:
+                    rec = dict(getattr(e, "record", {}) or {}, index=ix, status="refused", reason=str(e))
+                    why = why or str(e)
+                except Exception as e:  # noqa: BLE001  an unreadable index is not converted
+                    rec = {"index": ix, "status": "error", "reason": "%s: %s" % (type(e).__name__, str(e)[:300])}
+                    why = why or "cache conversion of %s failed: %s" % (ix, rec["reason"])
+                doc.setdefault("conversions", []).append(dict(rec, round=r))
+                self.run.event("caches_convert", index=ix, status=rec.get("status"), s=rec.get("total_s"))
+                write_json(self.run.p(caches.CONVERT_FILE), doc)
+                if why:
+                    return why
+        return None
+
     def unloaded_rounds(self, st, by_key) -> dict:
         """D-294: {round: systems} of the rounds whose steps read data that no step of this execution loads (a plan
         without a load step, `--reuse-load`); steps already finished are left out. A resumed run whose load step
@@ -676,7 +716,7 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
-        why = self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
+        why = self.caches_convert(st, by_key) or self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
         if why:
             st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
             self.run.save_state(st)

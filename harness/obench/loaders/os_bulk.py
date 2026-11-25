@@ -65,7 +65,7 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     """The index body as written in the schema file of the layout (shards, replicas and every setting included);
     T1 tuning settings (env `tuning`, empty in T0) are added on top. D-308: the W2 index body is obench.w2schema's
     (the current logs index's settings without its sort, plus the W2 file)."""
-    from .. import osspans
+    from .. import caches, osspans
     if target == "w2":
         from .. import w2schema
         body = w2schema.os_body()
@@ -76,6 +76,7 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     body.setdefault("settings", {})
     from ..tuning import os_create_settings
     body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
+    body["settings"].update(caches.create_settings(env))         # D-321: the run's cache policy ({} by default)
     return body
 
 
@@ -696,8 +697,8 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             out[idx] = {"target": target, "status": "unreadable (HTTP %s)" % code, "diff": []}
             ok = False
             continue
-        from .. import osspans
-        d = settings_diff(index_body(env, target).get("settings") or {}, live, skip)
+        from .. import caches, osspans
+        d = caches.explain(settings_diff(index_body(env, target).get("settings") or {}, live, skip))
         if target == "spans" and osspans.of(env) == "improved":        # D-320: its pipeline as the file gives it
             ps = osspans.pipeline_status(o, idx)
             if ps != "same":
