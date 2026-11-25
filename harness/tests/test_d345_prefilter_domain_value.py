@@ -105,6 +105,45 @@ def test_records_from_before_d343_keep_their_sentences():
     assert oslayout.prefilter_text(old) == "%s was 128 (engine default) for every unit." % P
 
 
+# ---- D-345 reconciliation: every sentence of an earlier run's record, as main gave it before D-345 (the texts below
+# were produced by the code of D-300 and D-316, which set and cleared the value; nothing here sends a request)
+D316_REFUSED = {"layout": "daily", "setting": P, "requested": 1, "status": "refused", "effective": "128",
+                "source": "default", "put": {"http": 401, "accepted": False, "error": "{}"}}
+D316_SET = {"layout": "daily", "setting": P, "requested": 1, "status": "set", "effective": "1", "source": "persistent",
+            "put": {"http": 200, "accepted": True}, "applied_at": "2026-11-25T16:14:32Z"}
+D316_PENDING = {"layout": "daily", "setting": P, "requested": 1, "status": "pending", "effective": "128",
+                "source": "default"}
+D300_CLEARED = {"layout": "single", "requested": None, "status": "cleared", "effective": "128",
+                "read": {"readable": True, "persistent": None, "transient": None, "default": "128"}}
+D300_NOT_CLEARED = {"layout": "single", "requested": None, "status": "not cleared", "effective": "4",
+                    "source": "persistent", "put": {"http": 401, "error": "payload is not allowed"}}
+
+
+def test_d316_records_keep_their_sentences():
+    assert oslayout.prefilter_text(D316_REFUSED, {"value": "128", "source": "default"}) == (
+        "%s: requested 1, in effect 128 (engine default; the domain refused the setting, HTTP 401). The requested "
+        "configuration (pre-filter 1) was not measured: the daily layout's results here are with 128 in effect." % P)
+    svc = oslayout.prefilter_text(D316_REFUSED, {"value": "1", "source": "persistent"})
+    assert "in effect 1 (persistent cluster setting, set on the domain, not by the benchmark; the domain refused" in svc
+    assert "not measured" not in svc
+    assert oslayout.prefilter_text(D316_SET, {"value": "1", "source": "persistent"}) == (
+        "%s: requested 1, in effect 1 (persistent cluster setting, set by the benchmark; the benchmark set it after the "
+        "logs load, before the first timed unit, and restored the earlier value after the run)." % P)
+    moved = oslayout.prefilter_text(D316_SET, {"value": "128", "source": "default"})       # changed before the unit
+    assert "in effect 128" in moved and "was not measured" in moved
+    assert "not set yet: no timed unit ran after the load" in oslayout.prefilter_text(D316_PENDING)
+
+
+def test_d300_records_keep_their_sentences():
+    assert oslayout.prefilter_text(D300_CLEARED) == (
+        "%s was 128 (engine default) for every unit, after the benchmark cleared a persistent value." % P)
+    assert oslayout.prefilter_text(D300_NOT_CLEARED) == (
+        "%s could not be cleared before the run: payload is not allowed; in effect 4 (persistent cluster setting, set "
+        "on the domain, not by the benchmark)." % P)
+    for rec in (D316_REFUSED, D316_SET, D316_PENDING, D300_CLEARED, D300_NOT_CLEARED):
+        assert oslayout.RECOMMENDED_TEXT not in oslayout.prefilter_text(rec)
+
+
 def test_every_timed_os_unit_reads_the_value_back_and_a_load_unit_does_not(tmp_path, monkeypatch):
     """D-316 stays: before each non-load OS-OPT unit the conductor reads the value in effect with its source into the
     unit's manifest; a load unit carries the run's record only."""
