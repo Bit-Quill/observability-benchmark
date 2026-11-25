@@ -366,7 +366,7 @@ def render(q, system: str, lang: str, lit: dict) -> str:
     out = expand(t, lit, q.macros).strip()
     if system == "os" and lang == "ppl" and lit.get("os_logs_layout") == "daily" and lit.get("os_logs"):
         from .oslayout import layout_text
-        out = layout_text(out, lit["os_logs"])          # D-303, D-314
+        out = layout_text(out, lit["os_logs"])          # D-303, D-314, D-347
     return out
 
 

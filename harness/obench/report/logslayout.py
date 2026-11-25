@@ -56,7 +56,7 @@ def run_record(run_path: str) -> dict | None:
     if lay == "daily" and out["name"]:
         out["objects"] = oslayout.object_names(out["name"])
         out["fairness"] = " ".join((oslayout.FAIRNESS, oslayout.PIPELINE_TEXT, oslayout.NEWEST_TEXT,
-                                    oslayout.SEARCH_TEXT))
+                                    oslayout.SEARCH_TEXT, oslayout.HELPERS_TEXT))
         a = _unit(run_path, "TC-ING-01-os")
         live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
         days, write = [], None
@@ -142,7 +142,7 @@ def catalog_form_html(r: dict) -> str:
             "n/a (catalog text refused on the daily layout)" if c.get("refused") else "n/a")
         rows.append([escape(q), fmt(ser.get(q)), _cf_cell(c), _cf_cell(sg), lay, rew])
     return ('<p class="note"><b>Catalog form, unscored (D-315).</b> The daily layout rewrites these texts (the newest-N '
-            'sort, D-303; the attribute filter, D-314). After the scored TC-SER-01 pass the same unit runs each of them '
+            'sort, D-303; the attribute filter, D-314; the helper fields of a whole-row text, D-347). After the scored TC-SER-01 pass the same unit runs each of them '
             'again in its catalog text, with the same procedure (warm-up, then hot executions with literals of their '
             'own), first on the daily alias, then on the single logs index. These readings are never in the headline '
             'or a geomean. Layout effect: catalog form, daily / single. Rewrite effect: rewritten (scored) / catalog '
