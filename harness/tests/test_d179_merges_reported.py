@@ -254,8 +254,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # 26d5f842a5ad... and 4ca043a15bb3..., D-295 and D-297)
 # D-313 the three ch-exact schema files in place of the earlier daily files (their rows, hashes and descriptions; before
 # it: 9655873d9e39... and c5569586e7cd..., D-299)
-PRE_D179 = {"clean": "541201aa6605bf627400da7d4caddda5ec75d63c6edc8ee727f99f6a0fd3f43d",   # D-313
-            "invalid-without-records": "4e2620ff8fa3819284aaf546397852e372527d3666233c7c59d7b16f85a496b7"}
+# D-319 the daily template and write-index files changed (ZSTD, priority, 6-shard write index; their hashes and verbatim
+# text in the schema appendix; before it: 541201aa6605... and 4e2620ff8fa3..., D-313)
+PRE_D179 = {"clean": "27aa8706611ae854eb3ed68a03e9a6bd6697971942fcfde38abcb5f984270019",   # D-319
+            "invalid-without-records": "ef7f20051a17e5b3a2be3ca5fb03b90878c0fd1482bf917cf8c2dd0d657f2f60"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
