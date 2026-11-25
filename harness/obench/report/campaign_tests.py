@@ -778,8 +778,22 @@ def sec_storage(us, rounds, data, mf=None):
             _f(_gb(d[r].get("bytes")), 2), _f(d[r].get("bytes_per_row")), _f(d[r].get("ratio_vs_parquet"), 2),
             _mk(mf, s, r)) if r in d else "-" for r in rounds]
             + [_f(mean(bpr)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]), _f(spread(bpr), 2)])
+    from . import storage as sto
+    sm = sto.summarize(us)
+    if sm:
+        js["summary"] = sm
     data["TC-STO-01"] = js
-    return viz.storage(js) + table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"], rows)
+    head = ""
+    if sm:
+        head = ('<p class="note">Read-only, after every target settled (or at the settle limit, said per target): '
+                'the engine\'s own statistics in exact bytes (OS-OPT <code>_cat/indices</code>, <code>_stats</code>, '
+                '<code>_cat/segments</code>, <code>_cat/allocation</code>; CH <code>system.parts</code> and '
+                '<code>system.tables</code> on every node), the row counts the queries see, and the Parquet files '
+                'of the dataset. GB is decimal (10^9 bytes); the exact bytes are in campaign-report.json '
+                '(<code>tests.per_test["TC-STO-01"].summary</code>).</p>'
+                + sto.html(sm, table, mark=lambda r: _mk(mf, "os", r)))
+    return head + viz.storage(js) + table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"],
+                                          rows)
 
 
 def sec_probe(us, rounds, data):
@@ -1002,7 +1016,11 @@ def _chart_generic(tid, us, data) -> str:
     if tid == "TC-WIN-01":
         pq = viz.win_points(us)
         data[tid]["points"] = {q: _pts_json(v) for q, v in pq.items()}
-        return viz.window(pq)
+        if not any("windows" in (u["result"] or {}) for u in us):    # a record before D-297: the charts only
+            return viz.window(pq)
+        cells = win_cells(us)
+        data[tid]["cells"] = cells
+        return viz.window(pq) + win_html(cells)
     fn = {"TC-FRS-01": viz.freshness, "TC-MIX-01": viz.mix, "TC-CON-05": viz.con05}.get(tid) or (
         viz.hold if tid.startswith("TC-HOLD-01") else viz.peak if tid.startswith("TC-PEAK-01") else None)
     if fn is None:
@@ -1011,6 +1029,75 @@ def _chart_generic(tid, us, data) -> str:
     if js:
         data.setdefault(tid, {})["points"] = js
     return html
+
+
+def win_cells(us) -> dict:
+    """TC-WIN-01: {windows, warmup, iters, rounds: {round: {query: {window: {os, ch, os_vs_ch, problems}}}},
+    problems}: per system the median of the timed executions (ms), their count, the failed executions and the skip
+    reason, and the ratio to the shortest window; OS-OPT / CH only where both cells are complete. Every failed or
+    skipped cell is named in `problems` (shown in both views)."""
+    out = {"windows": [], "warmup": None, "iters": None, "rounds": {}, "problems": []}
+    for u in sorted(us, key=lambda x: (x["round"], x["system"])):
+        r = u["result"] or {}
+        k = "os" if u["system"] == "os" else "ch"
+        wins = r.get("windows") or list(viz.WINDOWS)
+        out["windows"] = out["windows"] or wins
+        out["warmup"] = r.get("warmup", out["warmup"])
+        out["iters"] = r.get("iters", out["iters"])
+        if u.get("status") not in ("done", "ok", None):
+            out["problems"].append("round %s %s: unit %s" % (u["round"], NAME.get(k, k), u.get("status")))
+        for q, d in (r.get("queries") or {}).items():
+            for w, c in (d or {}).items():
+                sm = c.get("summary") or {}
+                fl = c.get("failed") or []
+                complete = c.get("complete", not c.get("skipped") and bool(sm.get("n")))
+                e = out["rounds"].setdefault(str(u["round"]), {}).setdefault(q, {}).setdefault(w, {"problems": []})
+                e[k] = {"median_ms": sm.get("median"), "n": sm.get("n", 0), "complete": complete,
+                        "ratio_to_first": c.get("ratio_to_first"), "skipped": c.get("skipped"),
+                        "failed": len(fl), "timeouts": c.get("timeouts", 0)}
+                if c.get("skipped"):
+                    e["problems"].append("%s skipped: %s" % (NAME.get(k, k), c["skipped"]))
+                if fl:
+                    st = sorted({f.get("status") for f in fl})
+                    e["problems"].append("%s %d failed execution%s (%s)" % (NAME.get(k, k), len(fl),
+                                                                           "" if len(fl) == 1 else "s", ", ".join(st)))
+                elif not complete and not c.get("skipped"):
+                    e["problems"].append("%s incomplete (%s timed executions)" % (NAME.get(k, k), sm.get("n", 0)))
+    for rnd, qs in out["rounds"].items():
+        for q, ws in qs.items():
+            for w, e in ws.items():
+                o, h = e.get("os") or {}, e.get("ch") or {}
+                e["os_vs_ch"] = (o["median_ms"] / h["median_ms"]) if (o.get("complete") and h.get("complete")
+                                                                      and o.get("median_ms") and h.get("median_ms")) else None
+                for k in ("os", "ch"):
+                    if k not in e:
+                        e["problems"].append("%s not run" % NAME[k])
+                out["problems"] += ["round %s %s %s: %s" % (rnd, q, w, x) for x in e["problems"]]
+    return out
+
+
+def win_html(cells: dict) -> str:
+    if not cells.get("rounds"):
+        return ""
+    out = []
+    if cells.get("problems"):
+        out.append('<div class="warn"><b>Failed or skipped cells</b><ul>%s</ul></div>'
+                   % "".join("<li>%s</li>" % escape(x) for x in cells["problems"]))
+    for rnd, qs in sorted(cells["rounds"].items()):
+        rows = []
+        for q in sorted(qs, key=lambda x: (len(x), x)):
+            for w in cells["windows"]:
+                e = qs[q].get(w) or {}
+                o, h = e.get("os") or {}, e.get("ch") or {}
+                rows.append([escape(q), escape(w), _f(o.get("median_ms")), _f(h.get("median_ms")),
+                             _f(e.get("os_vs_ch"), 2), _f(o.get("ratio_to_first"), 2), _f(h.get("ratio_to_first"), 2),
+                             "%s / %s" % (o.get("n", "-"), h.get("n", "-")), escape("; ".join(e.get("problems") or []))])
+        out.append("<h4>Round %s</h4>" % escape(str(rnd)) + table(
+            ["query", "window", "OS-OPT median ms", "CH median ms", "OS-OPT / CH", "OS-OPT x shortest",
+             "CH x shortest", "timed executions OS-OPT / CH", "failed or skipped"], rows))
+    return ('<p class="note">Median of the timed executions per cell (%s warm-up and %s timed, each on a window of '
+            'its own, D-94); a ratio only where both cells are complete; a cell whose warm-up answer reaches the '
+            'result cap is skipped.</p>' % (cells.get("warmup"), cells.get("iters")) + "".join(out))
 
 
 THROUGHPUT = ("TC-CON-04", "TC-HOLD-01", "TC-PEAK-01", "TC-CON-05")

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Loaders for every system (Loader contract) plus dataset fetch, the row check, storage, streams and literal pools.
 
-Factories used by the run core: make_loader(env, system), storage(env, system, target), make_stream(env, system).
+Factories used by the run core: make_loader(env, system), storage(env, system, targets), make_stream(env, system).
 Targets are logical names: logs, spans. Systems: os (OS-OPT), ch and cs (the two ClickHouse schemas, obench.chschema).
 """
 from __future__ import annotations
@@ -35,26 +35,14 @@ def make_stream(env: dict, system: str):
     return Stream(env, system)
 
 
-def storage(env: dict, system: str, target: str) -> dict:
-    """TC-STO-01 evidence: bytes and rows of one target after settle."""
+def storage(env: dict, system: str, targets: list) -> dict:
+    """TC-STO-01 evidence of one unit (obench.loaders.sizes, read-only): every target's sizes and rows, and the
+    domain (OS-OPT) or cluster (ClickHouse) record."""
     from ..env import names
+    from . import sizes
     nm = names(env)
     if system == "os":
-        from ..backends.ppl import PplBackend, os_http
-        idx = nm[{"logs": "os_logs", "spans": "os_spans"}[target]]
-        code, j = os_http(env).json("GET", f"/_cat/indices/{idx}?format=json&bytes=b")
-        row = (j or [{}])[0] if isinstance(j, list) else {}
-        r = PplBackend(env).execute("source=%s | stats count() as n" % idx, timeout_s=600, query_id="storage-" + idx)
-        rows = int(r.rows[0][0]) if r.ok and r.rows else None
-        return {"bytes": int(row.get("store.size") or 0), "primary_bytes": int(row.get("pri.store.size") or 0),
-                "rows": rows, "index": idx, "cat_indices": row, "note": "store.size is one number per index"}
+        return sizes.read_os(env, {t: nm[{"logs": "os_logs", "spans": "os_spans"}[t]] for t in targets})
     from .. import chschema
-    from ..backends.chhttp import ChHttp
     db = chschema.database(nm, system)
-    t = chschema.table(system, target) + "_local"
-    r = ChHttp(env).query(f"""SELECT sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes),
-        sum(data_uncompressed_bytes), count() FROM clusterAllReplicas({env['ch'].get('cluster', 'obench')}, system.parts)
-        WHERE database = '{db}' AND table = '{t}' AND active""")
-    rows, disk, comp, unc, parts = r["rows"][0]
-    return {"bytes": int(disk), "rows": int(rows), "compressed_bytes": int(comp), "uncompressed_bytes": int(unc),
-            "parts": int(parts), "table": f"{db}.{t}", "system": system}
+    return sizes.read_ch(env, system, {t: (db, chschema.table(system, t)) for t in targets})

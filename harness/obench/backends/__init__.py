@@ -13,7 +13,7 @@ modules by convention, imported lazily so the core runs without their dependenci
 | Telemetry | obench.telemetry | make_telemetry(env, system) |
 | Cold cycler | obench.cold | make_cycler(env) |
 | Qualification (TC-ENV-*, compat gates) | obench.qualify | run(env, test_id, system, params, out_dir) -> dict |
-| Storage (TC-STO-01) | obench.loaders | storage(env, system, target) -> dict |
+| Storage (TC-STO-01) | obench.loaders | storage(env, system, targets) -> dict |
 | Stream ingest / markers (TC-MIX-01, TC-FRS-01) | obench.loaders | make_stream(env, system) -> object with start(target, rows_per_s, out_dir), marker(target, marker_id, ts) and stop() -> dict |
 """
 from __future__ import annotations
@@ -72,11 +72,11 @@ def run_qualify(env: dict, test_id: str, system: str, params: dict, out_dir: str
     return importlib.import_module("obench.qualify").run(env, test_id, system, params, out_dir)
 
 
-def storage(env: dict, system: str, target: str) -> dict:
+def storage(env: dict, system: str, targets: list) -> dict:
     if _fake(env):
         from . import fake
-        return fake.storage(env, system, target)
-    return importlib.import_module("obench.loaders").storage(env, system, target)
+        return fake.storage(env, system, targets)
+    return importlib.import_module("obench.loaders").storage(env, system, targets)
 
 
 def make_stream(env: dict, system: str):

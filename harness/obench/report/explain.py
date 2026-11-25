@@ -913,7 +913,7 @@ class Explainer:
             rows.append(self._cmp_row("ingest rate, mean over rounds (TC-ING-01)%s" % self._retries_note(),
                                       b % "os", b % "ch", "rows_per_s"))
         sto = pt.get("TC-STO-01") or {}
-        for tgt in sorted({k.split("/", 1)[1] for k in sto}):
+        for tgt in sorted({k.split("/", 1)[1] for k in sto if "/" in k}):   # "summary": report.storage
             pa, pb = "os/" + tgt, "ch/" + tgt
             b = "tests|per_test|TC-STO-01|%s|mean_bytes_per_row"
             rows.append(["stored size per row, %s (TC-STO-01)%s" % (escape(tgt), self._merges_note()),
@@ -1263,7 +1263,7 @@ class Explainer:
         sto = ((self.doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}
         b = "tests|per_test|TC-STO-01|%s|mean_bytes_per_row"
         rows = []
-        for tgt in sorted({k.split("/", 1)[1] for k in sto}):
+        for tgt in sorted({k.split("/", 1)[1] for k in sto if "/" in k}):   # "summary": report.storage
             pa, pb = "os/" + tgt, "ch/" + tgt
             rows.append(["stored size per row, %s%s" % (escape(tgt), self._merges_note()),
                          self.v(b % pa, "bytes_per_row", unit=True) if pa in sto else "-",
