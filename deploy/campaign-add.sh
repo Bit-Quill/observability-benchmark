@@ -3,14 +3,16 @@
 # Add a campaign to a running controller as its own engine instance (see deploy/oneclick.py and
 # harness/obench/campaign/instance.py for the steps).
 #   deploy/campaign-add.sh --campaign-id ID --spec campaigns/<spec>.yaml --stack LOGICAL=RUN [--stack ...]
-#       [--tree <commit>] [--hold] [--replace] [--ttl <UTC time>] [--wait-s 600] [--state DIR] [--profile P]
-#       [--region R]
+#       [--new-stack LOGICAL ...] [--keep-free-vcpu N] [--tree <commit>] [--hold] [--replace] [--ttl <UTC time>]
+#       [--wait-s 600] [--state DIR] [--profile P] [--region R]
 # The spec must be the same file here and in the controller's code tree. With --tree <commit> the instance runs from
 # its own code tree instead: `git archive` of that commit (from this checkout) in /opt/obench-campaign/src-<name>, the
 # spec checked against that commit, the unit pointed at the tree by a drop-in; the shared /opt/obench-campaign/src,
 # and every campaign that runs from it, is not touched. Every --stack binds a stack of the spec to a
 # kept stack of the controller as an existing stack (env.json from the controller's stacks/<run>/): nothing is
-# deployed. The command creates instances/<spec name>/ on the controller, starts obench-campaign@<spec name> and
+# deployed. Each --new-stack names a stack of the spec that the instance deploys instead (D-340), run id
+# <campaign-id><name> in lower case, after a vCPU, Elastic IP and dataset preflight; it becomes a kept stack of the
+# controller (D-341), bindable by a later --stack. The command creates instances/<spec name>/ on the controller, starts obench-campaign@<spec name> and
 # checks its first poll (every job checking its existing stack). --hold: every job waits for the signal <job>-go.
 # It refuses an instance that exists unless --replace (which moves the old one aside).
 # Needs: aws CLI v2, python3 (3.9+), ssh. Python packages go into a venv in the state directory.

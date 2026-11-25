@@ -23,7 +23,11 @@ campaign-add: another campaign on a running controller as its own engine instanc
       same in this checkout and in the controller's code tree (SHA-256); then `obench campaign add` runs on the
       controller (obench.campaign.instance: instance directory, bindings with only the given stacks, each
       `existing: true` with env_from, instance.env, the obench-campaign@<name> unit started, its first poll checked:
-      every job checking an existing stack, no deploy). Nothing is created in AWS. With --tree <commit> (D-173) the
+      every job checking an existing stack, no deploy). Nothing is created in AWS, unless --new-stack names stacks
+      of the spec that the instance deploys (D-340): then the preflight (vCPU and Elastic IP quotas against
+      everything running in the region, the arithmetic printed; the spec's datasets complete in the controller's data
+      bucket) runs first, and on success the new stacks' entries are added to the state directory's bindings too
+      (D-341). down and start --stacks all handle them with the controller's own stacks. With --tree <commit> (D-173) the
       instance runs from its own code tree: `git archive` of that commit, unpacked on the controller and moved to
       /opt/obench-campaign/src-<name>, its spec SHA-256 checked against the commit's, the unit pointed at it by a
       drop-in; the shared /opt/obench-campaign/src is not touched.
@@ -63,6 +67,24 @@ from obench.campaign import provision  # noqa: E402
 from obench.mc.publish import DEPLOYMENT as HUB_DEPLOYMENT, campaign_key  # noqa: E402
 
 HOME = "/opt/obench-campaign"
+# D-341: every stack of a deployment has its env.json here, the controller campaign's and those an added campaign
+# deployed (instances/<id>/home/stacks/<run> links to its directory); down tears down and start --stacks all starts
+# exactly these
+STACK_ENVS = HOME + "/stacks/*/env.json"
+
+
+def stacks_list_cmd(envs: str = STACK_ENVS) -> str:
+    """D-341: prints the run id of every stack of the controller (STACK_ENVS) whose env.json does not say torn down,
+    one per line, sorted (deploy/start.sh --stacks all)."""
+    from obench.env import TORN_DOWN
+    return ("python3 -c 'import glob, json, os, sys; [print(os.path.basename(os.path.dirname(p))) for p in "
+            "sorted(glob.glob(sys.argv[1])) if json.load(open(p)).get(\"state\") not in sys.argv[2:]]' '%s' %s" % (
+                envs, " ".join(TORN_DOWN)))
+
+
+def stacks_loop(body: str, envs: str = STACK_ENVS) -> str:
+    """The shell loop over every stack of the controller: `body` runs with $e (its env.json) and $r (its run id)."""
+    return "for e in %s; do [ -f \"$e\" ] || continue; r=$(basename $(dirname $e)); %s done" % (envs, body)
 HUB = "obench-mc-hub"             # the account's Mission Control stack (D-109); deploy/down.sh never deletes it
 
 
@@ -103,7 +125,8 @@ def vcpu_in_use(instances: list, own: set) -> tuple:
 
 
 def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0,
-               of_total: int | None = None) -> dict:
+               of_total: int | None = None, extra: int = VCPU_EXTRA,
+               extra_note: str = "controller 2, dashboard build host 4, spare 2") -> dict:
     """The preflight's vCPU arithmetic: need = per stack x stacks + VCPU_EXTRA, where per stack = the ClickHouse nodes
     plus the load clients of the topology (an OpenSearch domain does not count against the EC2 quota), and `stacks`
     is the largest number of stacks that can be up at once (concurrent_stacks; `of_total`: how many the spec names).
@@ -112,13 +135,13 @@ def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int,
     parts = [(k, t["instance_type"], int(t["count"]), VCPU_OF[t["instance_type"].split(".")[1]])
              for k, t in (("ClickHouse", topo["ch"]), ("clients", topo["clients"]))]
     per_stack = sum(n * v for _, _, n, v in parts)
-    need = per_stack * stacks + VCPU_EXTRA
+    need = per_stack * stacks + extra
     free = int(quota) - used
     lines = ["vCPU per stack %d = %s" % (per_stack, " + ".join("%s %d x %s (%d)" % (k, n, it, n * v)
                                                                for k, it, n, v in parts)),
-             "vCPU need %d = %d x %d stack(s)%s + %d (controller 2, dashboard build host 4, spare 2)" % (
+             "vCPU need %d = %d x %d stack(s)%s + %d (%s)" % (
                  need, per_stack, stacks, (" up at once (of %d in the spec; the engine queues the rest)" % of_total)
-                 if of_total and of_total != stacks else "", VCPU_EXTRA),
+                 if of_total and of_total != stacks else "", extra, extra_note),
              "vCPU free %d = quota %s %d - %d in use by %d pending or running instance(s) in the account%s" % (
                  free, VCPU_QUOTA, int(quota), used, instances,
                  ", keep %d free" % keep_free if keep_free else "")]
@@ -245,10 +268,11 @@ def dataset_entries(ds) -> list:
     return out
 
 
-def dataset_check(spec_path, root, s3=None, region="us-west-2", profile=None) -> dict:
-    """The dataset preflight of a spec, read-only (see the module docstring)."""
+def dataset_check(spec_path, root, s3=None, region="us-west-2", profile=None, doc=None) -> dict:
+    """The dataset preflight of a spec, read-only (see the module docstring). `doc`: the spec already read (from a
+    commit, campaign-add --tree), else the file in this checkout."""
     from obench.campaign import dscopy
-    ds = yaml.safe_load(open(ROOT / spec_path))["dataset"]
+    ds = (doc or yaml.safe_load(open(ROOT / spec_path)))["dataset"]
     rep = {"spec": str(spec_path), "dataset_root": root, "unbuilt": unbuilt_pins(ds), "datasets": []}
     if not rep["unbuilt"]:
         s3 = s3 or boto3.Session(profile_name=profile, region_name=region).client("s3")
@@ -853,10 +877,10 @@ class Env:
                 # a hub publisher keeps publishing during the teardown; its final publish follows in step 2
                 self.ssh(ip, "sudo systemctl disable --now obench-campaign.service %sobench-campaign-page.service "
                              "2>/dev/null; true" % ("" if hub else "obench-mc-publisher.service "))
-                rc = self.ssh(ip, "cd %s/src/harness && rc=0; for e in %s/stacks/*/env.json; do [ -f \"$e\" ] || continue; "
-                                  "r=$(basename $(dirname $e)); %s/venv/bin/python -m obench.env teardown --env $e --force --confirm $r; "
-                                  "%s/venv/bin/python -m obench.env verify --env $e || rc=4; done; exit $rc"
-                              % (HOME, HOME, HOME, HOME), check=False, timeout=5400).returncode
+                rc = self.ssh(ip, "cd %s/src/harness && rc=0; %s; exit $rc" % (HOME, stacks_loop(
+                    "%s/venv/bin/python -m obench.env teardown --env $e --force --confirm $r; "
+                    "%s/venv/bin/python -m obench.env verify --env $e || rc=4;" % (HOME, HOME))),
+                    check=False, timeout=5400).returncode
                 if rc != 0:
                     raise SystemExit("stack teardown not verified (rc=%d); controller kept for inspection" % rc)
         log("[2/5] Mission Control")
@@ -920,7 +944,8 @@ class Env:
         return ip
 
     def start(self, stacks, poll_s=10.0, timeout_s=1200) -> dict:
-        for r in stacks:
+        every = list(stacks) == ["all"]
+        for r in [] if every else stacks:
             if not RUN_ID.match(r):
                 raise SystemExit("--stacks: %r is not a stack run id" % r)
         ec2 = self.sess.client("ec2")
@@ -966,6 +991,16 @@ class Env:
             raise SystemExit("controller %s has address %s, not its Elastic IP %s" % (iid, have, ip))
         log("[2/3] controller %s at %s: wait for SSH" % (iid, ip))
         self.wait_ssh(ip)
+        if every:
+            # D-341: every stack of the controller that is not torn down, the added campaigns' new stacks included
+            r = self.ssh_out(ip, stacks_list_cmd())
+            if r.returncode:
+                raise SystemExit("listing the controller's stacks failed: %s" % (r.stderr or "")[-300:])
+            stacks = [x for x in r.stdout.split() if x]
+            bad = [x for x in stacks if not RUN_ID.match(x)]
+            if bad:
+                raise SystemExit("the controller lists stack directories that are not run ids: %s" % bad)
+            log("--stacks all: %s" % (", ".join(stacks) or "none"))
         log("[3/3] stacks: %s" % (", ".join(stacks) or "none listed"))
         for r in stacks:
             e = "%s/stacks/%s/env.json" % (HOME, r)
@@ -1009,20 +1044,121 @@ class Env:
             raise SystemExit("unpacking %s on the controller failed: %s" % (full[:12], (r.stderr or "")[-300:]))
         return stage, full, (r.stdout.split() or [""])[0], hashlib.sha256(blob.stdout).hexdigest()
 
-    def campaign_add(self, spec, stacks, hold=False, replace=False, ttl=None, wait_s=600, tree=None) -> int:
+    def repo_text(self, rel, commit=None) -> bytes:
+        """A file of this checkout, or of `commit` (--tree) when given."""
+        if not commit:
+            return (ROOT / rel).read_bytes()
+        r = self.git("show", "%s:%s" % (commit, rel))
+        if r.returncode:
+            raise SystemExit("--tree %s: the commit has no %s" % (commit, rel))
+        return r.stdout
+
+    def new_stacks_preflight(self, spec, doc, topos, new, keep_free=0) -> dict:
+        """D-340: before anything is created for the stacks campaign-add deploys, as `up`'s preflight: vCPU and
+        Elastic IP quotas against everything pending or running in the region (the controller and every other
+        stack included), with the arithmetic printed, and the spec's datasets complete in the controller's data
+        bucket (the copy `up` made; read-only). Stopped hosts of this deployment are listed, not counted."""
+        b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else {}
+        acct = ((b or {}).get("controller") or {}).get("account") or "a"
+        a = ((b or {}).get("accounts") or {}).get(acct) or {}
+        topo_name = doc.get("topology", "headline")
+        if topo_name not in topos:
+            raise SystemExit("%s: topology %s is not in infra/deploy/topologies.yaml" % (spec, topo_name))
+        ec2 = self.sess.client("ec2")
+        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=VCPU_QUOTA)
+        instances = [i for r in ec2.get_paginator("describe_instances").paginate(Filters=[
+                     {"Name": "instance-state-name", "Values": ["pending", "running"]}])
+                     for res in r["Reservations"] for i in res["Instances"]]
+        used, n_inst, _ = vcpu_in_use(instances, set())
+        sub = {"jobs": [j for j in doc.get("jobs") or [] if j.get("kind") != "historical" and j.get("stack") in new]}
+        reserve = int(a.get("reserve_vcpu") or 0)
+        v = vcpu_check(topos[topo_name], len(concurrent_stacks(sub)), q["Quota"]["Value"], used, n_inst, keep_free,
+                       of_total=len(new), extra=reserve,
+                       extra_note="reserve_vcpu of account %s in the bindings, which the engine keeps free" % acct)
+        stopped = [i for r in ec2.get_paginator("describe_instances").paginate(Filters=[
+                   {"Name": "instance-state-name", "Values": ["stopped", "stopping"]},
+                   {"Name": "tag:Run", "Values": [self.cid + "*"]}]) for res in r["Reservations"]
+                   for i in res["Instances"]]
+        svcpu = vcpu_in_use(stopped, set())[0]
+        log("preflight: new stacks %s, topology %s" % (", ".join(new), topo_name))
+        for line in v["lines"]:
+            log("preflight: " + line)
+        log("preflight: not counted: %d stopped instance(s) of this deployment, %d vCPU, which deploy/start.sh "
+            "needs free when it starts them" % (len(stopped), svcpu))
+        if not v["ok"]:
+            raise SystemExit(v["error"])
+        eq = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=EIP_QUOTA)
+        addrs = ec2.describe_addresses()["Addresses"]
+        names = {t["Value"] for x in addrs for t in x.get("Tags") or [] if t.get("Key") == "Name"}
+        e = eip_check(eq["Quota"]["Value"], len(addrs), [], names)
+        for line in e["lines"]:
+            log("preflight: " + line + (" (a benchmark stack allocates no Elastic IP)" if "need" in line else ""))
+        if not e["ok"]:
+            raise SystemExit(e["error"])
+        bucket = a.get("data_bucket")
+        if not bucket:
+            raise SystemExit("%s: no data_bucket for account %s: the datasets cannot be checked" % (self.bpath, acct))
+        chk = dataset_check(spec, "s3://%s/" % bucket, s3=self.sess.client("s3"), doc=doc)
+        if not chk["ok"]:
+            raise SystemExit("%s: dataset preflight failed in the controller's data bucket: %s" % (spec, "; ".join(
+                ["%s not built" % u for u in chk["unbuilt"]] +
+                ["%s: %s" % (x["name"], ", ".join(x["problems"])) for x in chk["datasets"] if not x["ok"]])))
+        log("preflight: datasets in the controller's data bucket: %s" % ", ".join(
+            "%s %s... (%d files)" % (x["name"], x["manifest_sha256"][:12], x["files"]) for x in chk["datasets"]))
+        return {"vcpu": v, "eip": e, "datasets": chk}
+
+    def register_local(self, doc, new) -> None:
+        """D-341: the new stacks' entries in the state directory's bindings too (atomic, the previous file kept), so
+        a later command that pushes these bindings to the controller (account-add) keeps them."""
+        from obench.campaign.instance import new_stack_entry, write_bindings
+        if not self.bpath.exists():
+            log("note: no %s: the new stacks are only in the controller's bindings" % self.bpath)
+            return
+        b = yaml.safe_load(open(self.bpath)) or {}
+        st = b.setdefault("stacks", {})
+        add = {lg: new_stack_entry(b, doc, lg) for lg in new}
+        add = {lg: e for lg, e in add.items() if st.get(lg) != e}
+        if not add:
+            return
+        st.update(add)
+        bak = write_bindings(self.bpath, b, dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        log("state bindings %s: added %s (previous file kept as %s)" % (
+            self.bpath, ", ".join("%s=%s" % (lg, e["run_id"]) for lg, e in add.items()), bak.name))
+
+    def campaign_add(self, spec, stacks, hold=False, replace=False, ttl=None, wait_s=600, tree=None, new=(),
+                     keep_free=0) -> int:
         """Add the campaign of `spec` to the running controller as its own engine instance (D-170); with `tree`, run
-        it from its own code tree, `git archive` of that commit (D-173)."""
+        it from its own code tree, `git archive` of that commit (D-173); with `new`, the instance deploys those
+        stacks of the spec as kept stacks of the controller (D-340), after the preflight."""
         if not SPEC_REL.match(spec or ""):
             raise SystemExit("--spec %r: give campaigns/<name>.yaml" % spec)
-        if not stacks:
-            raise SystemExit("give at least one --stack LOGICAL=RUN")
+        new = list(new or [])
+        if not stacks and not new:
+            raise SystemExit("give at least one --stack LOGICAL=RUN (or --new-stack LOGICAL)")
         for it in stacks:
             lg, sep, r = it.partition("=")
             if not sep or not LOGICAL.match(lg) or not RUN_ID.match(r):
                 raise SystemExit("--stack %r: give LOGICAL=RUN, e.g. SA=<run id>" % it)
+        for lg in new:
+            if not LOGICAL.match(lg) or not RUN_ID.match(("%s%s" % (self.cid, lg)).lower()):
+                raise SystemExit("--new-stack %r: give a stack name of the spec, e.g. SB (run id <deployment><name> "
+                                 "of at most 12)" % lg)
+        if len(set(new)) != len(new) or set(new) & {it.partition("=")[0] for it in stacks}:
+            raise SystemExit("--new-stack %s: each stack once, and not also with --stack" % ", ".join(new))
         if ttl and not TTL_RX.match(ttl):
             raise SystemExit("--ttl %r: give a UTC time like 2027-01-20T00:00:00Z" % ttl)
         ip = self.controller_address()
+        if new:
+            commit = None
+            if tree:
+                r = self.git("rev-parse", "--verify", "%s^{commit}" % tree, text=True)
+                if r.returncode:
+                    raise SystemExit("--tree %s: not a commit of this checkout" % tree)
+                commit = r.stdout.strip()
+            doc = yaml.safe_load(self.repo_text(spec, commit))
+            topos = yaml.safe_load(self.repo_text("infra/deploy/topologies.yaml", commit))
+            log("[0/2] preflight for the new stacks %s (nothing is created before it passes)" % ", ".join(new))
+            self.new_stacks_preflight(spec, doc, topos, new, keep_free=keep_free)
         stage = None
         if tree:
             log("[1/2] controller %s: git archive %s, unpacked beside the shared tree" % (ip, tree))
@@ -1048,6 +1184,7 @@ class Env:
         cmd = "cd %s/harness && %s/venv/bin/python -m obench.cli campaign add --bindings %s/bindings.yaml " \
               "--spec %s %s --wait-s %d" % (src, HOME, HOME, shlex.quote(spec),
                                            " ".join("--stack " + shlex.quote(x) for x in stacks), int(wait_s))
+        cmd += "".join(" --new-stack " + shlex.quote(x) for x in new)
         cmd += (" --hold" if hold else "") + (" --replace" if replace else "") + \
             ((" --ttl " + shlex.quote(ttl)) if ttl else "") + \
             ((" --tree-from %s --tree-commit %s" % (stage, full)) if stage else "")
@@ -1056,6 +1193,8 @@ class Env:
         rc = r.returncode if r is not None else 0
         if stage and rc:                 # a refused add leaves the staging tree: remove it (the instance's is moved)
             self.ssh_out(ip, "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' " + stage)
+        if new and rc == 0:
+            self.register_local(doc, new)
         log("CAMPAIGN_ADD=%s (rc %s)" % ("ok" if rc == 0 else "fail", rc))
         return rc
 
@@ -1208,12 +1347,16 @@ def main(argv=None) -> int:
     ap.add_argument("--controls", choices=("true", "false"), default="false", help="Mission Control run controls")
     ap.add_argument("--mc", choices=("hub", "own"), default="hub", help="Mission Control: the account's hub "
                     "(obench-mc-hub, D-109; default) or a stack for this deployment alone")
-    ap.add_argument("--stacks", default="", help="start: comma-separated run ids of the stacks to start "
-                    "(default: none, the controller only)")
+    ap.add_argument("--stacks", default="", help="start: comma-separated run ids of the stacks to start, or all "
+                    "(every stack of the controller that is not torn down; default: none, the controller only)")
     ap.add_argument("--account-profile", action="append", default=[],
                     help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
     ap.add_argument("--stack", action="append", default=[], metavar="LOGICAL=RUN",
                     help="campaign-add: a stack of the spec and the kept stack (run id) it uses (repeatable)")
+    ap.add_argument("--new-stack", action="append", default=[], metavar="LOGICAL",
+                    help="campaign-add (D-340): a stack of the spec that the instance deploys as a kept stack of the "
+                    "controller, run id <campaign-id><logical> in lower case (repeatable); vCPU, Elastic IP and "
+                    "dataset preflight first")
     ap.add_argument("--hold", action="store_true", help="campaign-add: every job waits for the run signal <job>-go")
     ap.add_argument("--replace", action="store_true", help="campaign-add: stop the instance of the same name and "
                     "move its directory aside first")
@@ -1262,7 +1405,7 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "campaign-add":
         return e.campaign_add(a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, wait_s=a.wait_s,
-                              tree=a.tree)
+                              tree=a.tree, new=a.new_stack, keep_free=a.keep_free_vcpu)
     if a.cmd == "start":
         e.start([x.strip() for x in a.stacks.split(",") if x.strip()])
         return 0

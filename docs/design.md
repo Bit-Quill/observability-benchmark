@@ -196,7 +196,8 @@ Moving a pin, before a campaign starts:
 `obench campaign run --spec campaigns/headline-v1.yaml --bindings <operator file>` runs on one small controller host
 (instance role, SSH only from the operator ranges, systemd with restart on failure; anything that listens binds
 127.0.0.1). The spec in the repository lists the jobs (`adopt`, `sweep`, `round`, `tune`, `tuned_round`, `repro`,
-`experiment`, and `historical` for a round that ran earlier and is kept for diagnosis only, D-150), their dependencies, topology, plan, round index and the sweep whose frozen loader setting each job
+`experiment`, `historical` for a round that ran earlier and is kept for diagnosis only, D-150, and `provision`,
+which deploys, checks and prepares a stack and keeps it without a run, D-342), their dependencies, topology, plan, round index and the sweep whose frozen loader setting each job
 loads with; the bindings file (not in the repository) maps logical stacks and accounts to run ids, AWS profiles,
 buckets, subnets and SSH ranges. A second account is used through a role that trusts only the controller role.
 The controller and campaign roles may not change a controller, campaign or Mission Control role (their own
