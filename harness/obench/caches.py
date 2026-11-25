@@ -50,7 +50,10 @@ CH_SERVER = ("mark_cache_size", "index_mark_cache_size", "uncompressed_cache_siz
 
 def policy(env: dict) -> str:
     """D-321: the run's OS-OPT index cache policy, `off` or `default` (no value: `default`, every run before D-321)."""
-    v = (env or {}).get(POLICY_KEY) or "default"
+    v = (env or {}).get(POLICY_KEY)
+    if v is False:                  # YAML 1.1 reads an unquoted `off` as false
+        v = "off"
+    v = v or "default"
     if v not in POLICIES:
         raise ValueError("%s must be one of %s, got %r" % (POLICY_KEY, ", ".join(POLICIES), v))
     return v

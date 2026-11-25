@@ -9,7 +9,9 @@
 # before upload (D-312). Nothing is deployed; `deploy/campaign-add.sh --spec campaigns/p1-os39-nr2.yaml
 # --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both kept stacks. Topology, region, pins and
 # placements are those of campaigns/p1-os39-nr1.yaml. No run signal: adding the campaign is the operator's go. The
-# stacks are kept after the rounds (teardown: false, D-118).
+# stacks are kept after the rounds (teardown: false, D-118). Both jobs run the next round's cache policy (D-321, D-323):
+# both OpenSearch index caches off on the W2 index (set when TC-ING-01 creates it) and ClickHouse with
+# use_query_condition_cache = 0 and enable_filesystem_cache = 0 on every query of the timed units.
 schema: obench-campaign/1
 name: p1-os39-nr2
 topology: headline-v2-euw1
@@ -53,6 +55,8 @@ frozen:
 
 jobs:
   - {id: p1-nr2-w2-s, kind: round, stack: SA, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep],
-     estimate_h: 1.0, teardown: false, params: {tiers: [S], workload: w2}}
+     estimate_h: 1.0, teardown: false, params: {tiers: [S], workload: w2, os_index_caches: "off",
+              ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
   - {id: p1-nr2-w2-m, kind: round, stack: MA, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep],
-     estimate_h: 3.0, teardown: false, params: {tiers: [M], workload: w2}}
+     estimate_h: 3.0, teardown: false, params: {tiers: [M], workload: w2, os_index_caches: "off",
+              ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
