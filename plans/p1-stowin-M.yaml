@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-298: storage (TC-STO-01) and time-range scaling (TC-WIN-01) on the data a tier M round loaded earlier, with no
+# load (D-294 reuse). Runs: the setup checks p1-ser-M keeps (TC-ENV-01..04 on the ClickHouse hosts, COMPAT,
+# TC-CAL-01), TC-STO-01 (every size read-only after the settle wait, D-295) and TC-WIN-01 (the 8 queries of set win8
+# at windows 15m, 1h, 6h, 24h and 7d, 3 warm-up + 10 timed executions per cell, 60 s time-out, D-297), each with the
+# headline plan's parameters (the plan extends headline-T0.yaml, as p0-M.yaml does). Does not run: TC-ING-01 (no load: the round reads the round-1 indexes and tables the
+# job in its `data_from` loaded, after the D-294 data check and D-249's index settings check prove they hold the
+# tier's dataset as the current schema files create it), and every other test. TC-WIN-01 reads no answer-check
+# (TC-VAL-01, TC-VAL-02), floor (TC-CAL-02) or A/A (TC-AA-01) result: its driver times each cell and its report
+# shows the medians and ratios of those executions, so none of them runs. The same round index draws the same
+# windows and literal sets as a TC-WIN-01 unit of a headline round 1 (D-94 blocks).
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: p1-stowin-M
+keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-STO-01, TC-WIN-01]
