@@ -97,8 +97,8 @@ def test_row_check_expected_values_and_readings(ds):
     assert exp["totals"]["status_5xx"] == sum(1 for s in t["http_status"] if s >= 500)
     assert exp["totals"]["bytes_mod_p"] == sum(b % rowcheck.P for b in t["bytes"])
     assert exp["totals"]["trace_ids"] == len({x for x in t["trace_id"] if x})
-    assert all(k.split("|")[0] in ("app", "proxy", "log-agent", "metrics", "config-sync", "cache", "migrator",
-                                   "watchdog") for k in exp["groups"])
+    from obgen import w2
+    assert all(k.split("|")[0] in w2.CONTAINERS for k in exp["groups"])
     q = rowcheck.ch_sql("db", "cs", "w2")
     assert "FROM db.w2_logs" in q["totals"] and q["totals_names"] == list(rowcheck.W2_TOTALS)
     p = rowcheck.os_ppl("obench-w2-r1", "w2")
@@ -117,6 +117,13 @@ def test_w2_row_fetch_key_and_predicate_text():
                  "('0f', 'ab12')")
     with pytest.raises(ValueError):
         answers.fetch_text("SELECT 1 LIMIT 1", cols, [["t", "m", "x' OR '1'='1"]])
+    # D-350: a background line has no request id and is fetched by its time among the rows without one
+    t = answers.fetch_text("SELECT * FROM w2_logs WHERE x = 1 LIMIT 100", cols,
+                           [["2026-01-01 00:00:01.250", "m", ""], ["2026-01-01 00:00:02", "m", "0f"]])
+    assert t == ("SELECT * FROM (SELECT * FROM w2_logs WHERE x = 1) WHERE request_id IN ('0f') OR (request_id = '' "
+                 "AND toUnixTimestamp64Milli(timestamp) IN (1767225601249, 1767225601250, 1767225601251))")
+    assert answers.fetch_text("SELECT * FROM w2_logs LIMIT 1", cols, [["2026-01-01 00:00:01", "m", ""]]).endswith(
+        "WHERE (request_id = '' AND toUnixTimestamp64Milli(timestamp) IN (1767225600999, 1767225601000, 1767225601001))")
 
 
 def test_a_plan_runs_only_with_its_workloads_catalog(tmp_path):

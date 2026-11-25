@@ -3,7 +3,7 @@
 -- table of the plain name (obench.w2schema). {db} and {table} are filled by the harness. Plain column types and
 -- default codecs; ORDER BY the timestamp alone, so no column but time gets a sort-key advantage; bloom filters
 -- (false-positive rate 0.01, one per granule) on the three identifier columns, a text index on the lower-cased
--- message with the splitByNonAlpha tokenizer, no index on the container column (8 values). No partitioning: every
+-- message with the splitByNonAlpha tokenizer, no index on the container column (34 values). No partitioning: every
 -- W2 query reads the whole range.
 CREATE TABLE IF NOT EXISTS {db}.{table}
 (
