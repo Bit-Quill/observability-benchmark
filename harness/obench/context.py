@@ -31,11 +31,17 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
     if lg:                       # D-299: the daily layout's logs name (an alias over the day indices)
         out["os_logs"] = lg
         out["os_logs_layout"] = "daily"          # D-303: render gives the logs texts the day indices' sort
+    if env.get("workload") == "w2":      # D-308: the W2 index and database (round_targets may name them)
+        from . import w2schema
+        base = {"os_logs": out["os_logs"], "ch_database": out["clickhouse_database"]}
+        out["os_w2"] = out.get("os_w2") or w2schema.os_index(base)
+        out["w2_database"] = out.get("w2_database") or w2schema.database(base)
     return out
 
 
 def dataset(env: dict, tier: str) -> dict:
-    ds = (env.get("datasets") or {}).get(tier)
+    # D-308: a W2 run reads env `datasets_w2` (the W2 datasets per tier), never the W1 datasets
+    ds = (env.get("datasets_w2" if env.get("workload") == "w2" else "datasets") or {}).get(tier)
     if not ds:
         raise KeyError("env.json has no dataset for tier %s" % tier)
     man = ds.get("manifest_doc")
@@ -48,7 +54,7 @@ def dataset(env: dict, tier: str) -> dict:
 
 def pools(env: dict, params: dict, tier: str) -> render.Pools:
     spec = params.get("pools") or {}
-    ds = (env.get("datasets") or {}).get(tier) or {}
+    ds = (env.get("datasets_w2" if env.get("workload") == "w2" else "datasets") or {}).get(tier) or {}   # D-308
     p = ds.get("pools")
     if p and os.path.exists(p):
         pl = render.Pools.from_file(spec, p)

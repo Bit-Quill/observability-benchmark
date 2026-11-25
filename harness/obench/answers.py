@@ -9,7 +9,8 @@ needs a hand-written check query:
   predicate count   SELECT count() AS n FROM (<text without its final LIMIT>)
   row fetch         SELECT * FROM (<text without its final LIMIT>) WHERE row_id IN (..)
                     or WHERE toUnixTimestamp64Milli(`@timestamp`) IN (..) when only (@timestamp, body) is projected
-Only integers taken from the answers are interpolated into these texts.
+                    or WHERE request_id IN ('..') for a W2 row (D-308)
+Only integers taken from the answers, and W2 request ids checked to be hex, are interpolated into these texts.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import re
 
 from . import evidence, render, rules
 
+REQUEST_ID = re.compile(r"[0-9a-f]{1,64}")      # the W2 request ids (D-308): the only text a helper query quotes
 LIMIT_TAIL = re.compile(r"\s+LIMIT\s+\d+\s*;?\s*$", re.I)
 OS_ROW_CAP_DEFAULT = 10000
 CH_ROW_LIMIT = 1000
@@ -48,6 +50,12 @@ def fetch_text(ch_text: str, cols: list, rows: list) -> str | None:
     if kc == ["row_id"]:
         ids = sorted({int(rules.norm(r[cols.index("row_id")])) for r in rows})
         return "SELECT * FROM (%s) WHERE row_id IN (%s)" % (inner, ", ".join(map(str, ids)))
+    if kc == ["timestamp", "request_id"]:            # D-308: a W2 row fetch; ids are checked before they are quoted
+        ids = sorted({str(r[cols.index("request_id")]) for r in rows})
+        bad = [x for x in ids if not REQUEST_ID.fullmatch(x)]
+        if bad:
+            raise ValueError("request id %r is not a hex id" % bad[0][:40])
+        return "SELECT * FROM (%s) WHERE request_id IN (%s)" % (inner, ", ".join("'%s'" % x for x in ids))
     ms = sorted({int(rules.norm(r[cols.index("@timestamp")])) for r in rows})
     return "SELECT * FROM (%s) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (%s)" % (inner, ", ".join(map(str, ms)))
 
