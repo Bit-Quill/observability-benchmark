@@ -1047,6 +1047,8 @@ class Env:
     def repo_text(self, rel, commit=None) -> bytes:
         """A file of this checkout, or of `commit` (--tree) when given."""
         if not commit:
+            if not (ROOT / rel).is_file():
+                raise SystemExit("%s: not in this checkout" % rel)
             return (ROOT / rel).read_bytes()
         r = self.git("show", "%s:%s" % (commit, rel))
         if r.returncode:
