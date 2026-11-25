@@ -1056,9 +1056,10 @@ def window_html(doc: dict) -> str:
                 rows.append([escape(q), escape(win), _ms(o.get("median_ms")), _ms(h.get("median_ms")),
                              _x(c.get("os_vs_ch")), _x(o.get("ratio_to_first")), _x(h.get("ratio_to_first")),
                              escape("; ".join(c.get("problems") or []))])
-        out.append("<h4>Round %s</h4>" % escape(str(rnd)) + table(
-            ["query", "window", "OS-OPT ms", "CH ms", "OS-OPT / CH", "OS-OPT x 15m", "CH x 15m", "failed or skipped"],
-            rows))
+        head = ["query", "window", "OS-OPT ms", "CH ms", "OS-OPT / CH", "OS-OPT x 15m", "CH x 15m", "failed or skipped"]
+        if not any(r[-1] for r in rows):          # the column only where a cell failed or was skipped
+            head, rows = head[:-1], [r[:-1] for r in rows]
+        out.append("<h4>Round %s</h4>" % escape(str(rnd)) + '<div style="overflow-x:auto">%s</div>' % table(head, rows))
     errs = w.get("problems") or []
     if errs:
         out.insert(1, '<div class="warn"><b>Failed or skipped cells</b><ul>%s</ul></div>'

@@ -137,8 +137,10 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
         b, bpr = s["bytes"], s["bytes_per_row"]
         rws = []
         for k, lab in ROWS:
-            if k == "os_vs_ch":
-                rws.append([escape(lab)] + [_x(b[k].get(t)) for t in TGTS + ("total",)] + [_x(bpr[k].get("total"))])
+            if k == "os_vs_ch":                   # a ratio, written "N x" so the column reads as the GB above it
+                rws.append([escape(lab)] + ["%s x" % _x(b[k].get(t)) if b[k].get(t) is not None else "n/a"
+                                            for t in TGTS + ("total",)]
+                           + ["%s x" % _x(bpr[k].get("total")) if bpr[k].get("total") is not None else "n/a"])
             else:
                 rws.append([escape(lab)] + [_gb(b[k].get(t)) for t in TGTS + ("total",)] + [_bpr(bpr[k].get("total"))])
         r = s["ratios"]
@@ -152,12 +154,12 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
               ["CH on disk"] + [_bpr(bpr["ch_disk"].get(t)) for t in TGTS],
               ["OS-OPT on disk"] + [_bpr(bpr["os_disk"].get(t)) for t in TGTS]]
         c = s["copies"]
-        copies = ("Copies the bytes hold: OS-OPT %s replica%s per primary shard (on disk counts every copy); CH %s "
+        copies = ("Copies the bytes hold (on disk counts every copy): OS-OPT: %s replica%s per primary shard; CH: %s "
                   "shard%s with %s replica%s each." % (
                       c.get("os_replicas"), "" if c.get("os_replicas") == 1 else "s", c.get("ch_shards"),
                       "" if c.get("ch_shards") == 1 else "s", c.get("ch_replicas_per_shard"),
                       "" if c.get("ch_replicas_per_shard") == 1 else "s"))
-        rows_l = "Rows: Parquet %s; OS-OPT %s; CH %s." % tuple(
+        rows_l = "Rows: Parquet: %s; OS-OPT: %s; CH: %s." % tuple(
             " / ".join("%s %s" % (t, "{:,}".format(v) if isinstance(v, int) else "n/a")
                        for t, v in ((t, s["rows"][k].get(t)) for t in TGTS)) for k in ("parquet", "os", "ch"))
         chk = [[escape("OS-OPT" if x["system"] == "os" else "CH"), escape(str(x["target"])), escape(x["check"]),
