@@ -192,6 +192,8 @@ def html(recs: dict, concise: bool = False) -> str:
         elif not r.get("loaded_here"):
             out.append('<p class="note">No capture of the day indices in this run (os-indices.json is written by '
                        'the run that loads the logs).</p>')
+        from .chexact import html as field_html
+        out.append(field_html(concise))                     # D-313: what each system indexes
         single = next((x for x in recs.values() if x.get("layout") != "daily" and x.get("ser")), None)
         out.append(catalog_form_html(r, single))
     return "".join(out)

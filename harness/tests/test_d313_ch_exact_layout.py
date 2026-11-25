@@ -267,3 +267,30 @@ def test_q35_attribute_filter_on_the_daily_layout():
         render.render(x, "os", "ppl", render.literals(x, 1, 0, "hot", rc_d)), lg) != render.render(
         x, "os", "ppl", render.literals(x, 1, 0, "hot", rc_d)) or (x.text("os", "ppl") and "region=" in x.text("os", "ppl"))]
     assert hit == ["Q35"]
+
+
+def test_the_field_table_matches_both_files():
+    """report/chexact: every ClickHouse index named is in the ClickStack logs DDL, every OpenSearch field named has the
+    indexing the row says in the ch-exact template, and both views show the table on the daily layout."""
+    import re
+    from obench.report import chexact, logslayout
+    ddl = (REPO / "schemas" / "clickhouse" / "clickstack" / "otel_logs.sql").read_text()
+    idx = dict(re.findall(r"INDEX (\w+) (.+?) TYPE", ddl))
+    named = [m for r in chexact.ROWS for m in re.findall(r"idx_\w+", r[1])]
+    assert sorted(named) == sorted(idx)                 # every ClickHouse index is in the table, once
+    assert "ORDER BY (toStartOfFiveMinutes(Timestamp), ServiceName, Timestamp)" in ddl
+    assert "PARTITION BY toDate(Timestamp)" in ddl
+    lc, _ = _leaves(oslayout.daily_index_body(ENV, "obench-logs-d1")["mappings"]["properties"])
+    indexed = {k for k, v in lc.items() if v.get("type") == "keyword" and v.get("index") is not False}
+    assert indexed == {"traceId", "attributes.session.id", "resource_attr_keys", "resource_attr_items",
+                       "log_attr_keys", "log_attr_items", "scope_attr_keys", "scope_attr_items"}
+    for a, b, c, d, e in chexact.ROWS:
+        for f in (x.strip() for x in c.split(",")):
+            if f in lc and lc[f].get("type") == "keyword":
+                assert ("index: false" in d) == (f not in indexed), f
+    assert [r[0] for r in chexact.ROWS if r[4] != "same"] == ["Body", "ResourceAttributeItems (key=value)",
+                                                               "LogAttributeItems (key=value)"]
+    rec = {"layout": "daily", "name": "obench-logs-d1", "objects": oslayout.object_names("obench-logs-d1")}
+    for concise in (False, True):
+        h = logslayout.html({"r": rec}, concise=concise)
+        assert "What each system indexes (D-313)" in h and "idx_lower_body" in h and "ch_split_non_alpha" in h
