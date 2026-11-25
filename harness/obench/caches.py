@@ -96,7 +96,8 @@ def os_indices(env: dict, http=None) -> list:
         else:
             out.append((nm["os_logs"], "single logs"))
         from . import osspans
-        out.append((nm["os_spans"], "spans, %s (both logs layouts)" % osspans.of(env)))
+        lay = osspans.of(env)
+        out.append((nm["os_spans"], "spans (both logs layouts)" if lay == "current" else "spans, %s" % lay))
     if nm.get("os_w2"):
         out.append((nm["os_w2"], "W2"))
     return out
