@@ -36,7 +36,8 @@ schema: obench-campaign/1
 name: p1-os39-nr1
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# estimates: see D-325 (critical path MB)
+# estimates (D-325, arithmetic in docs/decisions.md): SA 1.5 h; SB 1.5 h (A/A) + 2.5 h (Improved) = 4.0 h; MA 4.0 h;
+# MB 9.0 h, the critical path (the M Improved load of both OpenSearch indexes and ClickHouse, then (a)'s tests)
 estimate_h: 9.0
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`

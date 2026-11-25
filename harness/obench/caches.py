@@ -24,7 +24,8 @@ with the same bodies, so an index created under the other policy is reported wit
 
 D-322: `convert` changes an existing index to the policy without a reload: `index.requests.cache.enable` is dynamic,
 `index.queries.cache.enabled` is static, so the step closes the index, sets both, opens it again, and compares the
-documents, store size, segment count, sort, every other setting and the mapping before and after; any difference, or
+documents, the segment list of every shard (name, documents, size), the sort, every other setting and the mapping
+before and after (the store size and the translog are recorded: a close flushes the translog); any difference, or
 a close or update the domain refuses, makes it refuse with a message that the index must be loaded again.
 """
 from __future__ import annotations
@@ -203,7 +204,11 @@ def _snapshot(o, index: str) -> dict:
     c, cat = o.json("GET", "/_cat/indices/%s?format=json&bytes=b&h=health,status,pri,docs.count,store.size" % index,
                     timeout_s=120)
     row = (cat or [{}])[0] if c == 200 and isinstance(cat, list) else {}
-    c2, seg = o.json("GET", "/%s/_stats/segments,docs,store" % index, timeout_s=120)
+    c2, seg = o.json("GET", "/%s/_stats/segments,docs,store,translog" % index, timeout_s=120)
+    c5, sl = o.json("GET", "/_cat/segments/%s?format=json&h=shard,segment,docs.count,size&bytes=b" % index,
+                    timeout_s=120)
+    seglist = sorted((str(x.get("shard")), str(x.get("segment")), str(x.get("docs.count")), str(x.get("size")))
+                     for x in sl) if c5 == 200 and isinstance(sl, list) else None
     prim = (((seg or {}).get("_all") or {}).get("primaries") or {}) if c2 == 200 and isinstance(seg, dict) else {}
     c3, st = o.json("GET", "/%s/_settings?flat_settings=true" % index, timeout_s=120)
     sets = (((st or {}).get(index) or {}).get("settings") or {}) if c3 == 200 and isinstance(st, dict) else {}
@@ -212,6 +217,9 @@ def _snapshot(o, index: str) -> dict:
     return {"health": row.get("health"), "status": row.get("status"), "primaries": row.get("pri"),
             "docs": row.get("docs.count"), "store_bytes": row.get("store.size"),
             "segments": (prim.get("segments") or {}).get("count"), "docs_primaries": (prim.get("docs") or {}).get("count"),
+            "segments_list_sha256": hashlib.sha256(json.dumps(seglist).encode()).hexdigest() if seglist else None,
+            "segments_bytes": sum(int(x[3]) for x in seglist) if seglist else None,
+            "translog_bytes": (prim.get("translog") or {}).get("size_in_bytes"),
             "settings": {k: v for k, v in sets.items() if k not in CONVERT_IGNORE},
             "caches": {k: sets.get(k) for k in OS_KEYS},
             "sort": {k: sets.get(k) for k in ("index.sort.field", "index.sort.order")},
@@ -271,8 +279,14 @@ def convert(o, index: str, pol: str = "off", *, allowed: tuple = (), green_timeo
     rec["total_s"] = round(time.monotonic() - t0, 3)
     after = _snapshot(o, index)
     rec["after"] = after
-    changed = [k for k in ("health", "status", "primaries", "docs", "store_bytes", "segments", "docs_primaries",
-                           "settings", "sort", "mapping_sha256") if before[k] != after[k]]
+    # the data are the segments: every shard's segment list (name, docs, size) must be the same; the store size is
+    # recorded, not compared: a close flushes and trims the translog, so the store of a freshly loaded index shrinks
+    # by its translog while the segments stay as they were (seen on the S preview)
+    changed = [k for k in ("health", "status", "primaries", "docs", "segments", "docs_primaries",
+                           "segments_list_sha256", "segments_bytes", "settings", "sort", "mapping_sha256")
+               if before.get(k) != after.get(k)]
+    rec["store_change"] = {"store_bytes": [before.get("store_bytes"), after.get("store_bytes")],
+                           "translog_bytes": [before.get("translog_bytes"), after.get("translog_bytes")]}
     got = {k: str(after["caches"].get(k)).lower() for k in OS_KEYS}
     problems = []
     if not (isinstance(ucode, int) and 200 <= ucode < 300):
