@@ -13,6 +13,8 @@ Stack job phases (sweep, round, tuned_round, repro, experiment):
     conductor and its loaders are stopped, the attempt's run folder is archived under `aborted-<n>/` with the reason,
     its load targets are dropped on both engines) -> preparing (current code tree) -> ready -> running as a new
     conductor run `<run>-<job>-a<n+1>`; every aborted attempt is listed in the job record.
+Provision (provision, D-342): the stack job phases up to ready, then done with the stack kept; nothing is loaded
+    and no plan runs.
 Adopted stack (adopt): running -> done (the conductor halted at the round boundary it was told to stop at).
 Tune (tune, D-62): pending -> preparing -> preflight -> trials (one conductor run per candidate slot) -> archiving
     -> tearing_down -> done; the selection by the rule of plans/T1-candidates.yaml is frozen in state `tuned`, and
@@ -39,7 +41,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from .spec import HISTORICAL, STACK_KINDS, load_bindings, load_spec
+from .spec import HISTORICAL, PROVISION, STACK_KINDS, load_bindings, load_spec
 
 STACK_VCPU = {"headline": 112, "headline-v2": 112, "headline-v2-extos": 112, "headline-v2-euw1": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
@@ -1173,6 +1175,13 @@ class Engine:
                 return self.infra_failure(job, js, "prepare: " + out[-500:], reprepare=True)
             return
         if ph == "ready":
+            if job.kind == PROVISION:
+                # D-342: deployed (or existing), checked and prepared; nothing is loaded and no plan runs
+                js["ended"] = iso()
+                self.set_phase(job.id, "done", "provisioned: checked and prepared, nothing loaded; stack kept")
+                self.event(job.id, "job_finished", "%s %s provisioned: checked and prepared, nothing loaded (stack "
+                           "kept)" % (job.kind, run))
+                return
             if not all(self.done(d) for d in job.run_needs):
                 return
             sig = job.params.get("run_signal") or (self.bind.get("run_signals") or {}).get(job.id)

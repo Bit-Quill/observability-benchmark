@@ -37,12 +37,15 @@ def main(argv=None) -> int:
     ad = sub.add_parser("add", help="add a campaign to this running controller as its own engine instance (D-170)",
                         description="Create instances/<spec name>/ (bindings with only the given stacks, each "
                         "existing: true with env_from; instance.env), install and start obench-campaign@<spec name> "
-                        "and check its first poll: every job checking an existing stack, no deploy. "
+                        "and check its first poll: every job checking an existing stack, no deploy (a --new-stack: deploying). "
                         "Run on the controller (deploy/campaign-add.sh runs it from an operator checkout).")
     ad.add_argument("--bindings", default="/opt/obench-campaign/bindings.yaml", help="the controller's bindings")
     ad.add_argument("--spec", required=True, help="campaigns/<spec>.yaml in the controller's code tree")
     ad.add_argument("--stack", action="append", default=[], metavar="LOGICAL=RUN",
                     help="a stack of the spec and the controller's stack run id it uses (repeatable)")
+    ad.add_argument("--new-stack", action="append", default=[], metavar="LOGICAL",
+                    help="a stack of the spec that the instance deploys (D-340), as a kept stack of the controller "
+                    "with run id <deployment><logical> (repeatable)")
     ad.add_argument("--hold", action="store_true", help="every job waits for the run signal <job>-go")
     ad.add_argument("--replace", action="store_true", help="stop the instance and move instances/<id>/ aside first")
     ad.add_argument("--ttl", default=None, help="bindings ttl of the instance (default: the controller's)")
@@ -58,7 +61,7 @@ def main(argv=None) -> int:
         from .instance import Refused, add
         try:
             return add(a.bindings, a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, poll_s=a.poll_s,
-                       wait_s=a.wait_s, tree_from=a.tree_from, tree_commit=a.tree_commit)
+                       wait_s=a.wait_s, tree_from=a.tree_from, tree_commit=a.tree_commit, new_items=a.new_stack)
         except Refused as e:
             sys.stderr.write("obench campaign add: refused: %s\n" % e)
             return 2
