@@ -157,9 +157,26 @@ class Conductor:
             problems.append(g12["detail"])
         return problems
 
+    def loaded_targets(self, st, by_key) -> dict:
+        """D-299: {round: {system: {targets}}} that a load step (TC-ING-01) of this execution loads, its unfinished
+        steps only; a load step's targets are its `targets` parameter (the driver's default: logs and spans)."""
+        from .drivers.ingest import DEFAULT_TARGETS
+        out = {}
+        for rec in st.get("steps") or []:
+            step = by_key.get(rec["key"])
+            if step is None or rec.get("status") in ("done", "skipped", "invalid"):
+                continue
+            if getattr(step.test, "phase", None) == "load" and getattr(step.test, "type", None) == "ingest":
+                tg = (getattr(step.test, "params", None) or {}).get("targets") or DEFAULT_TARGETS
+                for s in getattr(step, "systems", None) or ():
+                    out.setdefault(step.round, {}).setdefault(s, set()).update(tg.get(s, DEFAULT_TARGETS.get(s, [])))
+        return out
+
     def reused_os_rounds(self, st, by_key) -> list:
         """D-249: the rounds whose OS-OPT indexes a step of this execution reads before the execution loads them
-        (a `--reuse-load` run, a resumed run past its load, a run without a load step)."""
+        (a `--reuse-load` run, a resumed run past its load, a run without a load step, D-299: a load step that loads
+        only some of the indexes)."""
+        from .loaders.os_bulk import TARGETS
         loaded, need = set(), []
         for rec in st.get("steps") or []:
             step = by_key.get(rec["key"])
@@ -168,7 +185,11 @@ class Conductor:
                 continue
             ph, typ = getattr(step.test, "phase", None), getattr(step.test, "type", None)
             if ph == "load" and typ == "ingest":
-                loaded.add(step.round)
+                tg = ((getattr(step.test, "params", None) or {}).get("targets") or {}).get("os")
+                if tg is None or set(TARGETS) <= set(tg):
+                    loaded.add(step.round)
+                elif step.round not in need:
+                    need.append(step.round)
             elif ph in NEEDS_DATA and step.round not in loaded and step.round not in need:
                 need.append(step.round)
         return need
@@ -189,7 +210,8 @@ class Conductor:
             env = self.lane_env("os", r)
             nm = names(env)
             try:
-                rec = settings_check(env, {t: nm[k] for t, (k, _, _) in TARGETS.items()})
+                skip = (self.loaded_targets(st, by_key).get(r) or {}).get("os") or set()
+                rec = settings_check(env, {t: nm[k] for t, (k, _, _) in TARGETS.items() if t not in skip})
             except Exception as e:  # noqa: BLE001  an unreadable index is not reused
                 rec = {"ok": False, "indices": {}, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
             recs[str(r)] = rec
@@ -203,19 +225,27 @@ class Conductor:
     def unloaded_rounds(self, st, by_key) -> dict:
         """D-294: {round: systems} of the rounds whose steps read data that no step of this execution loads (a plan
         without a load step, `--reuse-load`); steps already finished are left out. A resumed run whose load step
-        is in its step list is not listed (its load proved the data, G-03)."""
-        steps = [(rec, by_key.get(rec["key"])) for rec in st.get("steps") or []]
-        loads = {getattr(step, "round", None) for _, step in steps if step is not None and
-                 getattr(step.test, "phase", None) == "load" and getattr(step.test, "type", None) == "ingest"}
+        is in its step list is not listed (its load proved the data, G-03). D-299: a load step proves only the
+        systems and targets it loads; unloaded_signals gives the signals of each system left to check."""
+        return {r: sorted(v, key=SYSTEMS.index) for r, v in self.unloaded_signals(st, by_key).items()}
+
+    def unloaded_signals(self, st, by_key) -> dict:
+        """{round: {system: [signals]}} that steps of this execution read and no load step of it loads."""
+        from .datacheck import SIGNALS
+        loads = self.loaded_targets(st, by_key)
         out = {}
-        for rec, step in steps:
+        for rec in st.get("steps") or []:
+            step = by_key.get(rec["key"])
             rnd = getattr(step, "round", None)
-            if step is None or rnd is None or rec.get("status") in ("done", "skipped", "invalid") or rnd in loads:
+            if step is None or rnd is None or rec.get("status") in ("done", "skipped", "invalid"):
                 continue
             systems = [s for s in (getattr(step, "systems", None) or ()) if s in SYSTEMS]
-            if getattr(step.test, "phase", None) in NEEDS_DATA and systems:
-                sy = out.setdefault(rnd, [])
-                sy.extend(s for s in systems if s not in sy)
+            if getattr(step.test, "phase", None) not in NEEDS_DATA:
+                continue
+            for s in systems:
+                left = [g for g in SIGNALS if g not in ((loads.get(rnd) or {}).get(s) or set())]
+                if left:
+                    out.setdefault(rnd, {})[s] = left
         return out
 
     def data_problem(self, st, by_key) -> str | None:
@@ -223,15 +253,25 @@ class Conductor:
         system's indexes or tables hold exactly the tier's dataset (the row check's readings against the dataset's
         expected values) and each ClickHouse table is the current schema file's. Recorded in data-check.json.
         -> the halt reason, or None."""
-        rounds = self.unloaded_rounds(st, by_key)
+        rounds = self.unloaded_signals(st, by_key)
         if not rounds:
             return None
         from . import datacheck
         recs, why = {}, None
-        for r, systems in sorted(rounds.items()):
+        for r, per in sorted(rounds.items()):
+            groups = {}
+            for s, sigs in per.items():
+                groups.setdefault(tuple(sigs), []).append(s)
             try:
-                rec = datacheck.check(lambda s, r=r: self.lane_env(s, r), sorted(systems, key=SYSTEMS.index),
-                                      dataset(self.env, self.plan.tier))
+                rec = None
+                for sigs, systems in sorted(groups.items()):
+                    one = datacheck.check(lambda s, r=r: self.lane_env(s, r), sorted(systems, key=SYSTEMS.index),
+                                          dataset(self.env, self.plan.tier), signals=sigs)
+                    if rec is None:
+                        rec = one
+                    else:
+                        rec["checks"] += one["checks"]
+                        rec["ok"] = rec["ok"] and one["ok"]
             except Exception as e:  # noqa: BLE001  no expected values or no reading: nothing is proven
                 rec = {"ok": False, "checks": [], "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
             recs[str(r)] = rec
@@ -298,6 +338,10 @@ class Conductor:
                "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
                "queries": step.queries, "params": step.test.params, "targets": env["targets"],
                "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
+        pf = getattr(self, "_prefilter", None)
+        if pf and system in ("os", "both"):
+            from . import oslayout
+            man["os_query_settings"] = oslayout.unit_record(pf["enter"])      # D-299
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
@@ -522,6 +566,43 @@ class Conductor:
             return self._execute(steps, resume, report)
         finally:
             self.join_watchers()            # every exit, also a halt or STOP right after a load unit
+            self.prefilter_exit()           # D-299: the pre-filter back to its default after a daily run
+
+    def prefilter_enter(self, steps) -> dict | None:
+        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: a
+        daily run sets its value, any other run clears a value left on the domain); the record goes to
+        os-query-settings.json and into every OS-OPT unit's manifest."""
+        from . import oslayout
+        rounds = sorted({s.round for s in steps if "os" in (getattr(s, "systems", None) or ())})
+        if self.env.get("kind") == "fake" or not rounds:
+            return None
+        env = self.lane_env("os", rounds[0])
+        try:
+            rec = oslayout.prefilter_enter(env)
+        except Exception as e:  # noqa: BLE001  recorded; the units record that the setting was not readable
+            rec = {"layout": oslayout.of(env), "status": "not readable", "error": "%s: %s" % (
+                type(e).__name__, str(e)[:300]), "requested": oslayout.prefilter(env)}
+        self._prefilter = {"env": env, "enter": rec}
+        doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
+        doc.setdefault("enter", []).append(rec)
+        write_json(self.run.p(oslayout.RECORD), doc)
+        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"))
+        return rec
+
+    def prefilter_exit(self) -> None:
+        from . import oslayout
+        pf = getattr(self, "_prefilter", None)
+        if not pf:
+            return
+        self._prefilter = None
+        try:
+            rec = oslayout.prefilter_exit(pf["env"], pf["enter"])
+        except Exception as e:  # noqa: BLE001
+            rec = {"error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+        if rec is not None:
+            doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
+            doc.setdefault("exit", []).append(rec)
+            write_json(self.run.p(oslayout.RECORD), doc)
 
     def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
@@ -545,6 +626,7 @@ class Conductor:
             self.run.save_state(st)
             self.run.event("halt", state="preflight_failed", reason=why)
             return st
+        self.prefilter_enter(steps)
         for rec in st["steps"]:
             if rec["status"] in ("done", "skipped", "invalid"):
                 continue

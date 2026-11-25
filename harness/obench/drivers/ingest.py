@@ -584,8 +584,10 @@ def _after_load(ctx, env, ds, loader, targets, tier, per, groups, dropped) -> di
                                                           "check": "row check (obench.rowcheck)",
                                                           "targets": checks})
     if ctx.system == "os" and env.get("kind") != "fake":
-        capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
-        mrec = merge_record(env, [_os_index(env, t) for t in targets])
+        from .. import oslayout
+        conc = oslayout.expand(env, [_os_index(env, t) for t in targets])     # D-299: each index behind an alias
+        capture_os_indices(env, conc, ctx.ad)
+        mrec = merge_record(env, conc)
         write_json(os.path.join(ctx.ad, MERGE_CHECK), mrec)
         write_json(os.path.join(ctx.ad, MAPPING_CHECK), mapping_record(env, {t: _os_index(env, t) for t in targets}))
     if ctx.system in ("ch", "cs") and env.get("kind") != "fake":

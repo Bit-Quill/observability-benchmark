@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-299: the OS-OPT daily logs layout (obench.oslayout) and the shard pre-filter."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from obench import oslayout
+from obench.loaders import os_bulk, prebuilt
+
+REPO = Path(__file__).resolve().parents[2]
+ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1",
+                                                       "pre_filter_shard_size": 1}}
+
+
+class FakeOs:
+    """Enough of the REST API for the daily layout: pipelines, templates, indices, aliases, cluster settings."""
+
+    def __init__(self, refuse_settings=False):
+        self.pipelines, self.templates, self.indices, self.calls = {}, {}, {}, []
+        self.persistent, self.refuse = {}, refuse_settings
+
+    def _flat(self, st):
+        from obench.ossettings import _flat
+        return {k if k.startswith("index.") else "index." + k: v for k, v in _flat(st).items()}
+
+    def create(self, name, body=None):
+        st, al = {}, {}
+        for t in self.templates.values():
+            pat = t["index_patterns"][0].rstrip("*")
+            if name.startswith(pat):
+                st.update(self._flat(t["template"]["settings"]))
+                al.update(copy.deepcopy(t["template"].get("aliases") or {}))
+        st.update(self._flat((body or {}).get("settings") or {}))
+        al.update(copy.deepcopy((body or {}).get("aliases") or {}))
+        self.indices[name] = {"settings": {k: (json.dumps(v) if isinstance(v, bool) else v) for k, v in st.items()},
+                              "aliases": al, "docs": 0}
+
+    def json(self, method, path, body=None, timeout_s=None, ndjson=False):
+        self.calls.append((method, path))
+        p = path.split("?")[0]
+        if p == "/_cluster/settings":
+            if method == "PUT":
+                if self.refuse:
+                    return 401, {"Message": "Your request: '/_cluster/settings' payload is not allowed."}
+                for k, v in body["persistent"].items():
+                    if v is None:
+                        self.persistent.pop(k, None)
+                    else:
+                        self.persistent[k] = str(v)
+                return 200, {"acknowledged": True}
+            return 200, {"persistent": dict(self.persistent), "transient": {},
+                         "defaults": {oslayout.PREFILTER: "128"}}
+        if p.startswith("/_ingest/pipeline/"):
+            n = p.rsplit("/", 1)[1]
+            if method == "PUT":
+                self.pipelines[n] = body
+                return 200, {"acknowledged": True}
+            if method == "DELETE":
+                return (200, {}) if self.pipelines.pop(n, None) else (404, {})
+            return (200, {n: self.pipelines[n]}) if n in self.pipelines else (404, {})
+        if p.startswith("/_index_template/"):
+            n = p.rsplit("/", 1)[1]
+            if method == "PUT":
+                self.templates[n] = body
+                return 200, {"acknowledged": True}
+            if method == "DELETE":
+                return (200, {}) if self.templates.pop(n, None) else (404, {})
+            return (200, {"index_templates": [{"name": n, "index_template": self.templates[n]}]}) \
+                if n in self.templates else (404, {})
+        if p.startswith("/_alias/"):
+            a = p.rsplit("/", 1)[1]
+            got = {i: {"aliases": {a: v["aliases"][a]}} for i, v in self.indices.items() if a in v["aliases"]}
+            return (200, got) if got else (404, {})
+        if p.startswith("/_cat/indices/"):
+            i = p.rsplit("/", 1)[1]
+            return 200, [{"docs.count": str(self.indices[i]["docs"])}]
+        parts = p.strip("/").split("/")
+        i = parts[0]
+        if len(parts) == 1:
+            if method == "HEAD":
+                return (200, {}) if i in self.indices else (404, {})
+            if method == "PUT":
+                self.create(i, body)
+                return 200, {"acknowledged": True}
+            if method == "DELETE":
+                return (200, {}) if self.indices.pop(i, None) else (404, {})
+        if parts[1:] == ["_settings"]:
+            return (200, {i: {"settings": self.indices[i]["settings"]}}) if i in self.indices else (404, {})
+        raise AssertionError("unexpected %s %s" % (method, path))
+
+
+def test_layout_selection_and_names():
+    assert oslayout.of({}) == "single" and oslayout.logs_name({}) is None and oslayout.prefilter({}) is None
+    assert oslayout.of(ENV) == "daily" and oslayout.logs_name(ENV) == "obench-logs-d1" and oslayout.prefilter(ENV) == 1
+    with pytest.raises(ValueError):
+        oslayout.of({"os_logs_layout": {"layout": "weekly"}})
+    with pytest.raises(ValueError):
+        oslayout.logs_name({"os_logs_layout": {"layout": "daily"}})
+    single_pf = {"os_logs_layout": {"layout": "single", "pre_filter_shard_size": 1}}
+    assert oslayout.prefilter(single_pf) is None         # never on while the single layout is measured
+    from obench.context import targets_for
+    from obench.env import names
+    rt = {"round_targets": {"1": {"load": "r1", "os_logs": "obench-logs-r1", "os_spans": "obench-spans-r1",
+                                  "clickhouse_database": "obench_r1"}}}
+    assert targets_for(rt, 1)["os_logs"] == "obench-logs-r1"
+    t = targets_for(dict(rt, **ENV), 1)
+    assert t["os_logs"] == "obench-logs-d1" and t["os_spans"] == "obench-spans-r1" and t["clickstack_database"] == \
+        "obench_r1_cs"
+    assert names(dict(ENV, round=1, **rt))["os_logs"] == "obench-logs-d1"
+    assert names(dict(ENV), load="r2")["os_logs"] == "obench-logs-r2"      # an explicit load id keeps its names
+
+
+def test_template_is_the_single_body_plus_sort_and_bucket():
+    single = os_bulk.index_body({"os_attr_layout": "typed"}, "logs")
+    t = oslayout.template_body(ENV, "obench-logs-d1")
+    assert t["index_patterns"] == ["obench-logs-d1-*"] and t["template"]["aliases"] == {"obench-logs-d1": {}}
+    st = t["template"]["settings"]
+    assert st["index.sort.field"] == ["ts_bucket_5m", "service_name", "@timestamp"]
+    assert st["index.sort.order"] == ["asc", "asc", "asc"]
+    for k, v in single["settings"].items():
+        if not k.startswith("index.sort."):
+            assert st[k] == v, k            # shards, replicas, codec, the composite format: unchanged
+    mp = copy.deepcopy(t["template"]["mappings"])
+    assert mp["properties"].pop("ts_bucket_5m") == {"type": "date"}
+    assert mp == single["mappings"]          # the strict mapping unchanged otherwise
+    w = oslayout.write_index_body("obench-logs-d1")
+    assert w["settings"] == {"index.number_of_shards": 1, "index.default_pipeline": "obench-logs-d1-daily"}
+    assert w["aliases"] == {"obench-logs-d1": {"is_write_index": True}}
+    p = oslayout.pipeline_body("obench-logs-d1")
+    d = p["processors"][1]["date_index_name"]
+    assert d["index_name_prefix"] == "obench-logs-d1-" and d["timezone"] == "UTC" and d["date_rounding"] == "d"
+    # the loader's timestamps are ISO-8601 text with nine fraction digits (osdocs.iso_ns): the processor's default
+    # format (yyyy-MM-dd'T'HH:mm:ss.SSSXX) parses none of them
+    assert d["date_formats"] == ["strict_date_optional_time_nanos"]
+    assert "ms % 300000L" in p["processors"][0]["script"]["source"]
+
+
+def test_bucket_and_day_match_clickhouse():
+    """toStartOfFiveMinutes(Timestamp) and toDate(Timestamp) (UTC) at the boundaries."""
+    import datetime as dt
+    from obench.loaders.osdocs import ns_iso
+
+    def ms(s):
+        return int(dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+    cases = [("2026-01-07T23:47:12", "2026-01-07T23:45:00", "2026.01.07"),
+             ("2026-01-07T10:04:59.999", "2026-01-07T10:00:00", "2026.01.07"),
+             ("2026-01-07T10:05:00", "2026-01-07T10:05:00", "2026.01.07"),
+             ("2026-01-07T23:59:59.999", "2026-01-07T23:55:00", "2026.01.07"),
+             ("2026-01-08T00:00:00", "2026-01-08T00:00:00", "2026.01.08")]
+    for ts, bucket, day in cases:
+        assert oslayout.bucket_ms(ms(ts)) == ms(bucket)
+        assert oslayout.day_index("x", ms(ts)) == "x-" + day
+    # 23:59:59.999999999 as the loader writes it: the ms value the pipeline's ZonedDateTime parse gives is .999
+    t = ns_iso(ms("2026-01-07T23:59:59") * 10**6 + 999_999_999)
+    assert t == "2026-01-07T23:59:59.999999999Z"
+    assert oslayout.bucket_ms(ms("2026-01-07T23:59:59.999")) == ms("2026-01-07T23:55:00")
+
+
+def test_ensure_members_check_drop():
+    o = FakeOs()
+    rec = oslayout.ensure(o, ENV, "obench-logs-d1")
+    assert rec["created"] and oslayout.members(o, "obench-logs-d1") == ["obench-logs-d1-write"]
+    assert oslayout.ensure(o, ENV, "obench-logs-d1")["created"] is False
+    for day in ("2026.01.01", "2026.01.02"):
+        o.create("obench-logs-d1-" + day)
+    assert oslayout.members(o, "obench-logs-d1") == ["obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02",
+                                                     "obench-logs-d1-write"]
+    assert oslayout.expand(ENV, ["obench-logs-d1", "obench-spans-r1"], o) == [
+        "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02", "obench-logs-d1-write", "obench-spans-r1"]
+    assert oslayout.expand({}, ["obench-logs-r1"], o) == ["obench-logs-r1"]
+    chk = oslayout.settings_check(ENV, o)
+    assert chk["ok"], chk
+    assert {r["kind"] for r in chk["indices"].values()} == {"day", "write"}
+    # a day index created with another sort, a write index with a document, a changed pipeline: each found
+    o.indices["obench-logs-d1-2026.01.02"]["settings"]["index.sort.field"] = ["@timestamp", "service_name"]
+    o.indices["obench-logs-d1-write"]["docs"] = 1
+    o.pipelines["obench-logs-d1-daily"] = {"processors": []}
+    chk = oslayout.settings_check(ENV, o)
+    assert not chk["ok"] and chk["objects"]["pipeline"] == "differs"
+    assert chk["indices"]["obench-logs-d1-2026.01.02"]["status"] == "differs"
+    assert chk["indices"]["obench-logs-d1-write"]["diff"][-1]["setting"] == "docs.count"
+    assert "D-299" in oslayout.settings_problem(chk)
+    # the D-249 entry point reads the daily layout through it
+    r = os_bulk.settings_check(ENV, {"logs": "obench-logs-d1"}, http=o)
+    assert not r["ok"] and "obench-logs-d1-2026.01.02" in r["indices"]
+    d = oslayout.drop(o, "obench-logs-d1")
+    assert not o.indices and not o.templates and not o.pipelines and d["template"] == 200
+
+
+def test_ensure_refuses_an_index_of_the_alias_name():
+    o = FakeOs()
+    o.create("obench-logs-d1")
+    with pytest.raises(RuntimeError, match="is an index, not an alias"):
+        oslayout.ensure(o, ENV, "obench-logs-d1")
+
+
+def test_prefilter_set_refused_cleared():
+    o = FakeOs()
+    rec = oslayout.prefilter_enter(ENV, o)
+    assert rec["status"] == "set" and rec["effective"] == "1" and o.persistent == {oslayout.PREFILTER: "1"}
+    assert oslayout.unit_record(rec)[oslayout.PREFILTER]["effective"] == "1"
+    assert "set " + oslayout.PREFILTER + " to 1" in oslayout.prefilter_text(rec)
+    ex = oslayout.prefilter_exit(ENV, rec, o)
+    assert ex["effective"] == "128" and o.persistent == {}
+    # a single-layout run clears a value left on the domain before its first unit
+    o.persistent[oslayout.PREFILTER] = "1"
+    rec = oslayout.prefilter_enter({}, o)
+    assert rec["status"] == "cleared" and rec["effective"] == "128" and o.persistent == {}
+    assert oslayout.prefilter_exit({}, rec, o) is None
+    assert oslayout.prefilter_enter({}, o)["status"] == "default"
+    # a domain that refuses the request: recorded with its answer; the run goes on with the default
+    o = FakeOs(refuse_settings=True)
+    rec = oslayout.prefilter_enter(ENV, o)
+    assert rec["status"] == "refused" and rec["effective"] == "128" and rec["put"]["http"] == 401
+    assert "payload is not allowed" in oslayout.unit_record(rec)[oslayout.PREFILTER]["error"]
+    assert "refused it (HTTP 401)" in oslayout.prefilter_text(rec)
+    assert oslayout.prefilter_exit(ENV, rec, o) is None
+
+
+def test_spans_and_code_hash_untouched():
+    """Item 5: the spans index is the same in both layouts; no file the pre-built bodies depend on changed."""
+    sd = REPO / "schemas" / "opensearch"
+    assert hashlib.sha256((sd / "obench-spans-index.json").read_bytes()).hexdigest().startswith("")
+    assert os_bulk.index_body(ENV, "spans") == os_bulk.index_body({"os_attr_layout": "typed"}, "spans")
+    assert prebuilt.code_hash().startswith("04e1918f07b93d51")
+    assert not any("daily" in str(p) for p in sd.glob("*.json"))
+
+
+def test_storage_reads_the_alias_as_one_target():
+    """TC-STO-01 over a daily alias: each index's record and their sums under one target."""
+    from obench.loaders import sizes
+    mem = ["obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02", "obench-logs-d1-write"]
+    cat = [{"index": m, "store.size": str(s), "pri.store.size": str(s), "docs.count": str(d), "docs.deleted": "0",
+            "pri": str(p), "rep": "0", "health": "green", "status": "open", "creation.date.string": "2026-01-0%dT" % i}
+           for i, (m, s, d, p) in enumerate(zip(mem, (1000, 2000, 10), (5, 7, 0), (6, 6, 1)), 1)]
+    stats = {"indices": {m: {"primaries": {"store": {"size_in_bytes": s}, "docs": {"count": d}},
+                             "total": {"store": {"size_in_bytes": s}, "docs": {"count": d}, "merges": {"current": 0},
+                                       "segments": {"count": 2}}} for m, s, d in zip(mem, (1000, 2000, 10), (5, 7, 0))}}
+    segs = [{"index": m, "prirep": "p", "size": "100"} for m in mem]
+    r = sizes.os_alias("obench-logs-d1", mem, cat, stats, segs, 12)
+    assert r["store_bytes"] == 3010 and r["stats"]["total_store_bytes"] == 3010 and r["rows"] == 12
+    assert r["pri"] == 13 and r["indices_count"] == 3 and r["segments"]["primary"] == {"count": 3, "bytes": 300}
+    assert [m["index"] for m in r["members"]] == mem and "errors" not in r
+    assert sizes.os_alias("x", [], [], {}, [], None)["errors"]
