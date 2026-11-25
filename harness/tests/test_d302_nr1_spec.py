@@ -191,8 +191,8 @@ def test_all_four_stacks_end_to_end_in_parallel_on_the_fake_backend(tmp_path):
             man = json.loads(sorted(run.glob("r1-TC-ING-01-os/a*/manifest.json"))[-1].read_text())
             if "-imp-" in job.id:
                 assert man["targets"]["os_logs"] == "obench-logs-d1" and man["targets"]["os_spans"] == "obench-spans-i1"
-                assert sorted(ser["catalog_form"], key=lambda q: int(q[1:])) == ["Q2", "Q4", "Q6", "Q27", "Q28",
-                                                                                 "Q32", "Q35"]
+                assert sorted(ser["catalog_form"], key=lambda q: int(q[1:])) == [            # D-347: Q3, Q33, Q39
+                    "Q2", "Q3", "Q4", "Q6", "Q27", "Q28", "Q32", "Q33", "Q35", "Q39"]
             assert list(run.glob("r1-TC-ING-01-cs/a*/result.json")) or job.id == "p1-nr1-imp-s"
 
 

@@ -10,7 +10,7 @@ from obench.context import render_context
 from obench.report import logslayout, textcheck
 
 ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1"}}
-REWRITTEN = ["Q2", "Q4", "Q6", "Q27", "Q28", "Q32", "Q35"]
+REWRITTEN = ["Q2", "Q3", "Q4", "Q6", "Q27", "Q28", "Q32", "Q33", "Q35", "Q39"]
 
 
 def _validation(cat, env):

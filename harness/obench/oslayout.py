@@ -96,6 +96,11 @@ SEARCH_TEXT = (
     "index: false here, and the engine refuses a search-command filter on them (HTTP 400 \"[query_string] is not "
     "supported\"); the LIKE is the one the ClickHouse text runs (ResourceAttributes['cloud.region'] LIKE "
     "'us-east-%').")
+HELPERS_TEXT = (
+    "On this layout the OS-OPT texts that return whole log rows (Q3, Q6, Q27, Q33, Q39) end with | fields - "
+    "ts_bucket_5m and the six attribute key and item arrays (D-347): those fields exist only so the day indices mirror "
+    "ClickStack's sort key and attribute text indexes, which ClickHouse keeps out of its rows, so both systems return "
+    "the log record's own fields, as on the single layout.")
 
 
 def conf(env: dict) -> dict:
@@ -476,9 +481,35 @@ def search_like(text: str, logs: str) -> str:
                                                       text[m.end():])
 
 
+# D-347: the fields the daily layout adds to every row only to mirror ClickStack's sort key and its attribute text
+# indexes. They are not log data, ClickStack returns their counterparts in no query (toStartOfFiveMinutes is in ORDER
+# BY only, the mapKeys / *AttributeItems indexes are skip-index expressions), and the ClickHouse texts select the log
+# record's own columns. A text that returns whole rows leaves them out, so it returns the same record as on the single
+# layout (at tier XS they doubled the payload of Q6, 1.81 MB to 3.79 MB for 1,000 rows).
+HELPER_FIELDS = ("ts_bucket_5m", "resource_attr_keys", "resource_attr_items", "log_attr_keys", "log_attr_items",
+                 "scope_attr_keys", "scope_attr_items")
+# the commands after which a text no longer returns the whole rows of the index (an explicit field list, an
+# aggregation, or the rows of another source)
+_PROJECTS = ("fields", "table", "stats", "top", "rare", "timechart", "chart", "join", "lookup", "append", "appendcol",
+             "patterns")
+
+
+def whole_row_fields(text: str, logs: str) -> str:
+    """The daily layout's form of a PPL text over `logs` that returns whole rows: the same text with `| fields - `
+    and the HELPER_FIELDS appended. Any other text (a field list, an aggregation, another source) is unchanged."""
+    pipes = [x.strip() for x in text.split("|")]
+    m0 = re.match(r"^source\s*=\s*([^\s|]+)(\s|$)", pipes[0] if pipes else "")
+    if not m0 or m0.group(1) != logs:
+        return text
+    if any((cmd.split(None, 1)[0] if cmd else "") in _PROJECTS for cmd in pipes[1:]):
+        return text
+    return text.rstrip() + " | fields - " + ", ".join(HELPER_FIELDS)
+
+
 def layout_text(text: str, logs: str) -> str:
-    """Every rewrite of the daily layout (D-303 newest-N sort, D-314 attribute filter) on one PPL text over `logs`."""
-    return search_like(newest_sort(text, logs), logs)
+    """Every rewrite of the daily layout (D-303 newest-N sort, D-314 attribute filter, D-347 the helper fields of a
+    whole-row text) on one PPL text over `logs`."""
+    return whole_row_fields(search_like(newest_sort(text, logs), logs), logs)
 
 
 # ------------------------------------------------------------------ the mappings behind the alias
