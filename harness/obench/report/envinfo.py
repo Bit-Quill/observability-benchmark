@@ -190,7 +190,8 @@ def ec2_html(rows) -> str:
 # ------------------------------------------------------------------ dataset
 
 def _manifest_sources(env, tier):
-    d = (env.get("datasets") or {}).get(tier) or {}
+    # D-309: a W2 run's dataset is listed under `datasets_w2`
+    d = (env.get("datasets_w2" if env.get("workload") == "w2" else "datasets") or {}).get(tier) or {}
     local = d.get("manifest")
     root = os.path.dirname(local) if local else None
     s3 = d.get("s3")
@@ -231,6 +232,15 @@ def summarize(man, chk, sha=None) -> dict:
         b["rows"] += int(f.get("rows") or 0)
     t = man.get("tier") or {}
     pods = man.get("pods") or {}
+    if man.get("workload") == "w2":       # D-309: the W2 table: rows, files and its own shape counts
+        sh = man.get("shape") or {}
+        return {"workload": "w2", "tier": t.get("name"), "seed": man.get("seed"), "generator": man.get("generator"),
+                "generator_version": man.get("version"), "manifest_sha256": sha,
+                "window": {"start_ns": (man.get("window") or {}).get("start_ns"),
+                           "end": (man.get("window") or {}).get("end"), "days": t.get("days")},
+                "rows": man.get("rows") or {}, "parquet": by,
+                "shape": {k: sh.get(k) for k in ("apps", "namespaces", "pods", "nodes", "clients", "users",
+                                                 "rare_tokens", "trace_rows")}}
     return {"tier": t.get("name"), "seed": man.get("seed"), "generator": man.get("generator"),
             "generator_version": man.get("version"), "manifest_sha256": sha,
             "window": {"start_ns": (man.get("window") or {}).get("start_ns"), "end": (man.get("window") or {}).get("end"),

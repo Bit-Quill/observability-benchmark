@@ -1270,6 +1270,9 @@ def tier_compare(docs: list, names: list) -> dict:
 
 
 def compare(docs: list, names: list | None = None) -> dict:
+    wl = sorted({str((d.get("workload") or {}).get("id") or "w1") for d in docs})
+    if len(wl) > 1:      # D-309: a W2 headline is never set beside or pooled with a W1 one
+        raise ValueError("campaigns of workloads %s cannot be compared on one page" % wl)
     names = list(names or [campaign_name(d) for d in docs])
     tiers, order = {}, []
     for d, n in zip(docs, names):

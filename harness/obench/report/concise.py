@@ -183,7 +183,7 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
     mq = mg.get("queries") or {}
     common = set((mg.get("common") or {}).get("ids") or [])
     excl = {e["qid"]: e.get("per_run") or [] for e in doc.get("exclusions") or []}
-    wq = wa.get("queries") or {}
+    wq = {} if doc.get("workload") else (wa.get("queries") or {})   # D-309: the W1 appendix lists W1 queries only
     notes = doc.get("validation_notes") or {}       # the catalog's explanation of each outcome other than match
     out = []
     for qid in list(wq) + [q for q in mq if q not in wq]:
@@ -623,6 +623,21 @@ def dataset_html(doc: dict) -> str:
         rows, pq, sh, w = d.get("rows") or {}, d.get("parquet") or {}, d.get("shape") or {}, d.get("window") or {}
         tb = sum((v or {}).get("bytes", 0) for v in pq.values())
         nf = sum((v or {}).get("files", 0) for v in pq.values())
+        if d.get("workload") == "w2":             # D-309: the one W2 table
+            kv = [("Rows", "%s container log lines (W2)" % _n(rows.get("w2"))),
+                  ("Size", "%.2f GB of Parquet in %d files (%.0f bytes per row)" % (
+                      tb / 1e9, nf, tb / rows["w2"] if rows.get("w2") else 0)),
+                  ("Time range", "%s days, %s to %s (UTC)" % (w.get("days"), _day(w.get("start_ns")),
+                                                             escape(str(w.get("end") or "n/a"))[:10])),
+                  ("Shape", "%s apps, %s namespaces, %s pods, %s nodes, %s clients, %s rare tokens" % (
+                      sh.get("apps"), sh.get("namespaces"), _n(sh.get("pods")), sh.get("nodes"), _n(sh.get("clients")),
+                      _n(sh.get("rare_tokens")))),
+                  ("Generator", "%s %s (w2), seed %s; manifest sha256 <code>%s</code>" % (
+                      escape(str(d.get("generator"))), escape(str(d.get("generator_version"))), d.get("seed"),
+                      escape(str(d.get("manifest_sha256") or "n/a"))[:16]))]
+            out.append(('<h3>Dataset, tier %s</h3>' % escape(str(tier))) + '<table class="kv">%s</table>' % "".join(
+                "<tr><th>%s</th><td>%s</td></tr>" % r for r in kv))
+            continue
         bpr = ", ".join("%s %.0f" % (s, pq[s]["bytes"] / rows[s]) for s in ("logs", "spans")
                         if (pq.get(s) or {}).get("bytes") and rows.get(s))
         kv = [("Logs", "%s rows" % _n(rows.get("logs"))), ("Spans", "%s rows%s" % (_n(rows.get("spans")), (
@@ -1096,11 +1111,13 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
             '<main class="cv"><header id="top"><h1 style="font-size:22px;margin:14px 0 2px">%s</h1><div class="sub">'
             'Concise view: %d scored round%s, one fresh stack each%s; OS-OPT (Amazon OpenSearch Service, Optimized '
             'engine) vs CH (open-source ClickHouse, %s). The <a href="%s">full report</a> has every test, gate, '
-            'chart and explanation.</div><nav class="cnav" aria-label="Contents">%s</nav></header>%s</main>%s%s</body></html>' % (
+            'chart and explanation.</div>%s<nav class="cnav" aria-label="Contents">%s</nav></header>%s</main>%s%s</body></html>' % (
                 escape(name), BASE_CSS + panel.CSS + CSS,
                 panel.top_bar(name, howto=False, views=("concise", {"concise": FILE, "full": FULL})), escape(name), n,
                 "" if n == 1 else "s", ("; tier " + escape(", ".join(tiers))) if tiers else "",
                 escape(_ch_schema(doc)), FULL,
+                ('<p class="note" id="workload"><b>%s</b></p>' % escape(doc["workload"]["note"])
+                 if doc.get("workload") else ""),     # D-309: the W2 headline is its own
                 "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in secs), body, panel.PANEL,
                 panel.script()))
 
@@ -1112,7 +1129,7 @@ def write(doc: dict, out_dir: str, name: str, root: str, wa: dict | None = None,
     try:
         from .. import catalog
         try:
-            cat = catalog.load()
+            cat = catalog.load_for((doc.get("workload") or {}).get("id"))       # D-308: the rounds' workload
         except Exception:  # noqa: BLE001  the view still builds without the unsupported notes
             cat = None
         from .explain import appendix_for, appendix_json, report_timed
