@@ -340,3 +340,48 @@ def test_the_merged_report_shows_storage_and_windows_in_both_views(tmp_path, mon
         assert "of which secondary (text) indexes" in t and "Copies the bytes hold" in t
     assert 'id="storage"' in con and 'id="window"' in con and "OS-OPT x 15m" in con
     assert "OS-OPT x shortest" in full
+
+
+def test_read_ch_reads_every_node_by_host_and_records_no_host_name():
+    class Ch:
+        hosts = ["ip-10-0-0-1.internal", "ip-10-0-0-2.internal"]
+        sent = []
+
+        def query(self, sql, host=None, timeout_s=None):
+            self.sent.append((host, sql))
+            if "system.parts" in sql:
+                return {"rows": [[2, 5, 100, 80, 600, 10, 30, 4, 9]]}
+            if "system.tables" in sql:
+                return {"rows": [[5, 100]]}
+            if "system.clusters" in sql:
+                return {"rows": [[1, 1, "ip-10-0-0-1.internal"], [2, 1, "ip-10-0-0-2.internal"]]}
+            return {"rows": [[10]]}
+    ch = Ch()
+    r = sizes.read_ch({"ch": {"cluster": "obench"}}, "cs", {"logs": ("db_cs", "otel_logs")}, ch=ch)
+    assert [n["node"] for n in r["targets"]["logs"]["nodes"]] == ["node 1", "node 2"]
+    assert {h for h, q in ch.sent if "system.parts" in q} == set(Ch.hosts)
+    assert all(q.lstrip().upper().startswith("SELECT") for _, q in ch.sent)
+    assert "ip-10" not in json.dumps(r) and r["cluster"] == {"cluster": "obench", "shards": 2,
+                                                              "replicas_per_shard": 1, "hosts": 2}
+    assert r["targets"]["logs"]["rows"] == 10 and r["targets"]["logs"]["bytes"] == 200
+
+
+def test_read_os_sends_only_gets():
+    sent = []
+
+    class H:
+        def json(self, method, path, timeout_s=None):
+            sent.append((method, path))
+            if path.startswith("/_cat/indices/"):
+                return 200, CAT
+            if "/_stats/" in path:
+                return 200, STATS
+            if path.startswith("/_cat/segments"):
+                return 200, SEGS
+            if path.startswith("/_cat/allocation"):
+                return 200, ALLOC
+            return 200, [{"index": c["index"], "store.size": c["store.size"]} for c in CAT]
+    r = sizes.read_os({}, {"logs": "obench-logs-r1", "spans": "obench-spans-r1"}, http=H(),
+                      count=lambda ix: 1, cw={"value": None, "note": "x"})
+    assert {m for m, _ in sent} == {"GET"} and len(sent) == 5
+    assert r["targets"]["spans"]["store_bytes"] == 142230811203
