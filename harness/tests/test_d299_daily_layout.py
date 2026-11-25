@@ -11,8 +11,7 @@ from obench import oslayout
 from obench.loaders import os_bulk, prebuilt
 
 REPO = Path(__file__).resolve().parents[2]
-ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1",
-                                                       "pre_filter_shard_size": 1}}
+ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1"}}
 
 
 class FakeOs:
@@ -102,14 +101,12 @@ class FakeOs:
 
 
 def test_layout_selection_and_names():
-    assert oslayout.of({}) == "single" and oslayout.logs_name({}) is None and oslayout.prefilter({}) is None
-    assert oslayout.of(ENV) == "daily" and oslayout.logs_name(ENV) == "obench-logs-d1" and oslayout.prefilter(ENV) == 1
+    assert oslayout.of({}) == "single" and oslayout.logs_name({}) is None
+    assert oslayout.of(ENV) == "daily" and oslayout.logs_name(ENV) == "obench-logs-d1"
     with pytest.raises(ValueError):
         oslayout.of({"os_logs_layout": {"layout": "weekly"}})
     with pytest.raises(ValueError):
         oslayout.logs_name({"os_logs_layout": {"layout": "daily"}})
-    single_pf = {"os_logs_layout": {"layout": "single", "pre_filter_shard_size": 1}}
-    assert oslayout.prefilter(single_pf) is None         # never on while the single layout is measured
     from obench.context import targets_for
     from obench.env import names
     rt = {"round_targets": {"1": {"load": "r1", "os_logs": "obench-logs-r1", "os_spans": "obench-spans-r1",
@@ -207,29 +204,6 @@ def test_ensure_refuses_an_index_of_the_alias_name():
         oslayout.ensure(o, ENV, "obench-logs-d1")
 
 
-def test_prefilter_set_refused_cleared():
-    o = FakeOs()
-    rec = oslayout.prefilter_enter(ENV, o)
-    assert rec["status"] == "set" and rec["effective"] == "1" and o.persistent == {oslayout.PREFILTER: "1"}
-    assert oslayout.unit_record(rec)[oslayout.PREFILTER]["effective"] == "1"
-    assert "requested 1, in effect 1 (persistent cluster setting, set by the benchmark" in oslayout.prefilter_text(rec)
-    ex = oslayout.prefilter_exit(ENV, rec, o)
-    assert ex["effective"] == "128" and o.persistent == {}
-    # a single-layout run clears a value left on the domain before its first unit
-    o.persistent[oslayout.PREFILTER] = "1"
-    rec = oslayout.prefilter_enter({}, o)
-    assert rec["status"] == "cleared" and rec["effective"] == "128" and o.persistent == {}
-    assert oslayout.prefilter_exit({}, rec, o) is None
-    assert oslayout.prefilter_enter({}, o)["status"] == "default"
-    # a domain that refuses the request: recorded with its answer; the run goes on with the default
-    o = FakeOs(refuse_settings=True)
-    rec = oslayout.prefilter_enter(ENV, o)
-    assert rec["status"] == "refused" and rec["effective"] == "128" and rec["put"]["http"] == 401
-    assert "payload is not allowed" in oslayout.unit_record(rec)[oslayout.PREFILTER]["error"]
-    assert "in effect 128 (engine default; the domain refused the setting, HTTP 401)" in oslayout.prefilter_text(rec)
-    assert oslayout.prefilter_exit(ENV, rec, o) is None
-
-
 def test_spans_and_code_hash_untouched():
     """Item 5: the spans index is the same in both layouts; no file the pre-built bodies depend on changed."""
     sd = REPO / "schemas" / "opensearch"
@@ -258,13 +232,13 @@ def test_storage_reads_the_alias_as_one_target():
 
 
 def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
-    """The record and the section of a daily run (day indices, write index, pre-filter refused) and of a single run;
-    a run from before D-299 has none."""
+    """The record and the section of a daily run (day indices, write index, the pre-filter value in effect) and of a
+    single run; a run from before D-299 has none."""
     from obench.report import logslayout
     run = tmp_path / "r"
     (run / "r1-TC-ING-01-os" / "a1").mkdir(parents=True)
     (run / "env.redacted.json").write_text(json.dumps(ENV))
-    o = FakeOs(refuse_settings=True)
+    o = FakeOs()
     enter = oslayout.prefilter_enter(ENV, o)
     (run / oslayout.RECORD).write_text(json.dumps({"enter": [enter]}))
     srt = {"field": ["ts_bucket_5m", "service_name", "@timestamp"], "order": ["asc"] * 3}
@@ -275,9 +249,9 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     rec = logslayout.run_record(str(run))
     assert rec["layout"] == "daily" and [d["index"] for d in rec["day_indices"]] == [
         "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
-    assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "refused"
+    assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "recorded"
     h = logslayout.html({"r": rec})
-    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "the domain refused the setting, HTTP 401" in h
+    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "was 128 (engine default) for every OpenSearch unit" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
     assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
@@ -287,7 +261,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     (single / "env.redacted.json").write_text(json.dumps({"os_logs_layout": {"layout": "single"}}))
     (single / oslayout.RECORD).write_text(json.dumps({"enter": [oslayout.prefilter_enter({}, FakeOs())]}))
     hs = logslayout.html({"s": logslayout.run_record(str(single))})
-    assert "single index" in hs and "was 128 (engine default) for every unit" in hs
+    assert "single index" in hs and "was 128 (engine default) for every OpenSearch unit" in hs
     old = tmp_path / "old"
     old.mkdir()
     (old / "env.redacted.json").write_text("{}")

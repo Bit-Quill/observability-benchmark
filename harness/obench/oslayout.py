@@ -5,8 +5,8 @@ ClickStack's `otel_logs` table: `PARTITION BY toDate(Timestamp)`, `ORDER BY (toS
 ServiceName, Timestamp)`, with the index set of that table: the "ch-exact" mapping). The spans index is the same in both
 layouts.
 
-A run selects the daily layout with env `os_logs_layout` {layout: daily, name: <logs name>, pre_filter_shard_size:
-<n> | absent}; the campaign engine writes it from the job's `params.os_logs_layout`. In the daily layout `name` is the
+A run selects the daily layout with env `os_logs_layout` {layout: daily, name: <logs name>}; the campaign engine
+writes it from the job's `params.os_logs_layout` (`check` refuses any other key). In the daily layout `name` is the
 run's logs name (obench.context.targets_for): the loader writes `_bulk` bodies to it and every query reads it, as in
 the single layout. Under that name the cluster holds (schemas/opensearch/daily/, `{logs}` is the name):
 
@@ -39,11 +39,12 @@ removes objects of those names, and a report of such a run renders from its own 
 check of a reused daily layout (each day index against the template, the write index against its body and empty, the
 pipeline and template present and equal to the files).
 
-The shard pre-filter (`analytics.query.pre_filter_shard_size`, default 128) is a dynamic cluster setting; the PPL
-endpoint takes no per-request value (HTTP 400 "contains unrecognized parameter"). `prefilter_enter` sets the value of
-a daily run as a persistent setting before its first unit and clears it (null) before any unit of a single-layout
-run; `prefilter_exit` clears it at the end of the run. A refused request is recorded with its answer and the run goes
-on without it. Every unit's manifest carries the record (`os_query_settings`).
+The shard pre-filter (`analytics.query.pre_filter_shard_size`, default 128) runs only for a query over at least that
+many shards. On Amazon OpenSearch Service a domain owner cannot change it (`PUT _cluster/settings` answers that the
+payload is not allowed) and the PPL endpoint takes no per-request value (HTTP 400 "contains unrecognized parameter"),
+so the benchmark never sets it and runs with the domain's value (D-345): `prefilter_enter` reads the value in effect
+and its source before a run's first unit, `in_effect` reads it again before every timed OS-OPT unit (D-316), and every
+OS-OPT unit's manifest carries the record (`os_query_settings`).
 """
 from __future__ import annotations
 
@@ -67,7 +68,6 @@ LEGACY_SUFFIX = "-ch-exact"          # D-313 names of the pipeline and the templ
 ATTR_MAPS = ((("resource",), "resource_attr_keys", "resource_attr_items"), ((), "log_attr_keys", "log_attr_items"),
              (("instrumentationScope",), "scope_attr_keys", "scope_attr_items"))
 PREFILTER = "analytics.query.pre_filter_shard_size"
-PREFILTER_DEFAULT = "128"
 RECORD = "os-query-settings.json"
 ALIGN_FILE = "mapping-align.json"
 BUCKET_MS = 300_000
@@ -123,12 +123,16 @@ def logs_name(env: dict) -> str | None:
     return str(n)
 
 
-def prefilter(env: dict):
-    """The pre-filter value a daily run asks for, or None (the single layout never sets it)."""
-    if of(env) != "daily":
-        return None
-    v = conf(env).get("pre_filter_shard_size")
-    return None if v is None else int(v)
+KEYS = ("layout", "name")
+
+
+def check(env: dict) -> None:
+    """Refuse an `os_logs_layout` key the benchmark does not read: a key that is silently ignored would look like a
+    setting of the run (D-345 removed `pre_filter_shard_size`: the domain's value is used)."""
+    extra = sorted(set(conf(env)) - set(KEYS))
+    if extra:
+        raise ValueError("os_logs_layout takes only %s, got %s (pre_filter_shard_size is the domain's own setting, "
+                         "which the benchmark reads and does not set, D-345)" % (", ".join(KEYS), ", ".join(extra)))
 
 
 def object_names(logs: str, legacy: bool = False) -> dict:
@@ -548,6 +552,9 @@ def align_mappings(o, logs: str) -> dict:
 
 
 # ------------------------------------------------------------------ the shard pre-filter
+# D-345: the benchmark reads the pre-filter threshold and never changes it. On Amazon OpenSearch Service a domain owner
+# cannot set it (PUT _cluster/settings answers that the payload is not allowed), so the value in effect is part of the
+# domain's own configuration, like its other settings (D-270), and is recorded with its source.
 def prefilter_read(o) -> dict:
     code, j = o.json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true", timeout_s=120)
     if code != 200 or not isinstance(j, dict):
@@ -555,14 +562,6 @@ def prefilter_read(o) -> dict:
     return {"readable": True, "persistent": (j.get("persistent") or {}).get(PREFILTER),
             "transient": (j.get("transient") or {}).get(PREFILTER),
             "default": (j.get("defaults") or {}).get(PREFILTER)}
-
-
-def prefilter_put(o, value) -> dict:
-    code, j = o.json("PUT", "/_cluster/settings", {"persistent": {PREFILTER: value}}, timeout_s=120)
-    r = {"request": {"persistent": {PREFILTER: value}}, "http": code, "accepted": _ok(code)}
-    if not _ok(code):
-        r["error"] = json.dumps(j, sort_keys=True)[:600]
-    return r
 
 
 def _effective(rd: dict):
@@ -581,46 +580,15 @@ def _source(rd: dict) -> str | None:
     return next((k for k in ("transient", "persistent", "default") if rd.get(k) is not None), None)
 
 
-def prefilter_enter(env: dict, http=None, apply: bool = True) -> dict:
-    """At the start of a run: the value before the run is captured (`before`). A daily run with a pre-filter value
-    sets it when `apply` (or later, prefilter_apply: D-316 sets it after the logs load, before the first timed OS-OPT
-    unit; status `pending` until then); any other run makes sure no value of ours is left (a persistent value is
-    cleared). -> the record (layout, requested, before, put, read, effective, source, status)."""
+def prefilter_enter(env: dict, http=None) -> dict:
+    """At the start of a run (D-345): the value in effect on the domain and its source, read only. -> the record
+    (layout, read, effective, source, status: "recorded", or "not readable" when the read failed)."""
     from .backends.ppl import os_http
     o = http or os_http(env)
-    lay, want = of(env), prefilter(env)
-    rec = {"layout": lay, "setting": PREFILTER, "requested": want, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                                                                       time.gmtime())}
-    before = prefilter_read(o)
-    rec["before"] = before
-    if want is not None:
-        if not apply:
-            rec["status"] = "pending"
-            rec["read"] = before
-            rec["effective"], rec["source"] = _effective(before), _source(before)
-            return rec
-        return prefilter_apply(env, rec, o)
-    if before.get("persistent") is not None:
-        rec["put"] = prefilter_put(o, None)
-        rec["status"] = "cleared" if rec["put"]["accepted"] else "not cleared"
-    else:
-        rec["status"] = "default"
+    rec = {"layout": of(env), "setting": PREFILTER, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     rec["read"] = prefilter_read(o)
     rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
-    if lay == "single" and rec["effective"] not in (None, PREFILTER_DEFAULT, rec["read"].get("default")):
-        rec["status"] = "not cleared"
-    return rec
-
-
-def prefilter_apply(env: dict, rec: dict, http=None) -> dict:
-    """D-316: set the daily run's value (persistent) in place, after the logs load; status set or refused."""
-    from .backends.ppl import os_http
-    o = http or os_http(env)
-    rec["put"] = prefilter_put(o, rec.get("requested"))
-    rec["status"] = "set" if rec["put"]["accepted"] else "refused"
-    rec["applied_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    rec["read"] = prefilter_read(o)
-    rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
+    rec["status"] = "recorded" if rec["effective"] is not None else "not readable"
     return rec
 
 
@@ -634,29 +602,12 @@ def in_effect(env: dict, http=None) -> dict:
     return {"value": _effective(rd), "source": _source(rd), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
-def prefilter_exit(env: dict, enter: dict | None, http=None) -> dict | None:
-    """At the end of a run that set the value: back to the value captured before the run (D-316; null when none was
-    set, the engine default)."""
-    if not enter or enter.get("status") != "set":
-        return None
-    from .backends.ppl import os_http
-    o = http or os_http(env)
-    back = (enter.get("before") or {}).get("persistent")
-    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "put": prefilter_put(o, back), "restored": back}
-    rec["read"] = prefilter_read(o)
-    rec["effective"] = _effective(rec["read"])
-    return rec
-
-
 def unit_record(enter: dict | None, effect: dict | None = None) -> dict | None:
-    """The `os_query_settings` entry of a unit's manifest: the run's request and, D-316, the value in effect read back
-    before the unit with its source."""
+    """The `os_query_settings` entry of a unit's manifest: the value in effect at the start of the run with its
+    source and, D-316, the value read back before the unit."""
     if not enter:
         return None
-    r = {"requested": enter.get("requested"), "status": enter.get("status"),
-         "effective": enter.get("effective"),
-         "error": ((enter.get("put") or {}).get("error") if enter.get("status") in ("refused", "not cleared")
-                   else None)}
+    r = {"status": enter.get("status"), "effective": enter.get("effective"), "source": enter.get("source")}
     if effect is not None:
         r["in_effect"] = effect
         if effect.get("value") is not None:
@@ -686,9 +637,9 @@ DOC_TEXT = (
 
 
 def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
-    """Plain sentences on the pre-filter of a run, for both report views (D-316): the value requested, the value in
-    effect with its source (read back before the timed units; a value the service set is never called the default),
-    and, when the two differ, that the requested configuration was not measured."""
+    """Plain sentences on the pre-filter of a run, for both report views: the value in effect with its source (read
+    back before the timed units, D-316; a value the service set is never called the default). A record of a run before
+    D-345, when the benchmark asked the domain for a value, keeps its own sentences."""
     if not enter:
         return ""
     st, want = enter.get("status"), enter.get("requested")
@@ -698,6 +649,12 @@ def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
     if effect and effect.get("value") is not None:
         eff.update(effective=effect["value"], source=effect.get("source"))
     val = eff.get("effective") or "not readable"
+    if st in ("recorded", "not readable") and "requested" not in enter:      # D-345
+        if eff.get("effective") is None:
+            return "%s could not be read before the run." % PREFILTER
+        return ("%s was %s (%s) for every OpenSearch unit: the shard pre-filter runs only for a query over at least "
+                "that many shards. A domain owner cannot change it on Amazon OpenSearch Service, so the benchmark "
+                "reads it and does not set it (D-345)." % (PREFILTER, val, _source_text(eff)))
     if want is None:
         if st in ("default", "cleared"):
             return "%s was %s (%s) for every unit%s." % (

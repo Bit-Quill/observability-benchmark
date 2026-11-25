@@ -70,9 +70,8 @@ CACHES_FILE = "caches.json"          # obench.caches.FILE
 
 
 def prefilter_steps(steps) -> set:
-    """D-316: the OS-OPT steps before which a daily run's pre-filter value may be set: every OS-OPT step after the
-    run's last OS-OPT load step (TC-ING-01), or every OS-OPT step when the run loads nothing; the first of them to run
-    sets it."""
+    """D-316, D-317: the OS-OPT steps after the run's last OS-OPT load step (TC-ING-01), or every OS-OPT step when the
+    run loads nothing; the first of them to run reads both systems' caches (caches_before)."""
     os_steps = [s for s in steps if "os" in (getattr(s, "systems", None) or ())]
     last_load = max((i for i, s in enumerate(os_steps) if s.test.type == "ingest"), default=-1)
     return {s.key for s in os_steps[last_load + 1:] if s.test.type != "ingest"}
@@ -629,47 +628,28 @@ class Conductor:
             return self._execute(steps, resume, report)
         finally:
             self.join_watchers()            # every exit, also a halt or STOP right after a load unit
-            self.prefilter_exit()           # D-299: the pre-filter back to its default after a daily run
 
     def prefilter_enter(self, steps) -> dict | None:
-        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: the
-        value before the run is captured; any run without a request clears a value left on the domain). D-316: a
-        daily run's value is set later, by prefilter_apply_before, after the run's OS-OPT logs load and before its
-        first other OS-OPT step. The record goes to os-query-settings.json and into every OS-OPT unit's manifest."""
+        """D-345: before the first unit, the shard pre-filter threshold in effect on the domain and its source, read
+        only (oslayout.prefilter_enter); the record goes to os-query-settings.json and into every OS-OPT unit's
+        manifest, and D-316 reads the value again before each timed OS-OPT unit."""
         from . import oslayout
         rounds = sorted({s.round for s in steps if "os" in (getattr(s, "systems", None) or ())})
         if self.env.get("kind") == "fake" or not rounds:
             return None
         env = self.lane_env("os", rounds[0])
-        self._prefilter_at = prefilter_steps(steps)
         try:
-            rec = oslayout.prefilter_enter(env, apply=False)
+            rec = oslayout.prefilter_enter(env)
         except Exception as e:  # noqa: BLE001  recorded; the units record that the setting was not readable
-            rec = {"layout": oslayout.of(env), "status": "not readable", "error": "%s: %s" % (
-                type(e).__name__, str(e)[:300]), "requested": oslayout.prefilter(env)}
+            rec = {"layout": oslayout.of(env), "setting": oslayout.PREFILTER, "status": "not readable",
+                   "effective": None, "source": None, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
         self._prefilter = {"env": env, "enter": rec}
         doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
         doc.setdefault("enter", []).append(rec)
         write_json(self.run.p(oslayout.RECORD), doc)
-        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"))
+        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"),
+                       source=rec.get("source"))
         return rec
-
-    def prefilter_apply_before(self, step) -> None:
-        """D-316: a daily run's pre-filter value is set right before the first OS-OPT step after its logs load (the
-        first OS-OPT step when the run loads nothing)."""
-        pf = getattr(self, "_prefilter", None)
-        if not pf or (pf["enter"] or {}).get("status") != "pending" or step.key not in getattr(self, "_prefilter_at", ()):
-            return
-        from . import oslayout
-        try:
-            rec = oslayout.prefilter_apply(pf["env"], pf["enter"])
-        except Exception as e:  # noqa: BLE001  recorded; the units record what is in effect
-            rec = pf["enter"]
-            rec.update(status="not readable", error="%s: %s" % (type(e).__name__, str(e)[:300]))
-        doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
-        doc.setdefault("enter", []).append(rec)
-        write_json(self.run.p(oslayout.RECORD), doc)
-        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"), step=step.key)
 
     def caches_before(self, step) -> None:
         """D-317: the caches of both systems (obench.caches), read once, before the first OS-OPT step after the logs
@@ -684,21 +664,6 @@ class Conductor:
         rec["before_step"] = step.key
         write_json(self.run.p(caches.FILE), rec)
         self.run.event("caches", problems=caches.os_problems(rec)[:5])
-
-    def prefilter_exit(self) -> None:
-        from . import oslayout
-        pf = getattr(self, "_prefilter", None)
-        if not pf:
-            return
-        self._prefilter = None
-        try:
-            rec = oslayout.prefilter_exit(pf["env"], pf["enter"])
-        except Exception as e:  # noqa: BLE001
-            rec = {"error": "%s: %s" % (type(e).__name__, str(e)[:300])}
-        if rec is not None:
-            doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
-            doc.setdefault("exit", []).append(rec)
-            write_json(self.run.p(oslayout.RECORD), doc)
 
     def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
@@ -736,7 +701,6 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
-            self.prefilter_apply_before(step)      # D-316: after the logs load, before the first timed OS-OPT step
             self.caches_before(step)               # D-317: both systems' caches, read once at the same point
             # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the

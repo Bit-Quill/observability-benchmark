@@ -10,8 +10,8 @@
 #       loads both OpenSearch indexes again.
 #   SB (tier S) and MB (tier M): the Improved layout, loaded fresh: the ch-exact daily logs under obench-logs-d1 (an
 #       alias over one index per day, D-313, D-319) and the Improved spans index obench-spans-i1 (D-320), the shard
-#       pre-filter requested after the load (D-316), the catalog-form reading (D-315). The stacks start empty, so
-#       their jobs load ClickHouse too (same schema, same data as SA/MA).
+#       pre-filter threshold the domain's own (read, never set, D-345), the catalog-form reading (D-315). The stacks
+#       start empty, so their jobs load ClickHouse too (same schema, same data as SA/MA).
 #       SB first runs the A/A control (plans/p1-nr1-aa-S.yaml): the current layout loaded on SB (OS-OPT and
 #       ClickHouse), TC-CAL-01/02 and SA's TC-SER-01; then its Improved job (plans/p1-nr1-daily-S.yaml) loads the
 #       Improved OpenSearch indexes beside them and reuses SB's ClickHouse tables. MB loads the Improved indexes and
@@ -93,7 +93,7 @@ jobs:
   - {id: p1-nr1-imp-s, kind: round, stack: SB, plan: plans/p1-nr1-daily-S.yaml, round: 1, loader_from: [sweep],
      needs: [p1-nr1-aa-s], estimate_h: 2.5, teardown: false,
      params: {tiers: [S], data_from: {campaign: p1-os39-nr1, job: p1-nr1-aa-s}, os_label: OS 3.9 Improved,
-              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1},
+              os_logs_layout: {layout: daily, name: obench-logs-d1},
               os_spans_layout: {layout: improved, name: obench-spans-i1}, os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
   # ---------------- tier M: MA current, MB Improved ----------------
   - {id: p1-nr1-cur-m, kind: round, stack: MA, plan: plans/p1-nr1-single-M.yaml, round: 1,
@@ -103,5 +103,5 @@ jobs:
   - {id: p1-nr1-imp-m, kind: round, stack: MB, plan: plans/p1-nr1-daily-full-M.yaml, round: 1,
      loader_from: [sweep, sweep-pb], estimate_h: 9.0, teardown: false,
      params: {tiers: [M], os_label: OS 3.9 Improved,
-              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1},
+              os_logs_layout: {layout: daily, name: obench-logs-d1},
               os_spans_layout: {layout: improved, name: obench-spans-i1}, os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}

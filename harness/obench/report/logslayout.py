@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-299: the OS-OPT logs layout of a run in both report views: which layout the logs had (single index or one index
 per day behind an alias), the objects of the daily layout (pipeline, template, alias, write index), each day index
-with its documents, store and sort, the shard pre-filter as the run left it (os-query-settings.json: set by the
-benchmark, refused by the domain, or at its default), and the fairness statement of the daily layout.
+with its documents, store and sort, the shard pre-filter threshold in effect on the domain (os-query-settings.json,
+read and never set, D-345; read again before each timed unit, D-316), and the fairness statement of the daily layout.
 
 A run from before D-299 (no `os_logs_layout` in its env and no os-query-settings.json) has no record and no section,
 so its reports do not change."""

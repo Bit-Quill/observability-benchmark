@@ -9,8 +9,7 @@ from obench.backends import fake
 from obench.context import render_context
 from obench.report import logslayout, textcheck
 
-ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1",
-                                                       "pre_filter_shard_size": 1}}
+ENV = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "daily", "name": "obench-logs-d1"}}
 REWRITTEN = ["Q2", "Q4", "Q6", "Q27", "Q28", "Q32", "Q35"]
 
 
