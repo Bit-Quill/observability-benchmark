@@ -90,7 +90,13 @@ side, and price (section 12).
 | Cold-test domain (TC-SER-03 only) | not deployed on the tested build, because G-16 failed (D-43). Kept for a build where G-16 passes: a second domain with the same data nodes, masters, storage, settings and schemas, replicas 1, loaded with all three indices from the same tier M dump; deleted after TC-SER-03 (D-19) | the headline cluster (no change) |
 
 Both logs sorts put time first (D-273): the OS-OPT logs index sorts by time, then service, both ascending,
-and ClickStack's `otel_logs` sorts by 5-minute bucket, then service, then time. The spans sorts are the same order
+and ClickStack's `otel_logs` sorts by 5-minute bucket, then service, then time. A job can load the OS-OPT logs in a
+second layout instead (D-299, `params.os_logs_layout`): one index per UTC day behind an alias of the run's logs name,
+each sorted by `ts_bucket_5m` (the time rounded down to 5 minutes), service and time, ascending, as ClickStack's
+`otel_logs` is partitioned by day and ordered; an ingest pipeline sets the bucket and the day during the load
+(schemas/opensearch/daily/). The shard pre-filter `analytics.query.pre_filter_shard_size` is requested for that layout
+only (D-300) and both report views state what the domain did with the request (D-301). The spans index is the same in
+both layouts. The spans sorts are the same order
 on both systems (D-266): the OS-OPT spans index sorts by service, span name, then time, as ClickStack's
 `otel_traces` does. The schemas differ in how they keep attributes (D-141): the OS-OPT logs index has one typed field
 per attribute key while ClickHouse reads maps; the OS-OPT spans index has fields of its own for the HTTP route, the
