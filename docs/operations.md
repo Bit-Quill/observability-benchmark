@@ -325,13 +325,15 @@ Control come from the same tree; the publisher's own code is the controller-wide
 by `deploy/mc-up.sh` (section 6.4). A refused add removes the staging directory. Without `--tree` nothing changes:
 the instance runs from the shared tree, and a drop-in left by an earlier instance of the same name is removed.
 
-### The daily OpenSearch logs layout (D-299, D-300)
+### The daily OpenSearch logs layout (D-299, D-300, D-313, D-316)
 
 A round job loads the OS-OPT logs as one index per UTC day when its spec sets `params.os_logs_layout: {layout: daily,
 name: <logs name>, pre_filter_shard_size: 1}` (`campaigns/p1-os39-nr1.yaml`); a job without it uses the single logs
 index (the engine writes the layout into every round job's run env, so a later job never inherits it). The name must
 not be the name of an index on the domain (an alias cannot share it). TC-ING-01 creates the pipeline
-`<name>-daily`, the template `<name>-daily` and the empty write index `<name>-write`, and loads through the alias.
+`<name>-ch-exact`, the template `<name>-ch-exact` (the ch-exact mapping, D-313) and the empty write index
+`<name>-write`, and loads through the alias. A daily layout of the earlier files under the same name is refused by
+D-249's settings check (its template and day indices differ); drop it first.
 To read what a daily run left on the domain:
 
 ```
@@ -340,11 +342,13 @@ GET _cat/aliases/<name>?v
 GET <name>-2026.01.07/_settings/index.sort*
 ```
 
-Before its first unit the conductor asks the domain to set `analytics.query.pre_filter_shard_size` for a daily run and
-clears any value before a single-layout run; `os-query-settings.json` in the run folder and each OS-OPT unit's
-`manifest.json` (`os_query_settings`) record what the domain answered. Removing a daily layout by hand (a scratch
-load, never a campaign's): delete `<name>-*` indices, then `DELETE _index_template/<name>-daily` and
-`DELETE _ingest/pipeline/<name>-daily`.
+A daily run captures `analytics.query.pre_filter_shard_size` before its first unit, asks the domain to set its value
+right before the first OS-OPT step after its logs load (D-316), and restores the captured value at the end; a
+single-layout run clears any value before its first unit. `os-query-settings.json` in the run folder records what the
+domain answered; each OS-OPT unit's `manifest.json` (`os_query_settings`) records the value in effect it read back
+before it ran, with its source. `caches.json` holds both systems' caches as read once after the load (D-317). Removing
+a daily layout by hand (a scratch load, never a campaign's): delete `<name>-*` indices, then
+`DELETE _index_template/<name>-ch-exact` and `DELETE _ingest/pipeline/<name>-ch-exact`.
 
 ### External OpenSearch target
 
