@@ -278,6 +278,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     h = logslayout.html({"r": rec})
     assert "one index per UTC day" in h and "obench-logs-d1-daily" in h and "refused it (HTTP 401)" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
+    assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
     assert "577 B" in h and "overflow-x:auto" in h and logslayout._gb(295037) == "295.0 kB"
     single = tmp_path / "s"

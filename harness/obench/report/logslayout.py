@@ -38,7 +38,7 @@ def run_record(run_path: str) -> dict | None:
            "pre_filter_text": oslayout.prefilter_text(enter)}
     if lay == "daily" and out["name"]:
         out["objects"] = oslayout.object_names(out["name"])
-        out["fairness"] = oslayout.FAIRNESS
+        out["fairness"] = oslayout.FAIRNESS + " " + oslayout.NEWEST_TEXT
         a = _unit(run_path, "TC-ING-01-os")
         live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
         days, write = [], None

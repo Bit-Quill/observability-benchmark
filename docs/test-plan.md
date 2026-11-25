@@ -95,8 +95,9 @@ second layout instead (D-299, `params.os_logs_layout`): one index per UTC day be
 each sorted by `ts_bucket_5m` (the time rounded down to 5 minutes), service and time, ascending, as ClickStack's
 `otel_logs` is partitioned by day and ordered; an ingest pipeline sets the bucket and the day during the load
 (schemas/opensearch/daily/). The shard pre-filter `analytics.query.pre_filter_shard_size` is requested for that layout
-only (D-300) and both report views state what the domain did with the request (D-301). The spans index is the same in
-both layouts. The spans sorts are the same order
+only (D-300) and both report views state what the domain did with the request (D-301). On the daily layout the
+texts that keep the newest or oldest N logs rows sort by `ts_bucket_5m` and then the time (D-303), the day indices' key
+order, as the ClickHouse texts follow ClickStack's key (D-293). The spans index is the same in both layouts. The spans sorts are the same order
 on both systems (D-266): the OS-OPT spans index sorts by service, span name, then time, as ClickStack's
 `otel_traces` does. The schemas differ in how they keep attributes (D-141): the OS-OPT logs index has one typed field
 per attribute key while ClickHouse reads maps; the OS-OPT spans index has fields of its own for the HTTP route, the
