@@ -709,3 +709,10 @@ def test_start_all_lists_the_controllers_stacks_then_starts_each(oc, tmp_path):
     with pytest.raises(SystemExit, match="not run ids"):
         e2.start(["all"], poll_s=0)
     assert e2.ssh_cmds == []
+
+
+def test_oneclick_refuses_a_spec_that_is_not_in_the_checkout_before_the_preflight(oc, tmp_path):
+    e = _oenv(oc, tmp_path, Clients(insts=[]), "x")
+    with pytest.raises(SystemExit, match="campaigns/none-such.yaml: not in this checkout"):
+        e.campaign_add("campaigns/none-such.yaml", [], new=["SB"])
+    assert e.cmds == []
