@@ -108,12 +108,15 @@ def _unit(run_path, suffix):
 # ------------------------------------------------------------------ schema files
 
 def schema_files(repo_root) -> list:
-    """Every schema file: [(relative name under schemas/, path)], ClickHouse DDL then OS-OPT JSON, sorted."""
+    """Every schema file of the W1 runs: [(relative name under schemas/, path)], ClickHouse DDL then OS-OPT JSON,
+    sorted. The W2 schemas (schemas/clickhouse/w2/, schemas/opensearch/w2/, D-306) belong to the W2 runs only."""
     base = os.path.join(repo_root, "schemas")
     out = []
     for sub, pat in (("clickhouse", "**/*.sql"), ("opensearch", "**/*.json")):
         for p in sorted(glob.glob(os.path.join(base, sub, pat), recursive=True)):
-            out.append((os.path.relpath(p, base).replace(os.sep, "/"), p))
+            rel = os.path.relpath(p, base).replace(os.sep, "/")
+            if rel.split("/")[1] != "w2":
+                out.append((rel, p))
     return out
 
 
