@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-302 (a): every current test of a p0-M round on the loaded single-layout data, without a load (D-294): the setup
+# checks, the per-request floors, the answer checks, every serial latency test and the A/A noise floor of
+# plans/p1-ser-M.yaml (D-294), then storage (TC-STO-01, D-295) and time-range scaling (TC-WIN-01, D-297) of
+# plans/p1-stowin-M.yaml (D-298), each with its queries and parameters. It extends headline-T0.yaml (keep_tests cannot
+# select TC-STO-01 or TC-WIN-01 from p0-M.yaml, which dropped them) and repeats p0-M's TC-CAL-02 and TC-SER-06.
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: p1-nr1-single-M
+keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-STO-01, TC-VAL-01, TC-VAL-02,
+             TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-WIN-01]
+tests:
+  - {id: TC-CAL-02, title: Query-path floor, type: floor, phase: validate, after: TC-CAL-01, queries: [Q0],
+     params: {query: Q0, frontend_noops: 1000, engine_noops: 1000, same_text: 100,
+              same_window: ['2026-01-07 14:00:00', '2026-01-08 00:00:00'], unique_windows: 1000, timeout_s: 10}}
+  - {id: TC-SER-06, title: Over-limit queries, type: overlimit, after: TC-SER-01, queries: all,
+     params: {from: [TC-SER-01, TC-SER-02], timeout_s: 300, warmup: 1, iters: 3, unique_block: TC-SER-05}}

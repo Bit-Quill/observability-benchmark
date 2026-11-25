@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-302 (b): the OS-OPT logs loaded again in the daily layout (D-299; the job sets `params.os_logs_layout`), then the
+# tests of plans/p1-nr1-single-M.yaml on it. TC-ING-01 loads the OS-OPT logs only, into the job's logs name (an alias
+# over one index per day); the OS-OPT spans index and the ClickHouse tables are the ones (a) read, so the D-294 data
+# check and D-249's settings check read them before the first unit. G-03 proves the new logs after the load.
+schema: obench-plan/1
+extends: p1-nr1-single-M.yaml
+name: p1-nr1-daily-M
+drop_tests: [TC-STO-01]          # added again after TC-ING-01, unchanged, so storage is read after the load
+tests:
+  - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load, systems: [os],
+     params: {targets: {os: [logs]}, scored_targets: [logs], exclusive: true}}
+  - {id: TC-STO-01, title: Storage, type: storage, phase: load,
+     params: {targets: {os: [logs, spans], cs: [logs, spans]}}}
