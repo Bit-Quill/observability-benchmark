@@ -5,12 +5,17 @@
 #   (a) single: every current test on the single logs index and the ClickHouse tables the p1-os39 rounds loaded
 #       (plans/p1-nr1-single-<tier>.yaml: the p1-ser tests, TC-STO-01, TC-WIN-01; no load, D-294);
 #   (b) daily: the OS-OPT logs loaded again in the daily layout (D-299) under the logs name obench-logs-d1 (an alias
-#       over one index per day, beside obench-logs-r1, which stays), with the shard pre-filter requested
-#       (analytics.query.pre_filter_shard_size 1), then the same tests on it, the OS-OPT spans index and the
-#       ClickHouse tables reused (plans/p1-nr1-daily-<tier>.yaml);
+#       over one index per day, beside obench-logs-r1, which stays), with the ch-exact mapping (D-313) and the shard
+#       pre-filter requested (analytics.query.pre_filter_shard_size 1), set after the load and read back before every
+#       OS-OPT unit (D-316), then the same tests on it, the OS-OPT spans index and the ClickHouse tables reused
+#       (plans/p1-nr1-daily-<tier>.yaml); TC-SER-01 also reads the rewritten queries in their catalog text on both
+#       layouts, unscored (D-315);
 #   (c) control: (a)'s TC-SER-01 again on the single layout after (b)'s load (plans/p1-nr1-control-<tier>.yaml); its
 #       hot medians must agree with (a)'s within (a)'s A/A noise floor (TC-AA-01).
 # The comparison of (a), (b) and ClickHouse on the same queries is report/compare.py over the jobs' merged reports.
+# Every job: both OpenSearch index caches at the engine defaults, checked by D-249 on every logs index and the spans
+# index before a job reads them; both systems' caches recorded once per run (caches.json) and shown in both views
+# (D-317).
 # Nothing is deployed: `deploy/campaign-add.sh --spec campaigns/p1-os39-nr1.yaml --stack SA=<SA run> --stack
 # MA=<MA run> --tree <commit>` binds both kept stacks (D-170, D-173). Topology, region, pins, placements, dataset,
 # pre-built bodies, frozen loader settings and each job's stack are those of campaigns/p1-os39-stowin.yaml. No run
@@ -19,9 +24,9 @@ schema: obench-campaign/1
 name: p1-os39-nr1
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# the M jobs, one after the other on MA (D-302 estimate in docs/decisions.md): (a) 4.0 h, (b) 5.5 h, (c) 1.0 h;
+# the M jobs, one after the other on MA (D-302, D-318 estimates in docs/decisions.md): (a) 4.0 h, (b) 6.0 h, (c) 1.0 h;
 # the S jobs (1.5 h, 2.0 h, 0.5 h) run beside them on SA
-estimate_h: 10.5
+estimate_h: 11.0
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
@@ -79,7 +84,7 @@ jobs:
      loader_from: [sweep, sweep-pb], estimate_h: 4.0, teardown: false,
      params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}}}
   - {id: p1-nr1-daily-m, kind: round, stack: MA, plan: plans/p1-nr1-daily-M.yaml, round: 1,
-     loader_from: [sweep, sweep-pb], needs: [p1-nr1-single-m], estimate_h: 5.5, teardown: false,
+     loader_from: [sweep, sweep-pb], needs: [p1-nr1-single-m], estimate_h: 6.0, teardown: false,
      params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}, os_label: OS 3.9 daily,
               os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1}}}
   - {id: p1-nr1-control-m, kind: round, stack: MA, plan: plans/p1-nr1-control-M.yaml, round: 1,
