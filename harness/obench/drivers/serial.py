@@ -23,9 +23,88 @@ def run_serial(ctx) -> dict:
     if p.get("ch_settings"):
         env = dict(env, ch_query_settings={**(env.get("ch_query_settings") or {}), **p["ch_settings"]})
     be = ctx.backend(env=env) if env is not ctx.env else ctx.backend()
-    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=ctx.rctx(), block=ublock(ctx))}
+    rc = ctx.rctx()
+    from .. import caches
+    qs, cst = caches.around(be, lambda: serial_pass(ctx, be, ctx.step.queries, p, rc=rc, block=ublock(ctx)))
+    out = {"status": "ok", "queries": qs}
+    if cst is not None:
+        out[caches.STATS_KEY] = cst       # D-321: the cache counters before and after the scored pass
     if p.get("ch_settings"):
         out["ch_settings"] = dict(p["ch_settings"])
+    from .. import oslayout
+    if (be.system == "os" and ctx.test_id == "TC-SER-01" and p.get("catalog_form") is not False
+            and oslayout.of(ctx.env) == "daily"):
+        out[CATALOG_FORM] = catalog_form_pass(ctx, be, ctx.step.queries, p, rc, ublock(ctx, ":catalog-form"))
+    return out
+
+
+CATALOG_FORM = "catalog_form"
+
+
+def catalog_form_pass(ctx, be, qids: list, p: dict, rc, block) -> dict:
+    """D-315, unscored: on the daily layout, the queries whose layout text differs from the catalog text (the D-303
+    newest-N sort, the D-314 attribute filter) run again in their catalog text after the scored pass, with TC-SER-01's
+    procedure (`warmup` executions, then hot ones up to `max_iter` or `max_s`) and literals of their own D-94 block:
+    first on the daily alias, then on the single logs index of the run's load when the domain has it (the index
+    the daily job loads beside), so the layout's effect is measured in one unit. Requests carry the purposes
+    `catalog_form_warmup` / `catalog_form`, which no gate or score reads. A text the engine refuses with HTTP 400 on its
+    first execution is recorded with the error and not repeated.
+    -> {qid: {text, warmup, hot, errors, summary | refused, single: {index, the same} | {absent}}}."""
+    from ..env import names
+    warm, mn, mx = int(p.get("warmup", 10)), int(p.get("min_iter", 5)), int(p.get("max_iter", 20))
+    max_ns = int(ctx.scale(p.get("max_s", 120)) * 1e9)
+    tmo = float(p.get("timeout_s", 60))
+    nm = names(ctx.env)
+    single = names(ctx.env, load=nm.get("load"))["os_logs"]
+    code = None
+    if single and single != nm.get("os_logs") and hasattr(be, "http"):
+        try:
+            code = be.http.json("HEAD", "/" + single)[0]
+        except Exception:  # noqa: BLE001  not readable: the single reading is not taken
+            code = None
+    elif single and single != nm.get("os_logs"):
+        code = 200                                      # the fake backend: no domain to ask
+    out = {}
+
+    def lit_of(q, i, index=None):
+        lit = dict(render.literals(q, ctx.round, i, "hot", rc, block=block), os_logs_layout="catalog")
+        if index:
+            lit["os_logs"] = index
+        return lit
+
+    def reading(q, index=None):
+        rec = {"text": render.render(q, be.system, be.lang, lit_of(q, 0, index))}
+        if index:
+            rec["index"] = index
+        w, hot, errs = [], [], 0
+        for i in range(warm):
+            r = execute_one(ctx, be, q, lit_of(q, i, index), "catalog_form_warmup", i, tmo, step="catalog-form")
+            if not r.ok and i == 0 and r.http_status == 400:
+                rec.update(refused=str(r.error or "")[:600], http=400)
+                return rec
+            w.append(r.latency_ms if r.ok else None)
+        t0, i = ctx.clock.now_ns(), 0
+        while i < mx and (i < mn or ctx.clock.now_ns() - t0 < max_ns):
+            r = execute_one(ctx, be, q, lit_of(q, warm + i, index), "catalog_form", warm + i, tmo, step="catalog-form")
+            if r.ok:
+                hot.append(r.latency_ms)
+            else:
+                errs += 1
+                rec.setdefault("error", str(r.error or r.status)[:600])
+            i += 1
+        rec.update(warmup=w, hot=hot, errors=errs, summary=stats.summary(hot))
+        return rec
+    for qid in ordered(ctx, qids, bool(p.get("shuffle", True)), "catalog-form"):
+        q = ctx.cat.get(qid)
+        if q.text(be.system, be.lang) is None:
+            continue
+        l0 = render.literals(q, ctx.round, 0, "hot", rc, block=block)
+        if render.render(q, be.system, be.lang, l0) == render.render(q, be.system, be.lang, lit_of(q, 0)):
+            continue
+        rec = reading(q)
+        rec["single"] = reading(q, single) if code == 200 else {
+            "index": single, "absent": "the single logs index %s is not on the domain (HTTP %s)" % (single, code)}
+        out[qid] = rec
     return out
 
 

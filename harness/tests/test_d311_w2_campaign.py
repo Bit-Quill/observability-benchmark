@@ -62,8 +62,11 @@ def test_the_spec():
     s = load_spec(str(SPEC))
     ref = yaml.safe_load((ROOT / "campaigns" / "p1-os39-nr1.yaml").read_text())
     d = s.doc
-    for k in ("schema", "topology", "region", "pins", "placements", "frozen"):
+    for k in ("schema", "topology", "region", "pins", "frozen"):
         assert d[k] == ref[k], k
+    # D-325: the next round adds SB and MB; W2 stays on SA and MA, in the same AZ ID
+    assert d["placements"] == {"euw1-az2": ["SA", "MA"]} and set(d["placements"]["euw1-az2"]) <= set(
+        ref["placements"]["euw1-az2"])
     for k in ("tier", "tiers", "pins", "manifest_sha256"):
         assert d["dataset"][k] == ref["dataset"][k], k
     assert d["name"] == "p1-os39-nr2" and set(d["dataset"]["w2_tiers"]) == {"S", "M"}
@@ -71,7 +74,9 @@ def test_the_spec():
                                                        ("p1-nr2-w2-m", "MA", "plans/w2-M.yaml")]
     for j in s.jobs:
         tier = j.plan.split("-")[-1][:-5]
-        assert j.params == {"tiers": [tier], "workload": "w2"} and not j.teardown and not j.needs
+        assert j.params == {"tiers": [tier], "workload": "w2", "os_index_caches": "off",          # D-321, D-323
+                            "ch_query_settings": {"use_query_condition_cache": 0, "enable_filesystem_cache": 0}} \
+            and not j.teardown and not j.needs
         assert "run_signal" not in j.params and j.post_plan is None and "data_from" not in j.params
         p = cli.load_plan(str(ROOT / j.plan))[0]
         assert p.workload == "w2" and p.tier == tier

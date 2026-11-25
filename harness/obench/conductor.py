@@ -66,6 +66,18 @@ def _sha(path):
     return h.hexdigest()
 
 
+CACHES_FILE = "caches.json"          # obench.caches.FILE
+
+
+def prefilter_steps(steps) -> set:
+    """D-316: the OS-OPT steps before which a daily run's pre-filter value may be set: every OS-OPT step after the
+    run's last OS-OPT load step (TC-ING-01), or every OS-OPT step when the run loads nothing; the first of them to run
+    sets it."""
+    os_steps = [s for s in steps if "os" in (getattr(s, "systems", None) or ())]
+    last_load = max((i for i, s in enumerate(os_steps) if s.test.type == "ingest"), default=-1)
+    return {s.key for s in os_steps[last_load + 1:] if s.test.type != "ingest"}
+
+
 class Conductor:
     def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
         self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
@@ -226,6 +238,46 @@ class Conductor:
         write_json(self.run.p("reuse-check.json"), prev)
         return why
 
+    def caches_convert(self, st, by_key) -> str | None:
+        """D-322: with env `os_cache_convert` and the policy `off`, each OS-OPT index this execution reads without
+        loading it is converted to the policy in place (obench.caches.convert: close, set both caches, open, every
+        check before and after), before D-249 checks it; caches-convert.json. A refused conversion halts the run with
+        the step's reason (the index must be loaded again). -> the halt reason, or None."""
+        if self.env.get("kind") == "fake" or not self.env.get("os_cache_convert"):
+            return None
+        from . import caches, oslayout
+        if caches.policy(self.env) != "off":
+            return None
+        rounds = self.reused_os_rounds(st, by_key)
+        if not rounds:
+            return None
+        from .backends.ppl import os_http
+        from .env import names
+        from .loaders.os_bulk import TARGETS
+        doc = read_json(self.run.p(caches.CONVERT_FILE), {}) or {}
+        why = None
+        for r in rounds:
+            env = self.lane_env("os", r)
+            nm = names(env)
+            skip = (self.loaded_targets(st, by_key).get(r) or {}).get("os") or set()
+            o = os_http(env)
+            ixs = oslayout.expand(env, [nm[k] for t, (k, _, _) in TARGETS.items() if t not in skip and nm.get(k)], o)
+            for ix in ixs:
+                try:
+                    rec = caches.convert(o, ix, "off", allowed=tuple(ixs))
+                except caches.ConvertRefused as e:
+                    rec = dict(getattr(e, "record", {}) or {}, index=ix, status="refused", reason=str(e))
+                    why = why or str(e)
+                except Exception as e:  # noqa: BLE001  an unreadable index is not converted
+                    rec = {"index": ix, "status": "error", "reason": "%s: %s" % (type(e).__name__, str(e)[:300])}
+                    why = why or "cache conversion of %s failed: %s" % (ix, rec["reason"])
+                doc.setdefault("conversions", []).append(dict(rec, round=r))
+                self.run.event("caches_convert", index=ix, status=rec.get("status"), s=rec.get("total_s"))
+                write_json(self.run.p(caches.CONVERT_FILE), doc)
+                if why:
+                    return why
+        return None
+
     def unloaded_rounds(self, st, by_key) -> dict:
         """D-294: {round: systems} of the rounds whose steps read data that no step of this execution loads (a plan
         without a load step, `--reuse-load`); steps already finished are left out. A resumed run whose load step
@@ -346,7 +398,13 @@ class Conductor:
         pf = getattr(self, "_prefilter", None)
         if pf and system in ("os", "both"):
             from . import oslayout
-            man["os_query_settings"] = oslayout.unit_record(pf["enter"])      # D-299
+            eff = None
+            if step.test.type != "ingest":      # D-316: the value in effect, read back before the unit
+                try:
+                    eff = oslayout.in_effect(pf["env"])
+                except Exception as e:  # noqa: BLE001  recorded; the unit runs
+                    eff = {"readable": False, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+            man["os_query_settings"] = oslayout.unit_record(pf["enter"], eff)      # D-299, D-316
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
@@ -574,16 +632,18 @@ class Conductor:
             self.prefilter_exit()           # D-299: the pre-filter back to its default after a daily run
 
     def prefilter_enter(self, steps) -> dict | None:
-        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: a
-        daily run sets its value, any other run clears a value left on the domain); the record goes to
-        os-query-settings.json and into every OS-OPT unit's manifest."""
+        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: the
+        value before the run is captured; any run without a request clears a value left on the domain). D-316: a
+        daily run's value is set later, by prefilter_apply_before, after the run's OS-OPT logs load and before its
+        first other OS-OPT step. The record goes to os-query-settings.json and into every OS-OPT unit's manifest."""
         from . import oslayout
         rounds = sorted({s.round for s in steps if "os" in (getattr(s, "systems", None) or ())})
         if self.env.get("kind") == "fake" or not rounds:
             return None
         env = self.lane_env("os", rounds[0])
+        self._prefilter_at = prefilter_steps(steps)
         try:
-            rec = oslayout.prefilter_enter(env)
+            rec = oslayout.prefilter_enter(env, apply=False)
         except Exception as e:  # noqa: BLE001  recorded; the units record that the setting was not readable
             rec = {"layout": oslayout.of(env), "status": "not readable", "error": "%s: %s" % (
                 type(e).__name__, str(e)[:300]), "requested": oslayout.prefilter(env)}
@@ -593,6 +653,37 @@ class Conductor:
         write_json(self.run.p(oslayout.RECORD), doc)
         self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"))
         return rec
+
+    def prefilter_apply_before(self, step) -> None:
+        """D-316: a daily run's pre-filter value is set right before the first OS-OPT step after its logs load (the
+        first OS-OPT step when the run loads nothing)."""
+        pf = getattr(self, "_prefilter", None)
+        if not pf or (pf["enter"] or {}).get("status") != "pending" or step.key not in getattr(self, "_prefilter_at", ()):
+            return
+        from . import oslayout
+        try:
+            rec = oslayout.prefilter_apply(pf["env"], pf["enter"])
+        except Exception as e:  # noqa: BLE001  recorded; the units record what is in effect
+            rec = pf["enter"]
+            rec.update(status="not readable", error="%s: %s" % (type(e).__name__, str(e)[:300]))
+        doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
+        doc.setdefault("enter", []).append(rec)
+        write_json(self.run.p(oslayout.RECORD), doc)
+        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"), step=step.key)
+
+    def caches_before(self, step) -> None:
+        """D-317: the caches of both systems (obench.caches), read once, before the first OS-OPT step after the logs
+        load; caches.json."""
+        at = getattr(self, "_caches_at", None)
+        if not at or step.key not in at:
+            return
+        self._caches_at = None
+        from . import caches
+        rnd = step.round
+        rec = caches.capture(self.lane_env("os", rnd), self.lane_env("cs", rnd))
+        rec["before_step"] = step.key
+        write_json(self.run.p(caches.FILE), rec)
+        self.run.event("caches", problems=caches.os_problems(rec)[:5])
 
     def prefilter_exit(self) -> None:
         from . import oslayout
@@ -625,13 +716,15 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
-        why = self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
+        why = self.caches_convert(st, by_key) or self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
         if why:
             st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
             self.run.save_state(st)
             self.run.event("halt", state="preflight_failed", reason=why)
             return st
         self.prefilter_enter(steps)
+        self._caches_at = None if self.env.get("kind") == "fake" or os.path.exists(self.run.p(CACHES_FILE)) \
+            else prefilter_steps(steps)
         for rec in st["steps"]:
             if rec["status"] in ("done", "skipped", "invalid"):
                 continue
@@ -643,6 +736,8 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
+            self.prefilter_apply_before(step)      # D-316: after the logs load, before the first timed OS-OPT step
+            self.caches_before(step)               # D-317: both systems' caches, read once at the same point
             # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
             # other units run again, and a step with every unit done is closed with those results

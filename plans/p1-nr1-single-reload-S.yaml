@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-322, D-324: plans/p1-nr1-single-reload-M.yaml on tier S.
+schema: obench-plan/1
+extends: p1-nr1-single-reload-M.yaml
+name: p1-nr1-single-reload-S
+tier: S

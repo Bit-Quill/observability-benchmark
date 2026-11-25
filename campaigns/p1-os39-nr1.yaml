@@ -1,27 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
-# The next round's OpenSearch layout comparison on the two kept p1-os39 stacks (D-302), after p1-os39-stowin: per tier
-# (S on stack SA, M on stack MA, the two stacks in parallel), three round jobs one after the other on the stack's
-# loaded data:
-#   (a) single: every current test on the single logs index and the ClickHouse tables the p1-os39 rounds loaded
-#       (plans/p1-nr1-single-<tier>.yaml: the p1-ser tests, TC-STO-01, TC-WIN-01; no load, D-294);
-#   (b) daily: the OS-OPT logs loaded again in the daily layout (D-299) under the logs name obench-logs-d1 (an alias
-#       over one index per day, beside obench-logs-r1, which stays), with the shard pre-filter requested
-#       (analytics.query.pre_filter_shard_size 1), then the same tests on it, the OS-OPT spans index and the
-#       ClickHouse tables reused (plans/p1-nr1-daily-<tier>.yaml);
-#   (c) control: (a)'s TC-SER-01 again on the single layout after (b)'s load (plans/p1-nr1-control-<tier>.yaml); its
-#       hot medians must agree with (a)'s within (a)'s A/A noise floor (TC-AA-01).
-# The comparison of (a), (b) and ClickHouse on the same queries is report/compare.py over the jobs' merged reports.
+# The next round (D-302, D-325): the current OpenSearch layout and the Improved layout on four kept p1-os39 stacks of
+# one spec (topology headline-v2-euw1, one AZ ID), all jobs of ONE campaign, in parallel; no `needs` between tiers or
+# layouts:
+#   SA (tier S) and MA (tier M): the current layout (single logs index obench-logs-r1, current spans obench-spans-r1),
+#       on the stack's loaded data (D-294, no load): every current test (plans/p1-nr1-single-<tier>.yaml: the p1-ser
+#       tests, TC-STO-01, TC-WIN-01). Before the first unit the reused indexes are converted in place to the cache
+#       policy (os_cache_convert, D-322: close, set both caches off, open, every check before and after); a refused
+#       conversion halts the job, and the operator then runs it with plans/p1-nr1-single-reload-<tier>.yaml, which
+#       loads both OpenSearch indexes again.
+#   SB (tier S) and MB (tier M): the Improved layout, loaded fresh: the ch-exact daily logs under obench-logs-d1 (an
+#       alias over one index per day, D-313, D-319) and the Improved spans index obench-spans-i1 (D-320), the shard
+#       pre-filter requested after the load (D-316), the catalog-form reading (D-315). The stacks start empty, so
+#       their jobs load ClickHouse too (same schema, same data as SA/MA).
+#       SB first runs the A/A control (plans/p1-nr1-aa-S.yaml): the current layout loaded on SB (OS-OPT and
+#       ClickHouse), TC-CAL-01/02 and SA's TC-SER-01; then its Improved job (plans/p1-nr1-daily-S.yaml) loads the
+#       Improved OpenSearch indexes beside them and reuses SB's ClickHouse tables. MB loads the Improved indexes and
+#       ClickHouse in one job (plans/p1-nr1-daily-full-M.yaml); an M A/A load would add about 3 h to the critical path.
+# Control (D-325): the two layouts run on different domains of the same spec, so every Improved / original ratio is
+# shown beside the stack-to-stack spread (obench.report.stackspread, full and concise): ClickHouse on stack B against
+# ClickHouse on stack A (same schema, data and texts; tiers S and M), and at S the OpenSearch A/A reading (SB's
+# current layout against SA's). TC-CAL-01/02 run on all four stacks (per-request floors). The earlier same-domain
+# control job (D-302 (c)) is dropped: it showed whether a second layout loaded on the same domain moved the first
+# layout's numbers, and no domain now holds a second timed layout (SB's current-layout reading comes before its
+# Improved load).
+# Every job (D-321, D-323, reversing D-317's caches-on policy): both OpenSearch index caches off on every OpenSearch
+# index (os_index_caches "off", set at create time or by the conversion), ClickHouse with use_query_condition_cache = 0
+# and enable_filesystem_cache = 0 on every query of the timed units (ch_query_settings). D-249 checks every reused
+# index against the policy; both systems' caches are recorded once per run (caches.json) and shown in both views.
 # Nothing is deployed: `deploy/campaign-add.sh --spec campaigns/p1-os39-nr1.yaml --stack SA=<SA run> --stack
-# MA=<MA run> --tree <commit>` binds both kept stacks (D-170, D-173). Topology, region, pins, placements, dataset,
-# pre-built bodies, frozen loader settings and each job's stack are those of campaigns/p1-os39-stowin.yaml. No run
-# signal: adding the campaign is the operator's go. The stacks are kept after the rounds (teardown: false, D-118).
+# MA=<MA run> --stack SB=<SB run> --stack MB=<MB run> --tree <commit>` binds the four kept stacks (D-170, D-173; SB
+# and MB come from their own deploy). Topology, region, pins, dataset, pre-built bodies and frozen loader settings are
+# those of campaigns/p1-os39-stowin.yaml. No run signal: adding the campaign is the operator's go. The stacks are kept
+# after the rounds (teardown: false, D-118).
 schema: obench-campaign/1
 name: p1-os39-nr1
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# the M jobs, one after the other on MA (D-302 estimate in docs/decisions.md): (a) 4.0 h, (b) 5.5 h, (c) 1.0 h;
-# the S jobs (1.5 h, 2.0 h, 0.5 h) run beside them on SA
-estimate_h: 10.5
+# estimates (D-325, arithmetic in docs/decisions.md): SA 1.5 h; SB 1.5 h (A/A) + 2.5 h (Improved) = 4.0 h; MA 4.0 h;
+# MB 9.0 h, the critical path (the M Improved load of both OpenSearch indexes and ClickHouse, then (a)'s tests)
+estimate_h: 9.0
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
@@ -30,7 +47,7 @@ pins:
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
-  euw1-az2: [SA, MA]
+  euw1-az2: [SA, MA, SB, MB]
 dataset:
   tier: M
   # D-123, D-167: tiers S and M v5, from seed v4 with typed attribute values (D-164), at the pins of
@@ -63,25 +80,25 @@ frozen:
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
 jobs:
-  # ---------------- tier S on SA ----------------
-  - {id: p1-nr1-single-s, kind: round, stack: SA, plan: plans/p1-nr1-single-S.yaml, round: 1, loader_from: [sweep],
+  # ---------------- tier S: SA current, SB A/A then Improved ----------------
+  - {id: p1-nr1-cur-s, kind: round, stack: SA, plan: plans/p1-nr1-single-S.yaml, round: 1, loader_from: [sweep],
      estimate_h: 1.5, teardown: false,
-     params: {tiers: [S], data_from: {campaign: p1-os39-repeat-2, job: p1-os39-repeat-2-s}}}
-  - {id: p1-nr1-daily-s, kind: round, stack: SA, plan: plans/p1-nr1-daily-S.yaml, round: 1, loader_from: [sweep],
-     needs: [p1-nr1-single-s], estimate_h: 2.0, teardown: false,
-     params: {tiers: [S], data_from: {campaign: p1-os39-repeat-2, job: p1-os39-repeat-2-s}, os_label: OS 3.9 daily,
-              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1}}}
-  - {id: p1-nr1-control-s, kind: round, stack: SA, plan: plans/p1-nr1-control-S.yaml, round: 1, loader_from: [sweep],
-     needs: [p1-nr1-daily-s], estimate_h: 0.5, teardown: false,
-     params: {tiers: [S], data_from: {campaign: p1-os39-repeat-2, job: p1-os39-repeat-2-s}}}
-  # ---------------- tier M on MA ----------------
-  - {id: p1-nr1-single-m, kind: round, stack: MA, plan: plans/p1-nr1-single-M.yaml, round: 1,
+     params: {tiers: [S], data_from: {campaign: p1-os39-repeat-2, job: p1-os39-repeat-2-s}, os_cache_convert: true,
+              os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
+  - {id: p1-nr1-aa-s, kind: round, stack: SB, plan: plans/p1-nr1-aa-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 1.5, teardown: false, params: {tiers: [S], os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
+  - {id: p1-nr1-imp-s, kind: round, stack: SB, plan: plans/p1-nr1-daily-S.yaml, round: 1, loader_from: [sweep],
+     needs: [p1-nr1-aa-s], estimate_h: 2.5, teardown: false,
+     params: {tiers: [S], data_from: {campaign: p1-os39-nr1, job: p1-nr1-aa-s}, os_label: OS 3.9 Improved,
+              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1},
+              os_spans_layout: {layout: improved, name: obench-spans-i1}, os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
+  # ---------------- tier M: MA current, MB Improved ----------------
+  - {id: p1-nr1-cur-m, kind: round, stack: MA, plan: plans/p1-nr1-single-M.yaml, round: 1,
      loader_from: [sweep, sweep-pb], estimate_h: 4.0, teardown: false,
-     params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}}}
-  - {id: p1-nr1-daily-m, kind: round, stack: MA, plan: plans/p1-nr1-daily-M.yaml, round: 1,
-     loader_from: [sweep, sweep-pb], needs: [p1-nr1-single-m], estimate_h: 5.5, teardown: false,
-     params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}, os_label: OS 3.9 daily,
-              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1}}}
-  - {id: p1-nr1-control-m, kind: round, stack: MA, plan: plans/p1-nr1-control-M.yaml, round: 1,
-     loader_from: [sweep, sweep-pb], needs: [p1-nr1-daily-m], estimate_h: 1.0, teardown: false,
-     params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}}}
+     params: {tiers: [M], data_from: {campaign: p1-os39-repeat-1, job: p1-os39-repeat-1-m}, os_cache_convert: true,
+              os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}
+  - {id: p1-nr1-imp-m, kind: round, stack: MB, plan: plans/p1-nr1-daily-full-M.yaml, round: 1,
+     loader_from: [sweep, sweep-pb], estimate_h: 9.0, teardown: false,
+     params: {tiers: [M], os_label: OS 3.9 Improved,
+              os_logs_layout: {layout: daily, name: obench-logs-d1, pre_filter_shard_size: 1},
+              os_spans_layout: {layout: improved, name: obench-spans-i1}, os_index_caches: "off", ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}}}

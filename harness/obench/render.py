@@ -365,8 +365,8 @@ def render(q, system: str, lang: str, lit: dict) -> str:
         raise RenderError("%s has no %s/%s text" % (q.id, system, lang))
     out = expand(t, lit, q.macros).strip()
     if system == "os" and lang == "ppl" and lit.get("os_logs_layout") == "daily" and lit.get("os_logs"):
-        from .oslayout import newest_sort
-        out = newest_sort(out, lit["os_logs"])          # D-303
+        from .oslayout import layout_text
+        out = layout_text(out, lit["os_logs"])          # D-303, D-314
     return out
 
 

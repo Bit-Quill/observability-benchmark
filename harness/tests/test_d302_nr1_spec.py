@@ -47,7 +47,9 @@ def test_the_plans(tier):
     # (b): (a)'s tests, plus the OS-OPT logs load first, storage after it
     assert sorted(t.id for t in b.tests) == sorted([t.id for t in a.tests] + ["TC-ING-01"])
     ing = next(t for t in b.tests if t.id == "TC-ING-01")
-    assert ing.systems == ["os"] and ing.params["targets"] == {"os": ["logs"]}
+    # D-324: (b) also loads the OS-OPT spans, into the Improved spans index
+    assert ing.systems == ["os"] and ing.params["targets"] == {"os": ["logs", "spans"]}
+    assert ing.params["scored_targets"] == ["logs", "spans"]
     for t in b.tests:
         if t.id != "TC-ING-01":
             o = next(x for x in a.tests if x.id == t.id)
@@ -67,71 +69,136 @@ def test_the_plans(tier):
     assert sc["r1-TC-SER-01"] == {s.key: s.queries for s in sa}["r1-TC-SER-01"]
 
 
+JOBS = {"p1-nr1-cur-s": ("SA", "plans/p1-nr1-single-S.yaml", []),
+        "p1-nr1-aa-s": ("SB", "plans/p1-nr1-aa-S.yaml", []),
+        "p1-nr1-imp-s": ("SB", "plans/p1-nr1-daily-S.yaml", ["p1-nr1-aa-s"]),
+        "p1-nr1-cur-m": ("MA", "plans/p1-nr1-single-M.yaml", []),
+        "p1-nr1-imp-m": ("MB", "plans/p1-nr1-daily-full-M.yaml", [])}
+POL = {"use_query_condition_cache": 0, "enable_filesystem_cache": 0}
+
+
 def test_the_spec():
+    """D-325: one campaign, four stacks in parallel; no needs between tiers or layouts (only SB's A/A before its
+    Improved load, on the same stack)."""
     s = load_spec(str(SPEC))
     ref = yaml.safe_load((ROOT / "campaigns" / "p1-os39-stowin.yaml").read_text())
     d = s.doc
-    for k in ("schema", "topology", "region", "pins", "placements", "dataset", "frozen"):
+    for k in ("schema", "topology", "region", "pins", "dataset", "frozen"):
         assert d[k] == ref[k], k
-    assert d["name"] == "p1-os39-nr1"
+    assert d["placements"] == {"euw1-az2": ["SA", "MA", "SB", "MB"]} and d["name"] == "p1-os39-nr1"
+    assert {j.id: (j.stack, j.plan, j.needs) for j in s.jobs} == JOBS
     old = {j["stack"]: j for j in ref["jobs"]}
-    for st, tier in (("SA", "S"), ("MA", "M")):
-        js = [j for j in s.jobs if j.stack == st]
-        assert [j.id for j in js] == ["p1-nr1-%s-%s" % (k, tier.lower()) for k in ("single", "daily", "control")]
-        assert [j.plan for j in js] == ["plans/p1-nr1-%s-%s.yaml" % (k, tier) for k in ("single", "daily", "control")]
-        assert [j.needs for j in js] == [[], [js[0].id], [js[1].id]]
-        for j in js:
-            o = old[st]
-            assert (j.kind, j.round, j.loader_from) == (o["kind"], o["round"], o["loader_from"])
-            assert j.params["tiers"] == o["params"]["tiers"] and j.params["data_from"] == o["params"]["data_from"]
-            assert "run_signal" not in j.params and not j.teardown and j.post_plan is None
-            rid = "%s-%s" % ("p1eu1sa" if st == "SA" else "p1eu1ma", j.id)
-            assert RUN_RX.match(rid.split("-")[0]) and len(rid) <= 36
-        assert js[1].params["os_logs_layout"] == {"layout": "daily", "name": "obench-logs-d1",
-                                                  "pre_filter_shard_size": 1}
-        assert js[1].params["os_label"] == "OS 3.9 daily"
-        assert "os_logs_layout" not in js[0].params and "os_logs_layout" not in js[2].params
-    assert sum(j.estimate_h for j in s.jobs if j.stack == "MA") <= d["estimate_h"]
+    for j in s.jobs:
+        tier = "S" if j.stack in ("SA", "SB") else "M"
+        o = old["SA" if tier == "S" else "MA"]
+        assert (j.kind, j.round, j.loader_from) == (o["kind"], o["round"], o["loader_from"])
+        assert j.params["tiers"] == [tier] and not j.teardown and j.post_plan is None and "run_signal" not in j.params
+        assert j.params["os_index_caches"] == "off" and j.params["ch_query_settings"] == POL
+        rid = "%s-%s" % ("p1eu1" + j.stack.lower(), j.id)
+        assert RUN_RX.match(rid.split("-")[0]) and len(rid) <= 36
+        imp = "-imp-" in j.id
+        assert bool(j.params.get("os_cache_convert")) == ("-cur-" in j.id)
+        assert (j.params.get("os_logs_layout") == {"layout": "daily", "name": "obench-logs-d1",
+                                                   "pre_filter_shard_size": 1}) == imp
+        assert (j.params.get("os_spans_layout") == {"layout": "improved", "name": "obench-spans-i1"}) == imp
+        if "-cur-" in j.id:
+            assert j.params["data_from"] == o["params"]["data_from"]
+    assert s.job("p1-nr1-imp-s").params["data_from"] == {"campaign": "p1-os39-nr1", "job": "p1-nr1-aa-s"}
+    assert "data_from" not in s.job("p1-nr1-aa-s").params and "data_from" not in s.job("p1-nr1-imp-m").params
+    est = {j.id: j.estimate_h for j in s.jobs}
+    crit = max(est["p1-nr1-aa-s"] + est["p1-nr1-imp-s"], est["p1-nr1-cur-s"], est["p1-nr1-cur-m"], est["p1-nr1-imp-m"])
+    assert d["estimate_h"] == crit == est["p1-nr1-imp-m"]
     txt = SPEC.read_text()
     assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
     assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
-    assert "D-302" in txt and "campaign-add.sh" in txt
+    assert "D-302" in txt and "campaign-add.sh" in txt and "--stack SB=" in txt and "--stack MB=" in txt
+    for dec in ("D-313", "D-315", "D-316", "D-320", "D-321", "D-322", "D-323", "D-325"):
+        assert dec in txt, dec
+
+
+def test_the_aa_and_full_plans():
+    """D-325: SB's A/A plan times SA's TC-SER-01 unchanged after a full current-layout load; MB's plan loads both
+    systems."""
+    aa, a = cli.load_plan(str(ROOT / "plans" / "p1-nr1-aa-S.yaml"))[0], plan("single", "S")
+    by = {t.id: t for t in a.tests}
+    for t in aa.tests:
+        if t.id in by:
+            o = by[t.id]
+            assert (t.type, t.params, t.systems, t.queries) == (o.type, o.params, o.systems, o.queries), t.id
+    ing = next(t for t in aa.tests if t.id == "TC-ING-01")
+    assert ing.params["targets"] == {"os": ["logs", "spans"], "cs": ["logs", "spans"]}
+    assert {"TC-CAL-01", "TC-CAL-02", "TC-SER-01"} <= {t.id for t in aa.tests}
+    f, b = plan("daily-full", "M"), plan("daily", "M")
+    assert sorted(t.id for t in f.tests) == sorted(t.id for t in b.tests)
+    ing = next(t for t in f.tests if t.id == "TC-ING-01")
+    assert ing.params["targets"] == {"os": ["logs", "spans"], "cs": ["logs", "spans"]}
+    keys = [k.key for k in build_steps(f, Selection(round_index=1))]
+    assert keys.index("r1-TC-ING-01") < keys.index("r1-TC-STO-01") < keys.index("r1-TC-VAL-01")
 
 
 def test_every_job_writes_its_layout_into_the_run_env():
-    """A job without os_logs_layout writes the single layout, so (c) never inherits (b)'s daily layout."""
-    from obench import oslayout
+    """A job without os_logs_layout writes the single layout, so no job inherits another's daily layout."""
+    from obench import oslayout, osspans
     s = load_spec(str(SPEC))
     for j in s.jobs:
-        x = {"os_logs_layout": dict(j.params.get("os_logs_layout") or {"layout": "single"})}
-        assert oslayout.of(x) == ("daily" if "-daily-" in j.id else "single")
-        assert oslayout.prefilter(x) == (1 if "-daily-" in j.id else None)
+        x = {"os_logs_layout": dict(j.params.get("os_logs_layout") or {"layout": "single"}),
+             "os_spans_layout": dict(j.params.get("os_spans_layout") or {"layout": "current"})}
+        assert oslayout.of(x) == ("daily" if "-imp-" in j.id else "single")
+        assert osspans.of(x) == ("improved" if "-imp-" in j.id else "current")
+        assert oslayout.prefilter(x) == (1 if "-imp-" in j.id else None)
+
+
+def _env_of(job):
+    env = fake.fake_env()
+    env["campaign"] = {"name": "p1-os39-nr1", "job": job.id, "data_from": job.params.get("data_from")}
+    env["os_logs_layout"] = dict(job.params.get("os_logs_layout") or {"layout": "single"})        # as the engine
+    env["os_spans_layout"] = dict(job.params.get("os_spans_layout") or {"layout": "current"})
+    env["os_index_caches"] = job.params.get("os_index_caches") or "default"
+    env["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
+    env["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
+    return env
+
+
+def _run_job(tmp_path, job_id):
+    cat = catalog.load()
+    s = load_spec(str(SPEC))
+    job = s.job(job_id)
+    p = cli.load_plan(str(ROOT / job.plan), cat)[0]
+    r = conductor.run(p, cat, _env_of(job), Selection(round_index=1), str(tmp_path / job_id), run_id="nr",
+                      report=False)
+    return job, r, tmp_path / job_id / "nr"
+
+
+def test_all_four_stacks_end_to_end_in_parallel_on_the_fake_backend(tmp_path):
+    """D-325: the four stacks' first jobs at once (threads, each its own run), then SB's Improved job after its A/A."""
+    from concurrent.futures import ThreadPoolExecutor
+    first = ["p1-nr1-cur-s", "p1-nr1-aa-s", "p1-nr1-cur-m", "p1-nr1-imp-m"]
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda j: _run_job(tmp_path, j), first))
+    res.append(_run_job(tmp_path, "p1-nr1-imp-s"))
+    for job, r, run in res:
+        assert r["state"] in ("archived", "reported"), (job.id, r.get("halted"))
+        st = json.loads((run / "state.json").read_text())
+        assert all(x["status"] == "done" for x in st["steps"]), (job.id, [(x["key"], x["status"]) for x in st["steps"]])
+        ser = json.loads(sorted(run.glob("r1-TC-SER-01-os/a*/result.json"))[-1].read_text())
+        loaded = list(run.glob("r1-TC-ING-01-os/a*/result.json"))
+        if "-cur-" in job.id:
+            assert not loaded and "catalog_form" not in ser
+        else:
+            ing = json.loads(sorted(loaded)[-1].read_text())
+            assert sorted(ing["targets"]) == ["logs", "spans"], job.id
+            man = json.loads(sorted(run.glob("r1-TC-ING-01-os/a*/manifest.json"))[-1].read_text())
+            if "-imp-" in job.id:
+                assert man["targets"]["os_logs"] == "obench-logs-d1" and man["targets"]["os_spans"] == "obench-spans-i1"
+                assert sorted(ser["catalog_form"], key=lambda q: int(q[1:])) == ["Q2", "Q4", "Q6", "Q27", "Q28",
+                                                                                 "Q32", "Q35"]
+            assert list(run.glob("r1-TC-ING-01-cs/a*/result.json")) or job.id == "p1-nr1-imp-s"
 
 
 @pytest.mark.parametrize("tier", ["S", "M"])
-@pytest.mark.parametrize("kind", ["single", "daily", "control"])
-def test_every_job_runs_end_to_end_on_the_fake_backend(tmp_path, tier, kind):
-    cat = catalog.load()
-    p = cli.load_plan(str(ROOT / "plans" / ("p1-nr1-%s-%s.yaml" % (kind, tier))), cat)[0]
-    s = load_spec(str(SPEC))
-    job = next(j for j in s.jobs if j.id == "p1-nr1-%s-%s" % (kind, tier.lower()))
-    env = fake.fake_env()
-    env["campaign"] = {"name": "p1-os39-nr1", "job": job.id, "data_from": job.params["data_from"]}
-    env["os_logs_layout"] = dict(job.params.get("os_logs_layout") or {"layout": "single"})
-    r = conductor.run(p, cat, env, Selection(round_index=1), str(tmp_path / "runs"), run_id="nr", report=False)
-    assert r["state"] in ("archived", "reported"), r.get("halted")
-    run = tmp_path / "runs" / "nr"
-    st = json.loads((run / "state.json").read_text())
-    assert all(x["status"] == "done" for x in st["steps"]), [(x["key"], x["status"]) for x in st["steps"]]
-    dc = json.loads((run / "data-check.json").read_text())["checks"][-1]
-    checked = sorted((c["system"], c["signal"]) for c in dc["rounds"]["1"]["checks"])
-    if kind == "daily":                  # the OS-OPT logs are loaded here; everything else is proven before
-        assert checked == [("cs", "logs"), ("cs", "spans"), ("os", "spans")]
-        man = json.loads(sorted(run.glob("r1-TC-ING-01-os/a*/manifest.json"))[-1].read_text())
-        assert man["targets"]["os_logs"] == "obench-logs-d1"
-        ing = json.loads(sorted(run.glob("r1-TC-ING-01-os/a*/result.json"))[-1].read_text())
-        assert sorted(ing["targets"]) == ["logs"]
-    else:
-        assert checked == [("cs", "logs"), ("cs", "spans"), ("os", "logs"), ("os", "spans")]
-        assert not list(run.glob("r1-TC-ING-01-*"))
-    assert dc["ok"]
+def test_the_reload_fallback_plan(tier):
+    """D-322, D-324: (a)'s tests after a load of the OS-OPT logs and spans, for a refused conversion."""
+    a, r = plan("single", tier), plan("single-reload", tier)
+    assert sorted(t.id for t in r.tests) == sorted([t.id for t in a.tests] + ["TC-ING-01"])
+    ing = next(t for t in r.tests if t.id == "TC-ING-01")
+    assert ing.params["targets"] == {"os": ["logs", "spans"]} and ing.systems == ["os"]

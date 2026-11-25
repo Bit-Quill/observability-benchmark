@@ -365,13 +365,16 @@ A later campaign runs on all four with `--stack SA=p1eu1sa --stack MA=p1eu1ma --
 MB=p1eu1mb`; its jobs with no `needs` between them run side by side, and another campaign that needs any of the four
 is refused while one of its jobs has not ended.
 
-### The daily OpenSearch logs layout (D-299, D-300)
+### The daily OpenSearch logs layout (D-299, D-300, D-313, D-316)
 
 A round job loads the OS-OPT logs as one index per UTC day when its spec sets `params.os_logs_layout: {layout: daily,
 name: <logs name>, pre_filter_shard_size: 1}` (`campaigns/p1-os39-nr1.yaml`); a job without it uses the single logs
 index (the engine writes the layout into every round job's run env, so a later job never inherits it). The name must
 not be the name of an index on the domain (an alias cannot share it). TC-ING-01 creates the pipeline
-`<name>-daily`, the template `<name>-daily` and the empty write index `<name>-write`, and loads through the alias.
+`<name>-daily`, the template `<name>-daily` (the ch-exact mapping, D-313, with ZSTD, D-319) and the empty write index
+`<name>-write` (the template's 6 shards since D-319; layouts created before D-319 used the names `<name>-ch-exact` and
+a 1-shard write index), and loads through the alias. A daily layout of the earlier files under the same name is refused by
+D-249's settings check (its template and day indices differ); drop it first.
 To read what a daily run left on the domain:
 
 ```
@@ -380,11 +383,27 @@ GET _cat/aliases/<name>?v
 GET <name>-2026.01.07/_settings/index.sort*
 ```
 
-Before its first unit the conductor asks the domain to set `analytics.query.pre_filter_shard_size` for a daily run and
-clears any value before a single-layout run; `os-query-settings.json` in the run folder and each OS-OPT unit's
-`manifest.json` (`os_query_settings`) record what the domain answered. Removing a daily layout by hand (a scratch
-load, never a campaign's): delete `<name>-*` indices, then `DELETE _index_template/<name>-daily` and
-`DELETE _ingest/pipeline/<name>-daily`.
+A daily run captures `analytics.query.pre_filter_shard_size` before its first unit, asks the domain to set its value
+right before the first OS-OPT step after its logs load (D-316), and restores the captured value at the end; a
+single-layout run clears any value before its first unit. `os-query-settings.json` in the run folder records what the
+domain answered; each OS-OPT unit's `manifest.json` (`os_query_settings`) records the value in effect it read back
+before it ran, with its source. `caches.json` holds both systems' caches as read once after the load (D-317). Removing
+a daily layout by hand (a scratch load, never a campaign's): delete `<name>-*` indices, then
+`DELETE _index_template/<name>-daily` and `DELETE _ingest/pipeline/<name>-daily`.
+
+### The Improved spans index and the cache policy (D-320..D-323)
+
+`params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index
+(`schemas/opensearch/improved/`) under its own name, through the ingest pipeline `<spans name>-improved`, which
+TC-ING-01 creates before the index. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
+both OpenSearch index caches false on every index the job creates; `params.os_cache_convert: true` converts every
+OpenSearch index the job reuses before D-249 checks it: `POST <index>/_close`, `PUT <index>/_settings` with both caches
+false, `POST <index>/_open`, wait for green, then the documents, store size, segment count, sort, every other setting
+and the mapping are compared with the values read before. `caches-convert.json` in the run folder holds every request
+with its answer and time; a refused close or update, or any change, halts the job before its first unit, and the index
+must be loaded again (`plans/p1-nr1-single-reload-<tier>.yaml`). `params.ch_query_settings` is sent with every
+ClickHouse query of the timed units. To read an index's caches: `GET <index>/_settings/index.queries.cache.enabled,
+index.requests.cache.enable?include_defaults=true&flat_settings=true`.
 
 ### External OpenSearch target
 

@@ -3,12 +3,19 @@
 # tests of plans/p1-nr1-single-M.yaml on it. TC-ING-01 loads the OS-OPT logs only, into the job's logs name (an alias
 # over one index per day); the OS-OPT spans index and the ClickHouse tables are the ones (a) read, so the D-294 data
 # check and D-249's settings check read them before the first unit. G-03 proves the new logs after the load.
+# D-313: the day indices have the ch-exact mapping (schemas/opensearch/daily/). D-316: the requested pre-filter is set
+# after TC-ING-01, before the first other OS-OPT step, and read back before every OS-OPT unit. D-315: TC-SER-01's
+# OS-OPT unit also reads the rewritten queries in their catalog text, unscored. D-317: both index caches stay at the
+# engine defaults; D-249 checks them on every logs index and the spans index; caches.json records both systems'.
+# D-320, D-324: TC-ING-01 also loads the OS-OPT spans into the Improved spans index (the job's os_spans_layout names
+# it, beside the current spans index), so only the ClickHouse tables are reused; D-321: both caches off (the job's
+# os_index_caches), which supersedes D-317's sentence above.
 schema: obench-plan/1
 extends: p1-nr1-single-M.yaml
 name: p1-nr1-daily-M
 drop_tests: [TC-STO-01]          # added again after TC-ING-01, unchanged, so storage is read after the load
 tests:
   - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load, systems: [os],
-     params: {targets: {os: [logs]}, scored_targets: [logs], exclusive: true}}
+     params: {targets: {os: [logs, spans]}, scored_targets: [logs, spans], exclusive: true}}
   - {id: TC-STO-01, title: Storage, type: storage, phase: load,
      params: {targets: {os: [logs, spans], cs: [logs, spans]}}}

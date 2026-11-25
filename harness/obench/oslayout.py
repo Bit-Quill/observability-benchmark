@@ -1,25 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The OS-OPT logs layout of a run (D-299): `single` (the default: one logs index, created from
+"""The OS-OPT logs layout of a run (D-299, D-313): `single` (the default: one logs index, created from
 schemas/opensearch/obench-logs-index.json) or `daily` (one logs index per UTC day behind an alias, the layout of
 ClickStack's `otel_logs` table: `PARTITION BY toDate(Timestamp)`, `ORDER BY (toStartOfFiveMinutes(Timestamp),
-ServiceName, Timestamp)`). The spans index is the same in both layouts.
+ServiceName, Timestamp)`, with the index set of that table: the "ch-exact" mapping). The spans index is the same in both
+layouts.
 
 A run selects the daily layout with env `os_logs_layout` {layout: daily, name: <logs name>, pre_filter_shard_size:
 <n> | absent}; the campaign engine writes it from the job's `params.os_logs_layout`. In the daily layout `name` is the
 run's logs name (obench.context.targets_for): the loader writes `_bulk` bodies to it and every query reads it, as in
 the single layout. Under that name the cluster holds (schemas/opensearch/daily/, `{logs}` is the name):
 
-  `<logs>-daily`      ingest pipeline: a script sets `ts_bucket_5m` to `@timestamp` rounded down to 300,000 ms (the
-                      value of `toStartOfFiveMinutes`), and `date_index_name` sends the row to `<logs>-yyyy.MM.dd`
-                      of its UTC day (the value of `toDate`); the loader's timestamps are ISO-8601 text with nine
-                      fraction digits and `Z` (obench.loaders.osdocs.iso_ns), so the date format is
-                      `strict_date_optional_time_nanos` (the processor's default format reads none of them)
-  `<logs>-daily`      composable index template for `<logs>-*`: the settings and mappings of the single layout's
-                      logs body (obench.loaders.os_bulk.index_body, so the two cannot drift), the sort replaced by
-                      [ts_bucket_5m, service_name, @timestamp] ascending, `ts_bucket_5m` (date) added to the strict
-                      mapping, the alias `<logs>`
-  `<logs>-write`      the write index of the alias: 1 shard, `index.default_pipeline` `<logs>-daily`; it stays
-                      empty, every row moves to its day's index, which the template creates on its first row
+  `<logs>-daily`      ingest pipeline (obench-logs-ch-exact-pipeline.json): a script sets `ts_bucket_5m` to
+                      `@timestamp` rounded down to 300,000 ms (the value of `toStartOfFiveMinutes`); a second script
+                      writes the keys and the `key=value` items of the resource, log and scope attributes into six
+                      arrays (`resource_attr_keys`, `resource_attr_items`, `log_attr_*`, `scope_attr_*`: the values
+                      ClickHouse's `mapKeys(...)` and `*AttributeItems` columns index); `date_index_name` sends the row
+                      to `<logs>-yyyy.MM.dd` of its UTC day (the value of `toDate`); the loader's timestamps are
+                      ISO-8601 text with nine fraction digits and `Z` (obench.loaders.osdocs.iso_ns), so the date
+                      format is `strict_date_optional_time_nanos` (the processor's default format reads none of them)
+  `<logs>-daily`      composable index template for `<logs>-*` (obench-logs-ch-exact-template.json, priority 100): the
+                      ch-exact mapping (strict; `body` with the `ch_split_non_alpha` analyzer, no norms, no stored
+                      copy and no `keyword` sub-field; `index: false` on every keyword ClickHouse does not index; the
+                      six arrays as `multi_value` keywords; `ts_bucket_5m`), its analysis and sort
+                      [ts_bucket_5m, service_name, @timestamp] ascending, its Parquet compression (ZSTD level 3 for
+                      the whole index and a per-field ZSTD list of 100 fields, D-319); every other setting (shards, replicas,
+                      codec, the composite Parquet + Lucene format, T1 settings) is the single layout's logs body's
+                      (obench.loaders.os_bulk.index_body), so the two cannot drift; the alias `<logs>`
+  `<logs>-write`      the write index of the alias (obench-logs-ch-exact-write.json): the template's settings (6 shards
+                      since D-319), `index.default_pipeline` `<logs>-daily`; it stays empty, every row moves to its
+                      day's index, which the template creates on its first row
+
+Before D-319 the pipeline and the template were named `<logs>-ch-exact` and the write index had 1 shard; `drop` also
+removes objects of those names, and a report of such a run renders from its own records.
 
 `ensure` creates the three, `drop` removes them and every day index, `members` lists the indices behind the alias,
 `align_mappings` (after the load) puts every field any of them maps into the mapping of each that lacks it,
@@ -44,8 +56,16 @@ from pathlib import Path
 LAYOUTS = ("single", "daily")
 DEFAULT = "single"
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
-FILES = {"pipeline": "obench-logs-daily-pipeline.json", "template": "obench-logs-daily-template.json",
-         "write": "obench-logs-daily-write.json"}
+FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
+         "write": "obench-logs-ch-exact-write.json"}
+# D-313: the settings the template file contributes; every other setting of a day index is the single layout's
+# D-319: plus the Parquet compression of the 17:25 template (ZSTD level 3, and the per-field ZSTD list)
+TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis", "index.parquet.compression_type",
+                     "index.parquet.compression_level", "index.parquet.compression.field",
+                     "index.parquet.compression.value")
+LEGACY_SUFFIX = "-ch-exact"          # D-313 names of the pipeline and the template, before D-319
+ATTR_MAPS = ((("resource",), "resource_attr_keys", "resource_attr_items"), ((), "log_attr_keys", "log_attr_items"),
+             (("instrumentationScope",), "scope_attr_keys", "scope_attr_items"))
 PREFILTER = "analytics.query.pre_filter_shard_size"
 PREFILTER_DEFAULT = "128"
 RECORD = "os-query-settings.json"
@@ -63,6 +83,19 @@ NEWEST_TEXT = (
     "sort by ts_bucket_5m first and then by the time, in the same direction (D-303): the same rows in the same order, "
     "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293); the query texts listed "
     "in the catalog are those of the single layout.")
+PIPELINE_TEXT = (
+    "Only the write index runs the ingest pipeline (its index.default_pipeline); the day indices have none. The loader "
+    "always writes to the alias (each action line of a Parquet-built body names the alias; pre-built bodies are posted "
+    "to /<alias>/_bulk), so every row passes through the pipeline; a bulk naming a day index directly would skip it and "
+    "leave ts_bucket_5m and the six attribute arrays empty. The second script writes each attribute value as text "
+    "(Painless toString: a long 200 gives http.response.status_code=200, a boolean gives =true), which is the text "
+    "ClickHouse's string maps hold for the same rows; the S data was checked for long, double and boolean values.")
+SEARCH_TEXT = (
+    "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
+    "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314): the attribute keywords have "
+    "index: false here, and the engine refuses a search-command filter on them (HTTP 400 \"[query_string] is not "
+    "supported\"); the LIKE is the one the ClickHouse text runs (ResourceAttributes['cloud.region'] LIKE "
+    "'us-east-%').")
 
 
 def conf(env: dict) -> dict:
@@ -98,8 +131,10 @@ def prefilter(env: dict):
     return None if v is None else int(v)
 
 
-def object_names(logs: str) -> dict:
-    return {"alias": logs, "pipeline": logs + "-daily", "template": logs + "-daily", "write": logs + "-write",
+def object_names(logs: str, legacy: bool = False) -> dict:
+    """The names of the layout's objects; `legacy`: the D-313 names of a run from before D-319."""
+    sfx = LEGACY_SUFFIX if legacy else "-daily"
+    return {"alias": logs, "pipeline": logs + sfx, "template": logs + sfx, "write": logs + "-write",
             "pattern": logs + "-*", "day_prefix": logs + "-"}
 
 
@@ -113,17 +148,15 @@ def pipeline_body(logs: str) -> dict:
 
 
 def daily_index_body(env: dict, logs: str | None = None) -> dict:
-    """{settings, mappings} every day index must have: the single layout's logs body (os_bulk.index_body: the schema
-    file of the run's D-164 layout plus T1 creation settings) with the template file's settings on top and its
-    properties added to the mapping."""
+    """{settings, mappings} every day index must have (D-313): the settings of the single layout's logs body
+    (os_bulk.index_body: the schema file of the run's D-164 layout plus T1 creation settings) with the template file's
+    sort and analysis in place of the single sort, and the template file's ch-exact mapping."""
     from .loaders.os_bulk import index_body
     base = index_body(env, "logs")
     t = _file("template", logs or "x")["template"]
-    st = dict(base.get("settings") or {})
-    st.update(t["settings"])
-    mp = copy.deepcopy(base.get("mappings") or {})
-    mp.setdefault("properties", {}).update(copy.deepcopy(t["mappings"]["properties"]))
-    return {"settings": st, "mappings": mp}
+    st = {k: v for k, v in (base.get("settings") or {}).items() if not k.startswith("index.sort.")}
+    st.update({k: copy.deepcopy(v) for k, v in t["settings"].items() if k in TEMPLATE_SETTINGS})
+    return {"settings": st, "mappings": copy.deepcopy(t["mappings"])}
 
 
 def template_body(env: dict, logs: str) -> dict:
@@ -144,6 +177,53 @@ def write_index_settings(env: dict, logs: str) -> dict:
     return st
 
 
+def iso_ms(text: str) -> int:
+    """Epoch milliseconds of the loader's timestamp text (ISO-8601 UTC, up to nine fraction digits, `Z`), truncated as
+    the pipeline's ZonedDateTime parse and toEpochMilli truncate it."""
+    import datetime as dt
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z", str(text))
+    if not m:
+        raise ValueError("not an ISO-8601 UTC timestamp: %r" % (text,))
+    base = dt.datetime.fromisoformat(m.group(1)).replace(tzinfo=dt.timezone.utc)
+    return int(base.timestamp()) * 1000 + int(((m.group(2) or "") + "000")[:3])
+
+
+def _date_math(name):
+    """`<p{2026.01.07||/d{yyyy.MM.dd|UTC}}>` (the name date_index_name gives a document) -> `p2026.01.07`."""
+    m = re.fullmatch(r"<(.*)\{(\d{4}\.\d\d\.\d\d)\|\|/d\{yyyy\.MM\.dd\|UTC\}\}>", str(name or ""))
+    return m.group(1) + m.group(2) if m else name
+
+
+def simulate_check(o, logs: str, docs: list) -> dict:
+    """The live `_simulate` test of the pipeline (D-299, D-313): each document through `<logs>-daily`; its
+    ts_bucket_5m, day index and six attribute arrays against the models (bucket_ms, day_index, attr_lists). The
+    simulated `_index` is the processor's date-math name (`<{logs}-{yyyy.MM.dd||/d{yyyy.MM.dd|UTC}}>`), resolved here;
+    the arrays are compared as multisets: the engine iterates an attribute map in its own order (a hash map), and the
+    order of a `multi_value` keyword is not significant to a query (ClickHouse's `has()` ignores it too).
+    -> {ok, http, docs: [{ok, index, want_index, bucket, want_bucket, arrays_equal, error}]}."""
+    n = object_names(logs)
+    code, j = o.json("POST", "/_ingest/pipeline/%s/_simulate" % n["pipeline"],
+                     {"docs": [{"_index": logs, "_source": d} for d in docs]}, timeout_s=120)
+    out, ok = [], code == 200
+    for d, r in zip(docs, ((j or {}).get("docs") or []) if isinstance(j, dict) else []):
+        got = (r or {}).get("doc") or {}
+        src = got.get("_source") or {}
+        ms = iso_ms(d["@timestamp"])
+        want = attr_lists(d)
+        arrays = {k: src.get(k) for f in ATTR_MAPS for k in f[1:] if src.get(k) is not None}
+        rec = {"index": _date_math(got.get("_index")), "want_index": day_index(logs, ms),
+               "bucket": src.get("ts_bucket_5m"), "want_bucket": bucket_ms(ms),
+               "arrays_equal": {k: sorted(v) for k, v in arrays.items()} == {k: sorted(v) for k, v in want.items()},
+               "error": json.dumps((r or {}).get("error"))[:300] if (r or {}).get("error") else None}
+        rec["ok"] = (rec["index"] == rec["want_index"] and rec["bucket"] == rec["want_bucket"] and rec["arrays_equal"]
+                     and not rec["error"])
+        if not rec["arrays_equal"]:
+            rec["arrays"], rec["want_arrays"] = arrays, want
+        ok = ok and rec["ok"]
+        out.append(rec)
+    return {"ok": ok and len(out) == len(docs), "http": code, "docs": out}
+
+
 def is_day_index(name: str, logs: str) -> bool:
     return bool(re.fullmatch(re.escape(logs) + r"-\d{4}\.\d\d\.\d\d", name or ""))
 
@@ -151,6 +231,48 @@ def is_day_index(name: str, logs: str) -> bool:
 def bucket_ms(epoch_ms: int) -> int:
     """`ts_bucket_5m` of a row (the pipeline's script, for tests and checks)."""
     return epoch_ms - (epoch_ms % BUCKET_MS)
+
+
+def _java_str(v) -> str:
+    """Painless `v.toString()` of a JSON value of the ingest document (for attr_lists)."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        if v != 0 and not 1e-3 <= abs(v) < 1e7:
+            raise ValueError("no Java form for %r in the model" % v)   # Java writes these with an exponent
+        r = repr(v)
+        return r if "." in r else r + ".0"
+    if isinstance(v, list):
+        return "[" + ", ".join(_java_str(x) for x in v) + "]"
+    return str(v)
+
+
+def attr_lists(doc: dict) -> dict:
+    """The pipeline's second script on one document (D-313): for the resource, log and scope attribute maps, the
+    keys and `key=value` items of every non-null leaf, a nested map's keys joined with `.`; nothing for a missing or
+    empty map. The order is the script's over the document's map order (a map's own leaves first, its nested maps after
+    them, last pushed first); the engine's own map order can differ, so compare the arrays as multisets."""
+    out = {}
+    for parent_path, kf, itf in ATTR_MAPS:
+        parent = doc
+        for k in parent_path:
+            parent = parent.get(k) if isinstance(parent, dict) else None
+        attrs = parent.get("attributes") if isinstance(parent, dict) else None
+        if not isinstance(attrs, dict):
+            continue
+        keys, items, stack = [], [], [("", attrs)]
+        while stack:
+            prefix, obj = stack.pop()
+            for k, v in obj.items():
+                key = k if prefix == "" else prefix + "." + k
+                if isinstance(v, dict):
+                    stack.append((key, v))
+                elif v is not None:
+                    keys.append(key)
+                    items.append(key + "=" + _java_str(v))
+        if keys:
+            out[kf], out[itf] = keys, items
+    return out
 
 
 def day_index(logs: str, epoch_ms: int) -> str:
@@ -203,6 +325,10 @@ def drop(o, logs: str) -> dict:
         out[ix] = o.json("DELETE", "/%s" % ix, timeout_s=300)[0]
     out["template"] = o.json("DELETE", "/_index_template/%s" % n["template"], timeout_s=120)[0]
     out["pipeline"] = o.json("DELETE", "/_ingest/pipeline/%s" % n["pipeline"], timeout_s=120)[0]
+    for kind, path in (("template", "/_index_template/"), ("pipeline", "/_ingest/pipeline/")):    # D-319: old names
+        c = o.json("HEAD" if kind == "template" else "GET", path + logs + LEGACY_SUFFIX, timeout_s=120)[0]
+        if c == 200:
+            out["legacy " + kind] = o.json("DELETE", path + logs + LEGACY_SUFFIX, timeout_s=120)[0]
     return out
 
 
@@ -250,7 +376,8 @@ def settings_check(env: dict, http=None) -> dict:
                                                                     + "yyyy.MM.dd or " + n["write"], "live": ix}]}
             ok = False
             continue
-        d = settings_diff(want_w if kind == "write" else want_day, live, skip)
+        from .caches import explain
+        d = explain(settings_diff(want_w if kind == "write" else want_day, live, skip))
         if kind == "write":
             c2, cnt = o.json("GET", "/_cat/indices/%s?format=json&h=docs.count" % ix, timeout_s=120)
             docs = int((cnt or [{}])[0].get("docs.count") or 0) if c2 == 200 and isinstance(cnt, list) else None
@@ -326,6 +453,28 @@ def newest_sort(text: str, logs: str) -> str:
             raw[i] = lead + "sort %sts_bucket_5m, %s%s" % (d, d, m.group(2)) + tail     # the text's own spacing
             return "|".join(raw)
     return text
+
+
+# D-314: a search-command filter `<attr field>=<prefix>*` on an attribute keyword. With `index: false` (the ch-exact
+# mapping) the engine answers HTTP 400 "[query_string] is not supported on [<field>] for this index"; the daily layout's
+# text filters with the LIKE the ClickHouse text runs instead (same rows: a prefix wildcard is a LIKE prefix match).
+_SEARCH_ATTR = re.compile(r"^(\s*source\s*=\s*)(\S+)\s+(resource\.attributes|attributes)\.([A-Za-z0-9_.-]+)="
+                          r"([A-Za-z0-9-]+)\*\s*\|")
+
+
+def search_like(text: str, logs: str) -> str:
+    """The daily layout's form of a PPL text whose search command filters one attribute keyword by a prefix
+    wildcard: the same filter as `where like(<field>, '<prefix>%')`. Any other text is returned unchanged."""
+    m = _SEARCH_ATTR.match(text)
+    if not m or m.group(2) != logs:
+        return text
+    return "%s%s | where like(%s.`%s`, '%s%%') |%s" % (m.group(1), logs, m.group(3), m.group(4), m.group(5),
+                                                      text[m.end():])
+
+
+def layout_text(text: str, logs: str) -> str:
+    """Every rewrite of the daily layout (D-303 newest-N sort, D-314 attribute filter) on one PPL text over `logs`."""
+    return search_like(newest_sort(text, logs), logs)
 
 
 # ------------------------------------------------------------------ the mappings behind the alias
@@ -425,9 +574,18 @@ def _effective(rd: dict):
     return None
 
 
-def prefilter_enter(env: dict, http=None) -> dict:
-    """Before a run's first unit: a daily run with a pre-filter value sets it; any other run makes sure no value of
-    ours is left (a persistent value is cleared). -> the record (layout, requested, put, read, effective, status)."""
+def _source(rd: dict) -> str | None:
+    """Where the value in effect comes from: transient, persistent or default (D-316)."""
+    if not rd.get("readable"):
+        return None
+    return next((k for k in ("transient", "persistent", "default") if rd.get(k) is not None), None)
+
+
+def prefilter_enter(env: dict, http=None, apply: bool = True) -> dict:
+    """At the start of a run: the value before the run is captured (`before`). A daily run with a pre-filter value
+    sets it when `apply` (or later, prefilter_apply: D-316 sets it after the logs load, before the first timed OS-OPT
+    unit; status `pending` until then); any other run makes sure no value of ours is left (a persistent value is
+    cleared). -> the record (layout, requested, before, put, read, effective, source, status)."""
     from .backends.ppl import os_http
     o = http or os_http(env)
     lay, want = of(env), prefilter(env)
@@ -436,56 +594,127 @@ def prefilter_enter(env: dict, http=None) -> dict:
     before = prefilter_read(o)
     rec["before"] = before
     if want is not None:
-        rec["put"] = prefilter_put(o, want)
-        rec["status"] = "set" if rec["put"]["accepted"] else "refused"
-    elif before.get("persistent") is not None:
+        if not apply:
+            rec["status"] = "pending"
+            rec["read"] = before
+            rec["effective"], rec["source"] = _effective(before), _source(before)
+            return rec
+        return prefilter_apply(env, rec, o)
+    if before.get("persistent") is not None:
         rec["put"] = prefilter_put(o, None)
         rec["status"] = "cleared" if rec["put"]["accepted"] else "not cleared"
     else:
         rec["status"] = "default"
     rec["read"] = prefilter_read(o)
-    rec["effective"] = _effective(rec["read"])
+    rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
     if lay == "single" and rec["effective"] not in (None, PREFILTER_DEFAULT, rec["read"].get("default")):
         rec["status"] = "not cleared"
     return rec
 
 
+def prefilter_apply(env: dict, rec: dict, http=None) -> dict:
+    """D-316: set the daily run's value (persistent) in place, after the logs load; status set or refused."""
+    from .backends.ppl import os_http
+    o = http or os_http(env)
+    rec["put"] = prefilter_put(o, rec.get("requested"))
+    rec["status"] = "set" if rec["put"]["accepted"] else "refused"
+    rec["applied_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    rec["read"] = prefilter_read(o)
+    rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
+    return rec
+
+
+def in_effect(env: dict, http=None) -> dict:
+    """D-316: the value in effect, read back before a timed OS-OPT unit (GET _cluster/settings with the defaults):
+    {value, source (transient | persistent | default), at} or {readable: false}."""
+    from .backends.ppl import os_http
+    rd = prefilter_read(http or os_http(env))
+    if not rd.get("readable"):
+        return {"readable": False, "http": rd.get("http"), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {"value": _effective(rd), "source": _source(rd), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
 def prefilter_exit(env: dict, enter: dict | None, http=None) -> dict | None:
-    """At the end of a run that set the value: back to the default (null)."""
+    """At the end of a run that set the value: back to the value captured before the run (D-316; null when none was
+    set, the engine default)."""
     if not enter or enter.get("status") != "set":
         return None
     from .backends.ppl import os_http
     o = http or os_http(env)
-    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "put": prefilter_put(o, None)}
+    back = (enter.get("before") or {}).get("persistent")
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "put": prefilter_put(o, back), "restored": back}
     rec["read"] = prefilter_read(o)
     rec["effective"] = _effective(rec["read"])
     return rec
 
 
-def unit_record(enter: dict | None) -> dict | None:
-    """The `os_query_settings` entry of a unit's manifest."""
+def unit_record(enter: dict | None, effect: dict | None = None) -> dict | None:
+    """The `os_query_settings` entry of a unit's manifest: the run's request and, D-316, the value in effect read back
+    before the unit with its source."""
     if not enter:
         return None
-    return {"logs_layout": enter.get("layout"), PREFILTER: {
-        "requested": enter.get("requested"), "status": enter.get("status"),
-        "effective": enter.get("effective"),
-        "error": ((enter.get("put") or {}).get("error") if enter.get("status") in ("refused", "not cleared")
-                  else None)}}
+    r = {"requested": enter.get("requested"), "status": enter.get("status"),
+         "effective": enter.get("effective"),
+         "error": ((enter.get("put") or {}).get("error") if enter.get("status") in ("refused", "not cleared")
+                   else None)}
+    if effect is not None:
+        r["in_effect"] = effect
+        if effect.get("value") is not None:
+            r["effective"], r["source"] = effect.get("value"), effect.get("source")
+    return {"logs_layout": enter.get("layout"), PREFILTER: r}
 
 
-def prefilter_text(enter: dict | None) -> str:
-    """One plain sentence on the pre-filter of a run, for both report views."""
+def _source_text(rec: dict) -> str:
+    src = rec.get("source")
+    if src == "default":
+        return "engine default"
+    if src == "persistent" and rec.get("status") == "set":
+        return "persistent cluster setting, set by the benchmark"
+    if src in ("persistent", "transient"):
+        return "%s cluster setting, set on the domain, not by the benchmark" % src
+    return "source not readable"
+
+
+DOC_TEXT = (
+    "What the setting does: the OpenSearch search API documents its pre_filter_shard_size request parameter as \"A "
+    "prefilter size threshold for triggering a prefilter operation on search shards. If the number of shards a search "
+    "request expands to exceeds this value, OpenSearch performs a prefilter operation to eliminate shards that cannot "
+    "match documents based on query rewriting. Default is 128.\" "
+    "(https://docs.opensearch.org/latest/api-reference/search-apis/search/). We found no public documentation of the "
+    "cluster setting analytics.query.pre_filter_shard_size of the Optimized engine; that it plays the same role for "
+    "PPL and SQL queries is our reading of its name and default, not a documented fact.")
+
+
+def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
+    """Plain sentences on the pre-filter of a run, for both report views (D-316): the value requested, the value in
+    effect with its source (read back before the timed units; a value the service set is never called the default),
+    and, when the two differ, that the requested configuration was not measured."""
     if not enter:
         return ""
     st, want = enter.get("status"), enter.get("requested")
+    eff = dict(enter)
+    if not eff.get("source"):              # a record written before D-316: the source from its read-back
+        eff["source"] = _source(eff.get("read") or {})
+    if effect and effect.get("value") is not None:
+        eff.update(effective=effect["value"], source=effect.get("source"))
+    val = eff.get("effective") or "not readable"
+    if want is None:
+        if st in ("default", "cleared"):
+            return "%s was %s (%s) for every unit%s." % (
+                PREFILTER, val, _source_text(eff), ", after the benchmark cleared a persistent value" if st == "cleared"
+                else "")
+        return "%s could not be cleared before the run: %s; in effect %s (%s)." % (
+            PREFILTER, (enter.get("put") or {}).get("error"), val, _source_text(eff))
     if st == "set":
-        return ("The benchmark set %s to %s (persistent cluster setting) for the daily layout's units and set it back "
-                "to the default after them: the daily layout has more log shards than the single index, and the "
-                "pre-filter lets a query skip the day indices its time range cannot match." % (PREFILTER, want))
-    if st == "refused":
-        return ("The benchmark asked the domain to set %s to %s for the daily layout; the domain refused it (HTTP %s), "
-                "so the daily layout ran with the default (%s)." % (
-                    PREFILTER, want, (enter.get("put") or {}).get("http"), enter.get("effective") or "not readable"))
-    if st in ("default", "cleared"):
-        return "%s was at its default (%s) for every unit." % (PREFILTER, enter.get("effective") or "not readable")
-    return "%s could not be cleared before the run: %s." % (PREFILTER, (enter.get("put") or {}).get("error"))
+        why = "the benchmark set it after the logs load, before the first timed unit, and restored the earlier value after the run"
+    elif st == "refused":
+        why = "the domain refused the setting, HTTP %s" % (enter.get("put") or {}).get("http")
+    elif st == "pending":
+        why = "not set yet: no timed unit ran after the load"
+    else:
+        why = st or "unknown"
+    out = "%s: requested %s, in effect %s (%s; %s)." % (PREFILTER, want, val, _source_text(eff), why)
+    if str(want) != str(eff.get("effective")):
+        out += (" The requested configuration (pre-filter %s) was not measured: the daily layout's results here are "
+                "with %s in effect." % (want, val))
+    return out
