@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Tear down everything deploy/up.sh created for a campaign and verify that nothing is left (see deploy/oneclick.py for the steps).
 #   deploy/down.sh --profile P --campaign-id ID [--account-profile KEY=PROFILE ...] [--state DIR]
+# Every stack with an env.json in the controller's stacks/ is torn down and verified, the stacks a campaign added with
+# deploy/campaign-add.sh --new-stack deployed included (D-341).
 # Every account added with deploy/account-add.sh needs its --account-profile again. A rerun continues from what is left.
 # A deployment that feeds the Mission Control hub gets a final publish (its campaigns ended, their documents kept in
 # the hub) and its controller's allowlist entry removed; the hub itself is never deleted here (deploy/mc-hub.sh down).

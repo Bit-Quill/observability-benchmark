@@ -7,8 +7,12 @@ from dataclasses import dataclass, field
 
 import yaml
 
-KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick", "addendum", "historical")
-STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment")
+KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick", "addendum", "historical",
+         "provision")
+STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment", "provision")
+# D-342: deploy (or take an existing stack), check and prepare it, then end `done` with the stack kept. Nothing is
+# loaded and no plan runs, so the job names no plan, round, loader setting, post-plan or run signal
+PROVISION = "provision"
 # D-150: a round that ran earlier, kept for diagnosis only. The engine never deploys, prepares, runs, reruns or tears
 # it down and never builds a report of its group; its `record` names its runs and where they are archived
 HISTORICAL = "historical"
@@ -72,6 +76,8 @@ def load_spec(path: str) -> Spec:
         if j["kind"] == HISTORICAL:
             _check_historical(j)
             jobs[-1].teardown, jobs[-1].estimate_h = False, 0.0
+        if j["kind"] == PROVISION:
+            _check_provision(j)
         if j["kind"] == "addendum":
             # D-124: no deploy, no load and no teardown of its own: the `after` job's kept stack
             jobs[-1].teardown = False
@@ -83,7 +89,7 @@ def load_spec(path: str) -> Spec:
         own = raw_jobs[j.id].get("post_plan", "inherit")
         if own == "inherit":
             own = pp.get("plan") if pp and j.kind in (pp.get("kinds") or ["round", "repro", "tuned_round"]) else None
-        if own and j.kind not in ("addendum", HISTORICAL):
+        if own and j.kind not in ("addendum", HISTORICAL, PROVISION):
             j.post_plan = own
             j.estimate_h += float(pp.get("estimate_h", 4))
     ids = [j.id for j in jobs]
@@ -94,8 +100,8 @@ def load_spec(path: str) -> Spec:
         if j.kind != "addendum":
             continue
         a = by.get(j.after or "")
-        if a is None or a.kind not in STACK_KINDS:
-            raise ValueError("addendum %s: `after` must name a stack job (%r)" % (j.id, j.after))
+        if a is None or a.kind not in STACK_KINDS or a.kind == PROVISION:
+            raise ValueError("addendum %s: `after` must name a stack job that loads its stack (%r)" % (j.id, j.after))
         if a.stack != j.stack or a.teardown:
             raise ValueError("addendum %s: runs on the kept stack of %s (stack %s, teardown: false)" % (
                 j.id, a.id, a.stack))
@@ -128,6 +134,18 @@ def _check_historical(j: dict) -> None:
     for k in ("needs", "run_needs", "loader_from", "after", "post_plan"):
         if j.get(k):
             raise ValueError("historical job %s: %s is not allowed (the job never runs)" % (j.get("id"), k))
+
+
+def _check_provision(j: dict) -> None:
+    """D-342: a provision job keeps its stack (`teardown: false`) and names nothing that loads or runs."""
+    if j.get("teardown", True) is not False:
+        raise ValueError("provision job %s: needs teardown: false (it exists to leave its stack up)" % j.get("id"))
+    for k in ("plan", "round", "loader_from", "run_needs", "post_plan"):
+        if j.get(k):
+            raise ValueError("provision job %s: %s is not allowed (nothing is loaded and no plan runs)" % (
+                j.get("id"), k))
+    if (j.get("params") or {}).get("run_signal"):
+        raise ValueError("provision job %s: params.run_signal is not allowed (no run starts)" % j.get("id"))
 
 
 def spec_stack_names(doc: dict) -> set:

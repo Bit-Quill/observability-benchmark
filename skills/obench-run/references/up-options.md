@@ -52,21 +52,22 @@ with the report in `<state>/verify-empty.json` (`verify-empty-<key>.json` per ad
 ## `deploy/start.sh` (D-168)
 
 ```bash
-./deploy/start.sh --profile <profile> --campaign-id <campaign-id> [--state <dir>] [--stacks <run-id>,<run-id>]
+./deploy/start.sh --profile <profile> --campaign-id <campaign-id> [--state <dir>] [--stacks <run-id>,<run-id> | all]
 ```
 
 Starts a stopped deployment: `[1/3]` the controller (found by its Name tag `obench-<campaign-id>-ctl`; started only
 when stopped), waited for until it runs with both status checks ok on its Elastic IP, `[2/3]` SSH, `[3/3]` `obench env
 start` on the controller for each `--stacks` run id only (the stack's hosts started, the new public addresses in
-env.json and its S3 copy, the stack's known_hosts refreshed). Success is `START=ok`. Rerunning continues from what
+env.json and its S3 copy, the stack's known_hosts refreshed); `--stacks all` (D-341) takes every stack with an env.json
+in the controller's `stacks/` that is not torn down, those an added campaign deployed included. Success is `START=ok`. Rerunning continues from what
 runs. The controller's enabled engine units start with it: stop them first when their jobs must not run.
 
 ## `deploy/campaign-add.sh` (D-170)
 
 ```bash
 ./deploy/campaign-add.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/<spec>.yaml \
-    --stack <name>=<run-id> [--stack ...] [--tree <commit>] [--hold] [--ttl <UTC time>] [--replace] [--wait-s 600] \
-    [--state <dir>]
+    --stack <name>=<run-id> [--stack ...] [--new-stack <name> ...] [--keep-free-vcpu N] [--tree <commit>] [--hold] \
+    [--ttl <UTC time>] [--replace] [--wait-s 600] [--state <dir>]
 ```
 
 Adds a campaign to a running controller as its own engine instance on kept stacks: `[1/2]` the spec's SHA-256 here
@@ -74,7 +75,10 @@ and in the controller's code tree must match, `[2/2]` `obench campaign add` on t
 bindings with only the given stacks as existing stacks, the `obench-campaign@<name>` unit started, its first poll
 checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. `--tree <commit>` (D-173) runs the instance from its own
 code tree, `git archive` of that commit in `/opt/obench-campaign/src-<name>`, so a newer commit never changes the
-shared tree another campaign runs from. Nothing is deployed and nothing is created in AWS; see
+shared tree another campaign runs from. Without `--new-stack` nothing is deployed and nothing is created in AWS.
+`--new-stack <name>` (D-340, D-341) names a stack of the spec the instance's engine deploys (run id
+`<campaign-id><name>` in lower case), after a preflight that prints the vCPU, Elastic IP and dataset arithmetic; it
+becomes a kept stack of the controller that a later `--stack` binds and `down.sh` tears down. See
 [operations.md](../../../docs/operations.md) "Run another campaign on a running controller".
 
 ## `deploy/mc-hub.sh` (the hub, D-109)
