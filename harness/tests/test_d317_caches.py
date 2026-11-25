@@ -99,3 +99,12 @@ def test_both_views_state_the_caches_in_full():
                   "uncompressed_cache_size"):
             assert n in h
     assert rcaches.html({}) == "" and full_caches_html({"old": None}) == ""
+
+
+def test_a_w2_run_reads_its_own_index():
+    """p1-os39-nr2 (W2) is unchanged; its runs show the same block for the W2 index."""
+    e = _env(False)
+    e["workload"] = "w2"
+    rec = caches.os_capture(e, CacheOs())
+    assert [v["kind"] for v in rec.values()] == ["W2"] and all(v["index.queries.cache.enabled"]["value"] == "true"
+                                                               for v in rec.values())
