@@ -904,10 +904,13 @@ def versions_rows(info) -> list:
                      escape(str(o.get("version_pin")))) ]
     else:
         osrow = None
-    return [osrow or ["OS-OPT", "Amazon OpenSearch Service, %s (version number %s), service software <b>%s</b>, %s engine"
-             % (escape(str(v.get("os_engine_version") or o.get("engine_version"))), escape(str(v.get("os_version_number"))),
-                escape(str(v.get("os_service_software") or (o.get("service_software") or {}).get("CurrentVersion"))),
-                escape(str(o.get("engine_mode") or "")))],
+    from ..swupdate import report_note
+    ssw = v.get("os_service_software") or (o.get("service_software") or {}).get("CurrentVersion")
+    return [osrow or ["OS-OPT", "Amazon OpenSearch Service, %s (version number %s), service software <b>%s</b>%s, %s "
+                      "engine" % (escape(str(v.get("os_engine_version") or o.get("engine_version"))),
+                                  escape(str(v.get("os_version_number"))), escape(str(ssw)),
+                                  escape(report_note(o, ssw)),                     # D-344: an update of the domain
+                                  escape(str(o.get("engine_mode") or "")))],
             ["ClickHouse", "<b>%s</b> (%s, git %s), open source, the same on all %s nodes" % (
                 escape(", ".join(v.get("ch_versions") or [str(c.get("version"))])), escape(str(c.get("tag"))),
                 escape(", ".join(h[:12] for h in v.get("ch_git_hashes") or [])), v.get("ch_nodes") or c.get("count"))]]

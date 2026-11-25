@@ -142,6 +142,11 @@ Moving a pin, before a campaign starts:
    `obench targets`, delete the domain, and set `pins.os_service_software` (and `os_service_software` in
    `targets.yaml`) to that build. A changed pin starts a new comparison: results of the old and new build are not
    pooled.
+4. Kept stacks (D-343): a domain created earlier stays on its build (automatic updates are off), so a spec that pins
+   the newer build rejects it. `deploy/os-update.sh --stacks <runs> --to <build> --tree <commit>` updates such a domain
+   with `start-service-software-update`, compares every index, mapping, setting and object before and after, runs
+   the data and settings checks and records the update in env.json; the reports show "updated from <build> on
+   <date>" (D-344). Rounds before and after it are not pooled.
 
 ## 5. Security
 

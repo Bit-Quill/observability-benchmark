@@ -81,6 +81,21 @@ shared tree another campaign runs from. Without `--new-stack` nothing is deploye
 becomes a kept stack of the controller that a later `--stack` binds and `down.sh` tears down. See
 [operations.md](../../../docs/operations.md) "Run another campaign on a running controller".
 
+## `deploy/os-update.sh` (D-343)
+
+```bash
+./deploy/os-update.sh --profile <profile> --campaign-id <campaign-id> --stacks <run-id>,<run-id> --to <build> \
+    --tree <commit> [--dry-run] [--parallel] [--timeout-h 6] [--poll-s 60] [--state <dir>]
+./deploy/os-update.sh --profile <profile> --campaign-id <campaign-id> --stacks <run-id>,<run-id> --status
+```
+
+Updates the OpenSearch domains of kept stacks to a service-software build: `[1/3]` `git archive` of `--tree` unpacked
+on the controller, `[2/3]` a dry run of every stack (refusals, capture, D-294 and D-249 checks; read-only), `[3/3]`
+the updates started detached, one after the other (stopping at the first failure) or with `--parallel` at once.
+`--dry-run` stops after step 2 (`OS_UPDATE=dry-run ok`); success of the start is `OS_UPDATE=started`, of each update
+`SOFTWARE_UPDATE=ok rc=0` in `stacks/<run>/software-update-<UTC>.log`. `--status` prints each stack's latest record.
+See [operations.md](../../../docs/operations.md) "Update the service software of kept stacks".
+
 ## `deploy/mc-hub.sh` (the hub, D-109)
 
 ```bash

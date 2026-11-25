@@ -7,9 +7,9 @@
 # (`dataset.w2_pins`); p1eu1/nr2-add.sh adds the campaign only when every tier is pinned and the manifest under its
 # prefix has that SHA-256. Both tiers were generated with `obgen w2-generate --seed 42` and passed `obgen w2-check`
 # before upload (D-312). Nothing is deployed; `deploy/campaign-add.sh --spec campaigns/p1-os39-nr2.yaml
-# --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both kept stacks. Topology, region, pins and
-# placements are those of campaigns/p1-os39-nr1.yaml. No run signal: adding the campaign is the operator's go. The
-# stacks are kept after the rounds (teardown: false, D-118). Both jobs run the next round's cache policy (D-321, D-323):
+# --stack SA=<SA run> --stack MA=<MA run> --tree <commit>` binds both kept stacks. Topology, region, pins (the
+# service-software pin of D-343 included) and placements are those of campaigns/p1-os39-nr1.yaml. No run signal:
+# adding the campaign is the operator's go. The stacks are kept after the rounds (teardown: false, D-118). Both jobs run the next round's cache policy (D-321, D-323):
 # both OpenSearch index caches off on the W2 index (set when TC-ING-01 creates it) and ClickHouse with
 # use_query_condition_cache = 0 and enable_filesystem_cache = 0 on every query of the timed units.
 schema: obench-campaign/1
@@ -23,6 +23,9 @@ pins:
   az_choice: "both stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
   os_engine_version: OpenSearch_3.9
   os_label: OS 3.9
+  # D-343: the build of all four kept stacks once SA and MA are updated (deploy/os-update.sh); G-01 rejects a
+  # stack on any other build, so this spec is refused on SA and MA while they are on the earlier build
+  os_service_software: OpenSearch_3_9_R20261119-P2
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:

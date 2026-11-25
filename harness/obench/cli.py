@@ -13,7 +13,7 @@
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
     obench deploy|wait|status|extend|start|teardown|verify|pull ...  environment commands (obench.env), also as
-    obench env <command> ...
+    obench env <command> ...  (obench env software-update: a kept stack's service-software update, D-343)
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan|add ...              campaign engine (obench.campaign)
     obench experiment ...                                       pilot-style experiments (obench.experiments)
@@ -33,7 +33,7 @@ from . import plan as plan_mod
 from . import render
 from .select import Selection, build_steps
 
-ENV_COMMANDS = ("deploy", "status", "extend", "start", "teardown", "verify", "wait", "pull")
+ENV_COMMANDS = ("deploy", "status", "extend", "start", "teardown", "verify", "wait", "pull", "software-update")
 MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli", "targets": "obench.targets"}
 
 
