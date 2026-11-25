@@ -83,8 +83,10 @@ def test_the_spec():
     s = load_spec(str(SPEC))
     ref = yaml.safe_load((ROOT / "campaigns" / "p1-os39-stowin.yaml").read_text())
     d = s.doc
-    for k in ("schema", "topology", "region", "pins", "dataset", "frozen"):
+    for k in ("schema", "topology", "region", "dataset", "frozen"):
         assert d[k] == ref[k], k
+    # D-343: stowin's pins plus the service-software build of all four stacks
+    assert d["pins"] == dict(ref["pins"], os_service_software="OpenSearch_3_9_R20261119-P2")
     assert d["placements"] == {"euw1-az2": ["SA", "MA", "SB", "MB"]} and d["name"] == "p1-os39-nr1"
     assert {j.id: (j.stack, j.plan, j.needs) for j in s.jobs} == JOBS
     old = {j["stack"]: j for j in ref["jobs"]}

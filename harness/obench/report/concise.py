@@ -545,9 +545,12 @@ def systems_html(doc: dict) -> str:
     for rid in order:
         v = vers.get(rid) or {}
         mode = ((hw.get(rid) or {}).get("os") or {}).get("engine_mode")
-        osv = "Amazon OpenSearch Service %s (%s), service software %s%s" % (
+        from ..swupdate import report_note
+        osv = "Amazon OpenSearch Service %s (%s), service software %s%s%s" % (
             escape(str(v.get("os_version_number") or "n/a")), escape(str(v.get("os_engine_version") or "n/a")),
             escape(str(v.get("os_service_software") or "n/a")),
+            # D-344: the domain's update, from the run env's os.service_software_updates
+            escape(report_note((hw.get(rid) or {}).get("os") or {}, v.get("os_service_software"))),
             ", OpenSearch Optimized engine" if str(mode).upper() == "OPTIMIZED" else (
                 ", engine mode %s" % escape(str(mode)) if mode else ""))
         chv = "ClickHouse %s, open source%s" % (escape(", ".join(v.get("ch_versions") or ["n/a"])), (

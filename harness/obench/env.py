@@ -12,6 +12,7 @@ cycles). It is written by `deploy`, uploaded to s3://<bucket>/runs/<run_id>/env.
   python -m obench.env start    --env runs/d1/env.json         # a stopped stack: hosts running, addresses refreshed
   python -m obench.env teardown --env runs/d1/env.json --force --confirm d1
   python -m obench.env pull     --run-id d1 --bucket B --out /opt/obench/env.json      (on a run host)
+  python -m obench.env software-update --env runs/d1/env.json --to <build> --dry-run | --confirm d1   (D-343)
 
 D-171: a topology whose `os` says `external: true` deploys no OpenSearch domain. `deploy --os-external FILE` names the
 external domain the run uses instead (FILE: {"endpoint", "auth": "basic", "basic_auth_file", "declared"}, never the
@@ -1099,6 +1100,8 @@ def main(argv=None) -> int:
     t.add_argument("--confirm")
     v = sub.add_parser("verify")
     common(v)
+    from . import swupdate                                 # D-343: the service-software update of a kept stack
+    swupdate.add_parser(sub)
     pl = sub.add_parser("pull")
     pl.add_argument("--run-id", required=True)
     pl.add_argument("--bucket", required=True)
@@ -1112,6 +1115,9 @@ def main(argv=None) -> int:
         # a command on a deployed env runs in the env's region (D-171: a stack outside us-west-2)
         e = getattr(a, "env", None)
         a.region = (load_env(e).get("region") if a.cmd != "deploy" and e and Path(e).exists() else None) or "us-west-2"
+    if a.cmd == "software-update":     # its --dry-run reads the domain for real and changes nothing (D-343)
+        from . import swupdate
+        return swupdate.cli(a, Aws(a.profile, a.region))
     aws = Aws(a.profile, a.region, getattr(a, "dry_run", False))
     if a.cmd == "deploy":
         env = deploy(a)
