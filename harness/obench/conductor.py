@@ -66,6 +66,9 @@ def _sha(path):
     return h.hexdigest()
 
 
+CACHES_FILE = "caches.json"          # obench.caches.FILE
+
+
 def prefilter_steps(steps) -> set:
     """D-316: the OS-OPT steps before which a daily run's pre-filter value may be set: every OS-OPT step after the
     run's last OS-OPT load step (TC-ING-01), or every OS-OPT step when the run loads nothing; the first of them to run
@@ -628,6 +631,20 @@ class Conductor:
         write_json(self.run.p(oslayout.RECORD), doc)
         self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"), step=step.key)
 
+    def caches_before(self, step) -> None:
+        """D-317: the caches of both systems (obench.caches), read once, before the first OS-OPT step after the logs
+        load; caches.json."""
+        at = getattr(self, "_caches_at", None)
+        if not at or step.key not in at:
+            return
+        self._caches_at = None
+        from . import caches
+        rnd = step.round
+        rec = caches.capture(self.lane_env("os", rnd), self.lane_env("cs", rnd))
+        rec["before_step"] = step.key
+        write_json(self.run.p(caches.FILE), rec)
+        self.run.event("caches", problems=caches.os_problems(rec)[:5])
+
     def prefilter_exit(self) -> None:
         from . import oslayout
         pf = getattr(self, "_prefilter", None)
@@ -666,6 +683,8 @@ class Conductor:
             self.run.event("halt", state="preflight_failed", reason=why)
             return st
         self.prefilter_enter(steps)
+        self._caches_at = None if self.env.get("kind") == "fake" or os.path.exists(self.run.p(CACHES_FILE)) \
+            else prefilter_steps(steps)
         for rec in st["steps"]:
             if rec["status"] in ("done", "skipped", "invalid"):
                 continue
@@ -678,6 +697,7 @@ class Conductor:
                 self.run.save_state(st)
                 return st
             self.prefilter_apply_before(step)      # D-316: after the logs load, before the first timed OS-OPT step
+            self.caches_before(step)               # D-317: both systems' caches, read once at the same point
             # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
             # other units run again, and a step with every unit done is closed with those results

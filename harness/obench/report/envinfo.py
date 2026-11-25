@@ -880,7 +880,13 @@ def collect(run_path) -> dict:
             "identity": osident.identity(run_path, env, v),                       # D-188
             "cluster_settings": clustersettings.run_record(run_path),             # D-271
             "shard_placement": shardplacement.run_record(run_path),              # D-274
-            "logs_layout": _logs_layout(run_path)}                               # D-299
+            "logs_layout": _logs_layout(run_path),                               # D-299
+            "caches": _caches(run_path)}                                         # D-317
+
+
+def _caches(run_path):
+    from .caches import run_record
+    return run_record(run_path)
 
 
 def _logs_layout(run_path):
@@ -928,8 +934,16 @@ def run_section(run_path, repo_root) -> str:
             + table(["", ""], placement_rows(info))
             + "<h3>Data</h3>" + dataset_html(info["datasets"])
             + _layout_html({info["id"]: info.get("logs_layout")})
+            + _caches_html({info["id"]: info.get("caches")})
             + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
             '<a href="#schemas">Schemas</a>.</p>')
+
+
+def _caches_html(recs: dict) -> str:
+    """D-317: the cache block ("" for runs before it)."""
+    from .caches import html as chtml
+    body = chtml(recs)
+    return ("<h3>Caches</h3>" + body) if body else ""
 
 
 def _layout_html(recs: dict) -> str:
@@ -970,6 +984,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + "<h3>Data</h3>" + dataset_html(ds, {i["id"]: (i["datasets"].get(t) or {}).get("loaded_pods") or {}
                                                   for i in infos for t in list(i["datasets"])[:1]})
             + _layout_html({i["id"]: i.get("logs_layout") for i in infos})
+            + _caches_html({i["id"]: i.get("caches") for i in infos})
             + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
             '<a href="#schemas">Schemas</a>.</p>')
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
@@ -982,4 +997,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
     lay = {i["id"]: i["logs_layout"] for i in infos if i.get("logs_layout")}
     if lay:
         doc["os_logs_layout"] = lay                                                            # D-299
+    cc = {i["id"]: i["caches"] for i in infos if i.get("caches")}
+    if cc:
+        doc["caches"] = cc                                                                     # D-317
     return html, doc
