@@ -85,12 +85,16 @@ export function flavour(doc: Doc): Doc {
     mixed: new Set(ext).size > 1 || new Set(mgr).size > 1, region: one(reg).join(", ") || "n/a", az_ids: one(az),
     source: one(src).join(", ") || "n/a",
   };
+  // D-299: only a campaign that records its logs layout
+  const lay = sortStr([...new Set(Object.values(sysd.os_logs_layout || {}).map((r: any) => (r || {}).layout || "single"))]);
+  if (lay.length) f.logs_layout = lay.join(", ");
   f.label = flavourLabel(f);
   return f;
 }
 
 export function flavourLabel(f: Doc): string {
-  return `OS ${f.os_version}, ${f.external ? "external domain" : "our domain"}, ${f.dedicated_managers ? "dedicated cluster managers" : "no dedicated cluster managers"}; ${f.region} ${f.az_ids.join("/") || "n/a"}`;
+  const lay = f.logs_layout ? `; logs: ${f.logs_layout === "daily" ? "one index per day" : f.logs_layout === "single" ? "single index" : f.logs_layout}` : "";
+  return `OS ${f.os_version}, ${f.external ? "external domain" : "our domain"}, ${f.dedicated_managers ? "dedicated cluster managers" : "no dedicated cluster managers"}; ${f.region} ${f.az_ids.join("/") || "n/a"}${lay}`;
 }
 
 // ------------------------------------------------------------------ reasons (as compare.py)
@@ -714,6 +718,8 @@ function buildOf(r: Doc): string | null {
 export function runLabels(runs: Doc[]): [string, string][] {
   const fl = runs.map((r) => r.flavour);
   const att: ((f: Doc) => [string, string])[] = [
+    (f) => [({ daily: "logs one index per day", single: "logs single index" } as Record<string, string>)[f.logs_layout]
+      ?? `logs ${f.logs_layout || "single index"}`, ({ daily: "daily", single: "single" } as Record<string, string>)[f.logs_layout] ?? "single"],   // D-299
     (f) => [f.dedicated_managers ? "dedicated managers" : "no dedicated managers", f.dedicated_managers ? "mgr" : ""],
     (f) => [f.region, f.region],
     (f) => [f.az_ids.join("/") || "n/a", f.az_ids.join("/") || "n/a"],
