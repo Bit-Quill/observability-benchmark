@@ -153,13 +153,14 @@ def test_template_settings_come_from_the_single_body():
     t = json.loads((DAILY / "obench-logs-ch-exact-template.json").read_text())
     single = os_bulk.index_body({"os_attr_layout": "typed"}, "logs")["settings"]
     fst = t["template"]["settings"]
-    assert t["priority"] == 200 and t["index_patterns"] == ["{logs}-*"] and t["template"]["aliases"] == {"{logs}": {}}
-    # the file's other settings equal the current logs file's (they come from it at create time, D-313)
+    assert t["priority"] == 100 and t["index_patterns"] == ["{logs}-*"] and t["template"]["aliases"] == {"{logs}": {}}
+    # the file's other settings equal the current logs file's (they come from it at create time, D-313); D-319: the
+    # file's two cache settings (both false) are not taken from it, the run's cache policy sets them (D-321)
     for k, v in fst.items():
-        if k not in oslayout.TEMPLATE_SETTINGS:
+        if k not in oslayout.TEMPLATE_SETTINGS and "cache" not in k:
             assert single[k] == v, k
-    # caches at the engine defaults: the document's attachment turns both off; this file does not (D-317)
-    assert not any("cache" in k for k in fst)
+    assert {k: v for k, v in fst.items() if "cache" in k} == {"index.requests.cache.enable": False,
+                                                              "index.queries.cache.enabled": False}
     st = oslayout.daily_index_body(ENV, "obench-logs-d1")["settings"]
     assert st["analysis"] == fst["analysis"]
     assert st["analysis"]["analyzer"]["ch_split_non_alpha"] == {"type": "custom", "tokenizer": "ch_split_non_alpha_tok",
@@ -170,7 +171,8 @@ def test_template_settings_come_from_the_single_body():
 
 def test_pipeline_and_write_index_names():
     n = oslayout.object_names("obench-logs-d1")
-    assert n["pipeline"] == n["template"] == "obench-logs-d1-ch-exact"
+    assert n["pipeline"] == n["template"] == "obench-logs-d1-daily"          # D-319
+    assert oslayout.object_names("obench-logs-d1", legacy=True)["pipeline"] == "obench-logs-d1-ch-exact"
     w = oslayout.write_index_body("obench-logs-d1")
     assert w["settings"]["index.default_pipeline"] == n["pipeline"]
     p = oslayout.pipeline_body("obench-logs-d1")
@@ -212,7 +214,7 @@ class SimOs:
         self.break_arrays = break_arrays
 
     def json(self, method, path, body=None, timeout_s=None, ndjson=False):
-        assert method == "POST" and path == "/_ingest/pipeline/obench-logs-d1-ch-exact/_simulate"
+        assert method == "POST" and path == "/_ingest/pipeline/obench-logs-d1-daily/_simulate"
         out = []
         for d in body["docs"]:
             src = copy.deepcopy(d["_source"])

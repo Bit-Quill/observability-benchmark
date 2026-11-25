@@ -137,7 +137,7 @@ def test_template_is_the_single_settings_plus_sort_and_the_ch_exact_mapping():
     from test_d313_ch_exact_layout import field_differences
     assert field_differences(single["mappings"], t["template"]["mappings"]) == []
     w = oslayout.write_index_body("obench-logs-d1")
-    assert w["settings"] == {"index.number_of_shards": 1, "index.default_pipeline": "obench-logs-d1-ch-exact"}
+    assert w["settings"] == {"index.default_pipeline": "obench-logs-d1-daily"}     # D-319: the template's 6 shards
     assert w["aliases"] == {"obench-logs-d1": {"is_write_index": True}}
     p = oslayout.pipeline_body("obench-logs-d1")
     d = p["processors"][2]["date_index_name"]
@@ -187,7 +187,7 @@ def test_ensure_members_check_drop():
     # a day index created with another sort, a write index with a document, a changed pipeline: each found
     o.indices["obench-logs-d1-2026.01.02"]["settings"]["index.sort.field"] = ["@timestamp", "service_name"]
     o.indices["obench-logs-d1-write"]["docs"] = 1
-    o.pipelines["obench-logs-d1-ch-exact"] = {"processors": []}
+    o.pipelines["obench-logs-d1-daily"] = {"processors": []}
     chk = oslayout.settings_check(ENV, o)
     assert not chk["ok"] and chk["objects"]["pipeline"] == "differs"
     assert chk["indices"]["obench-logs-d1-2026.01.02"]["status"] == "differs"
