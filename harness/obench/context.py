@@ -26,6 +26,11 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
         out = {"os_logs": "obench-logs-" + tag, "os_spans": "obench-spans-" + tag,
                "clickhouse_database": "obench_" + tag.replace("-", "_")}
     out["clickstack_database"] = out["clickhouse_database"] + "_cs"
+    from . import oslayout
+    lg = oslayout.logs_name(env)
+    if lg:                       # D-299: the daily layout's logs name (an alias over the day indices)
+        out["os_logs"] = lg
+        out["os_logs_layout"] = "daily"          # D-303: render gives the logs texts the day indices' sort
     return out
 
 

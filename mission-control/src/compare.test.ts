@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compare, compareFromHash, hashWithCompare, pageHtml, reason, takeaway, uniqueNames } from "./compare.ts";
+import { compare, compareFromHash, flavour, hashWithCompare, pageHtml, reason, runLabels, takeaway, uniqueNames } from "./compare.ts";
 
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
@@ -114,4 +114,18 @@ test("D-293: campaigns that sent different ClickHouse texts of Q30/Q32 leave the
     assert.ok(t.warnings.some((w: string) => w.startsWith(`${q} left out of the common set: ClickHouse text differs (D-293)`)));
   }
   assert.ok(!("ch_text_differs" in rows[t.common.ids[0]]));
+});
+
+test("D-299: the logs layout tells two campaigns of one version apart, as compare.py", () => {
+  const doc = (rid: string, lay: string | null) => ({ runs: [{ run_id: rid }], systems: {
+    hardware: { [rid]: { os: { masters: { count: 3 } }, region: "r", az_id: "a" } },
+    versions: { [rid]: { os_version_number: "3.9.0" } },
+    ...(lay ? { os_logs_layout: { [rid]: { layout: lay } } } : {}) } });
+  const fs = [flavour(doc("x", "single")), flavour(doc("y", "daily"))];
+  assert.equal(fs[0].logs_layout, "single");
+  assert.ok(fs[1].label.endsWith("; logs: one index per day"));
+  assert.deepEqual(runLabels(fs.map((f, i) => ({ flavour: f, name: "ab"[i] }))).map((x) => x[1]), ["3.9 own single", "3.9 own daily"]);
+  const old = flavour(doc("z", null));
+  assert.equal(old.logs_layout, undefined);
+  assert.ok(!old.label.includes("logs:"));
 });

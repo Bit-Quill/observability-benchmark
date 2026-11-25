@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-302 (c): TC-SER-01 of (a) again on the single-layout data, after (b) loaded the daily layout beside it on the same
+# domain, with the per-request floor it is read against (TC-CAL-01). Its hot medians must agree with (a)'s within
+# (a)'s A/A noise floor (TC-AA-01): that shows the second logs layout on the domain did not change the first one's
+# numbers. No load: the data check and D-249 read the single layout's indexes and the tables first.
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: p1-nr1-control-M
+keep_tests: [TC-CAL-01, TC-SER-01]

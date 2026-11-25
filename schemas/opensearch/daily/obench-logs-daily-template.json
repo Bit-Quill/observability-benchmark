@@ -1,0 +1,16 @@
+{
+  "index_patterns": ["{logs}-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "index.sort.field": ["ts_bucket_5m", "service_name", "@timestamp"],
+      "index.sort.order": ["asc", "asc", "asc"]
+    },
+    "mappings": {
+      "properties": {
+        "ts_bucket_5m": {"type": "date"}
+      }
+    },
+    "aliases": {"{logs}": {}}
+  }
+}

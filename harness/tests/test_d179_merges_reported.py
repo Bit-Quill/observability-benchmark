@@ -250,8 +250,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # them and the D-293 entry (before it: 181ae82ca0fe... and d518d0a3bb5c..., D-292)
 # D-295 and D-297 the TC-STO-01 and TC-WIN-01 test-plan rows and their decision entries (before them: 1afeea1fd681...
 # and f13009c8712b..., D-293)
-PRE_D179 = {"clean": "26d5f842a5ad52cb30012e9bad99ca3aa4cc4f4d2813360666e4679336866947",   # D-295, D-297
-            "invalid-without-records": "4ca043a15bb3c10d373523099db0e8ce82e31f0819ef198da756367c446ea525"}
+# D-299 the three schema files of the daily logs layout (their rows, the file count) and the D-299 entry (before it:
+# 26d5f842a5ad... and 4ca043a15bb3..., D-295 and D-297)
+PRE_D179 = {"clean": "9655873d9e394941f03ffad0f00423500822944aee410233c170d21e413a9acb",   # D-299
+            "invalid-without-records": "c5569586e7cd6c366fe737bc64dd56351eaef36120069599c871b3ad1ed2dcc3"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

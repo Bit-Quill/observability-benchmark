@@ -129,7 +129,13 @@ def take(env: dict, system: str, ad: str, point: str, os_client=None, ch_client=
             if os_client is None:
                 from .backends.ppl import os_http
                 os_client = os_http(env)
-            rec["os"] = capture_os(os_client, [x for x in (t.get("os_logs"), t.get("os_spans")) if x])
+            from . import oslayout
+            ixs = [x for x in (t.get("os_logs"), t.get("os_spans")) if x]
+            try:
+                ixs = oslayout.expand(env, ixs, os_client)      # D-299: each index behind the daily logs alias
+            except Exception as e:  # noqa: BLE001  recorded, never raised
+                rec["expand_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            rec["os"] = capture_os(os_client, ixs)
         elif is_ch(system):
             if ch_client is None:
                 from .backends.chhttp import ChHttp
