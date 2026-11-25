@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-302 (c) on tier S: plans/p1-nr1-control-M.yaml on tier S.
+schema: obench-plan/1
+extends: p1-nr1-control-M.yaml
+name: p1-nr1-control-S
+tier: S
