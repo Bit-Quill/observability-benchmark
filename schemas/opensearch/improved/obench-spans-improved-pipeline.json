@@ -1,0 +1,27 @@
+{
+  "description": "obench spans, Improved index: resource and span attribute keys and key=value items",
+  "processors": [
+    {
+      "script": {
+        "lang": "painless",
+        "params": {
+          "maps": [
+            [
+              "",
+              "resource_attributes",
+              "resource_attr_keys",
+              "resource_attr_items"
+            ],
+            [
+              "",
+              "span_attributes",
+              "span_attr_keys",
+              "span_attr_items"
+            ]
+          ]
+        },
+        "source": "for (def m : params.maps) { def parent = m[0] == '' ? ctx : ctx[m[0]]; if (parent == null || !(parent instanceof Map)) { continue; } def attrs = parent[m[1]]; if (attrs == null || !(attrs instanceof Map)) { continue; } List keys = new ArrayList(); List items = new ArrayList(); List stack = new ArrayList(); stack.add(['', attrs]); while (!stack.isEmpty()) { def e = stack.remove(stack.size() - 1); String prefix = e[0]; Map obj = e[1]; for (def entry : obj.entrySet()) { String k = prefix == '' ? entry.getKey() : prefix + '.' + entry.getKey(); def v = entry.getValue(); if (v instanceof Map) { stack.add([k, v]); } else if (v != null) { keys.add(k); items.add(k + '=' + v.toString()); } } } if (!keys.isEmpty()) { ctx[m[2]] = keys; ctx[m[3]] = items; } }"
+      }
+    }
+  ]
+}

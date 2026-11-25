@@ -122,7 +122,7 @@ def test_layout_selection_and_names():
     assert names(dict(ENV), load="r2")["os_logs"] == "obench-logs-r2"      # an explicit load id keeps its names
 
 
-def test_template_is_the_single_body_plus_sort_and_bucket():
+def test_template_is_the_single_settings_plus_sort_and_the_ch_exact_mapping():
     single = os_bulk.index_body({"os_attr_layout": "typed"}, "logs")
     t = oslayout.template_body(ENV, "obench-logs-d1")
     assert t["index_patterns"] == ["obench-logs-d1-*"] and t["template"]["aliases"] == {"obench-logs-d1": {}}
@@ -132,14 +132,15 @@ def test_template_is_the_single_body_plus_sort_and_bucket():
     for k, v in single["settings"].items():
         if not k.startswith("index.sort."):
             assert st[k] == v, k            # shards, replicas, codec, the composite format: unchanged
-    mp = copy.deepcopy(t["template"]["mappings"])
-    assert mp["properties"].pop("ts_bucket_5m") == {"type": "date"}
-    assert mp == single["mappings"]          # the strict mapping unchanged otherwise
+    # D-313: the mapping is the ch-exact one; test_d313_ch_exact_layout.test_ch_exact_fields_differ_from_single_only_as_listed
+    # lists every field-level difference from the single layout's mapping, so any other drift fails
+    from test_d313_ch_exact_layout import field_differences
+    assert field_differences(single["mappings"], t["template"]["mappings"]) == []
     w = oslayout.write_index_body("obench-logs-d1")
-    assert w["settings"] == {"index.number_of_shards": 1, "index.default_pipeline": "obench-logs-d1-daily"}
+    assert w["settings"] == {"index.default_pipeline": "obench-logs-d1-daily"}     # D-319: the template's 6 shards
     assert w["aliases"] == {"obench-logs-d1": {"is_write_index": True}}
     p = oslayout.pipeline_body("obench-logs-d1")
-    d = p["processors"][1]["date_index_name"]
+    d = p["processors"][2]["date_index_name"]
     assert d["index_name_prefix"] == "obench-logs-d1-" and d["timezone"] == "UTC" and d["date_rounding"] == "d"
     # the loader's timestamps are ISO-8601 text with nine fraction digits (osdocs.iso_ns): the processor's default
     # format (yyyy-MM-dd'T'HH:mm:ss.SSSXX) parses none of them
@@ -211,7 +212,7 @@ def test_prefilter_set_refused_cleared():
     rec = oslayout.prefilter_enter(ENV, o)
     assert rec["status"] == "set" and rec["effective"] == "1" and o.persistent == {oslayout.PREFILTER: "1"}
     assert oslayout.unit_record(rec)[oslayout.PREFILTER]["effective"] == "1"
-    assert "set " + oslayout.PREFILTER + " to 1" in oslayout.prefilter_text(rec)
+    assert "requested 1, in effect 1 (persistent cluster setting, set by the benchmark" in oslayout.prefilter_text(rec)
     ex = oslayout.prefilter_exit(ENV, rec, o)
     assert ex["effective"] == "128" and o.persistent == {}
     # a single-layout run clears a value left on the domain before its first unit
@@ -225,7 +226,7 @@ def test_prefilter_set_refused_cleared():
     rec = oslayout.prefilter_enter(ENV, o)
     assert rec["status"] == "refused" and rec["effective"] == "128" and rec["put"]["http"] == 401
     assert "payload is not allowed" in oslayout.unit_record(rec)[oslayout.PREFILTER]["error"]
-    assert "refused it (HTTP 401)" in oslayout.prefilter_text(rec)
+    assert "in effect 128 (engine default; the domain refused the setting, HTTP 401)" in oslayout.prefilter_text(rec)
     assert oslayout.prefilter_exit(ENV, rec, o) is None
 
 
@@ -276,7 +277,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
         "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
     assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "refused"
     h = logslayout.html({"r": rec})
-    assert "one index per UTC day" in h and "obench-logs-d1-daily" in h and "refused it (HTTP 401)" in h
+    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "the domain refused the setting, HTTP 401" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
     assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
@@ -286,7 +287,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     (single / "env.redacted.json").write_text(json.dumps({"os_logs_layout": {"layout": "single"}}))
     (single / oslayout.RECORD).write_text(json.dumps({"enter": [oslayout.prefilter_enter({}, FakeOs())]}))
     hs = logslayout.html({"s": logslayout.run_record(str(single))})
-    assert "single index" in hs and "at its default (128)" in hs
+    assert "single index" in hs and "was 128 (engine default) for every unit" in hs
     old = tmp_path / "old"
     old.mkdir()
     (old / "env.redacted.json").write_text("{}")
@@ -366,7 +367,7 @@ def test_newest_n_texts_take_the_day_indices_sort():
     rc_s = render_context(fake.fake_env(), type("P", (), {"tier": "S"})(), cat, 1)
     changed = []
     for q in cat.queries.values() if isinstance(cat.queries, dict) else cat.queries:
-        if not q.text("os", "ppl"):
+        if not q.text("os", "ppl") or q.id == "Q35":      # Q35: its attribute filter (D-314, test_d313_ch_exact_layout)
             continue
         a = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_d))
         b = render.render(q, "os", "ppl", render.literals(q, 1, 0, "hot", rc_s))

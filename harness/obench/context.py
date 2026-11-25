@@ -31,6 +31,10 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
     if lg:                       # D-299: the daily layout's logs name (an alias over the day indices)
         out["os_logs"] = lg
         out["os_logs_layout"] = "daily"          # D-303: render gives the logs texts the day indices' sort
+    from .osspans import spans_name
+    sp = spans_name(env)
+    if sp:                       # D-320: the Improved spans index's own name (loaded beside the current spans index)
+        out["os_spans"] = sp
     if env.get("workload") == "w2":      # D-308: the W2 index and database (round_targets may name them)
         from . import w2schema
         base = {"os_logs": out["os_logs"], "ch_database": out["clickhouse_database"]}
