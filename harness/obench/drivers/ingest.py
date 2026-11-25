@@ -691,22 +691,54 @@ def storage_settle(env: dict, system: str, targets: list, p: dict, read=None) ->
 
 
 def run_storage(ctx) -> dict:
+    """TC-STO-01 (obench.loaders.sizes): settle first, then one read-only reading of every target's sizes and rows
+    (and the domain or cluster), the dataset's Parquet sizes, the derived ratios and the cross-checks. The unit
+    fails when a size cannot be read or a row count differs from the manifest; any failed cross-check is listed
+    with both values (`check_failures`)."""
+    from ..loaders import sizes
     p = ctx.params
     targets = (p.get("targets") or DEFAULT_TARGETS).get(ctx.system, DEFAULT_TARGETS[ctx.system])
     ds = dataset(ctx.env, p.get("tier") or ctx.plan.tier)
     ctx.env["_dataset_manifest"] = ds["manifest"]
-    out = {}
     settle = storage_settle(ctx.env, ctx.system, targets, p)
+    errors = []
+    try:
+        rec = backends.storage(ctx.env, ctx.system, list(targets))
+    except Exception as e:  # noqa: BLE001  an unreadable size fails the unit, with its reason
+        rec = {"targets": {}, "error": "%s: %s" % (type(e).__name__, str(e)[:500])}
+        errors.append("storage not readable: " + rec["error"])
+    dsz = sizes.dataset_sizes(ds, sorted({SIGNAL[t] for t in targets}), local=ctx.env.get("kind") != "fake")
+    out = {}
     for t in targets:
-        s = backends.storage(ctx.env, ctx.system, t)
+        s = dict((rec.get("targets") or {}).get(t) or {"bytes": None, "rows": None})
         if t in settle:
             s.update(settle[t])
         sig = SIGNAL[t]
-        parquet = sum(f.get("bytes", 0) for f in ds["manifest"].get("files", []) if f.get("signal") == sig)
-        rows = s.get("rows") or 0
-        s["bytes_per_row"] = s["bytes"] / rows if rows else None
-        s["ratio_vs_parquet"] = s["bytes"] / parquet if parquet else None
-        raw = (ds["manifest"].get("raw_bytes") or {}).get(sig)
-        s["ratio_vs_raw_json"] = s["bytes"] / raw if raw else None
+        pq = (dsz.get(sig) or {}).get("manifest_bytes")
+        rows = s.get("rows")
+        s["parquet_bytes"] = pq
+        s["bytes_per_row"] = s["bytes"] / rows if (s.get("bytes") is not None and rows) else None
+        s["ratio_vs_parquet"] = sizes.ratio(s.get("bytes"), pq)
+        s["ratio_vs_raw_json"] = None
+        s["raw_json"] = sizes.RAW_JSON
+        if ctx.system in ("ch", "cs"):
+            s["uncompressed_vs_compressed"] = sizes.ratio(s.get("data_uncompressed_bytes"),
+                                                          s.get("data_compressed_bytes"))
+            s["secondary_share_of_disk"] = sizes.ratio(s.get("secondary_indices_compressed_bytes"), s.get("bytes"))
+        if s.get("bytes") is None:
+            errors.append("%s: size not readable" % t)
+        errors += ["%s: %s" % (t, e) for e in s.get("errors") or []]
         out[t] = s
-    return {"targets": out, "status": "ok"}
+    chk = sizes.checks("os" if ctx.system == "os" else "ch", {"targets": out, "domain": rec.get("domain")}, dsz,
+                       SIGNAL)
+    rows_bad = [c for c in chk if c["check"] == "rows equal the manifest" and not c["pass"]]
+    errors += ["%s: rows %s, manifest %s" % (c["target"], c["a"], c["b"]) for c in rows_bad]
+    res = {"targets": out, "dataset": dsz, "checks": chk, "check_failures": [c for c in chk if not c["pass"]],
+           "raw_json": sizes.RAW_JSON, "read_at": rec.get("read_at"),
+           "status": "fail" if errors else "ok"}
+    for k in ("domain", "cluster", "synthetic", "error"):
+        if k in rec:
+            res[k] = rec[k]
+    if errors:
+        res["errors"] = list(dict.fromkeys(errors))
+    return res

@@ -286,6 +286,22 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
         n = sum(1 for q in qs if q["status"] == "untimed")
         return "%d %s not timed: one system cannot run %s as written" % (
             n, "query" if n == 1 else "queries", "it" if n == 1 else "them") if n else ""
+    if tid == "TC-STO-01" and pt.get("summary"):            # D-295
+        out = []
+        for r, sm in sorted(pt["summary"].items()):
+            b = sm.get("bytes") or {}
+            o, c = (b.get("os_disk") or {}).get("total"), (b.get("ch_disk") or {}).get("total")
+            if isinstance(o, (int, float)) and isinstance(c, (int, float)) and c:
+                out.append("round %s on disk, logs and spans: OS-OPT %.2f GB, CH %.2f GB, OS-OPT / CH %s" % (
+                    r, o / 1e9, c / 1e9, _x(o / c)))
+        if out:
+            return "; ".join(out)
+    if tid == "TC-WIN-01" and pt.get("cells"):              # D-297
+        w = pt["cells"]
+        n = sum(len(ws) for qs in (w.get("rounds") or {}).values() for ws in qs.values())
+        k = len(w.get("problems") or [])
+        return "%d query and window cells; %s" % (n, ("%d failed or skipped (listed below)" % k) if k else
+                                                  "none failed or skipped")
     if tid in ("TC-ENV-02", "TC-ENV-03", "TC-ENV-04"):
         v = vals(pt)
         if v:
@@ -982,6 +998,75 @@ def _ch_schema(doc: dict) -> str:
     return LONG_NAME.get(doc.get("ch_system") or ch_system(), LONG_NAME[ch_system()]).split(", ", 1)[1]
 
 
+def storage_html(doc: dict) -> str:
+    """TC-STO-01: the full report's storage table per round (report.storage, the same values), or "" when the
+    campaign has no TC-STO-01 record with its cross-checks."""
+    sm = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary")) or {}
+    if not sm:
+        return ""
+    from . import storage as sto
+    from .html import table
+    tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
+    return ('<p class="mut sm">What the stored data takes on each system, read after the data settled. The figures '
+            'come from the systems\' own statistics, in exact bytes, shown in GB (10^9 bytes). "On disk" counts '
+            'every stored copy. The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % FULL
+            + sto.html(sm, table, tier=tiers[0] if len(tiers) == 1 else None, cls="mut sm",
+                       mark=lambda r: mf_mark(doc, [r])))
+
+
+def storage_errors_html(doc: dict) -> str:
+    """Every TC-STO-01 error and failed cross-check, listed in the test summary as well."""
+    from . import storage as sto
+    es = sto.errors(((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary")))
+    if not es:
+        return ""
+    return ('<h3 id="storage-errors">Storage errors (TC-STO-01)</h3><div class="warn"><ul>%s</ul></div>'
+            % "".join("<li>%s</li>" % escape(e) for e in es))
+
+
+def window_errors_html(doc: dict) -> str:
+    """Every failed or skipped TC-WIN-01 cell, listed in the test summary as well."""
+    es = (((((doc.get("tests") or {}).get("per_test") or {}).get("TC-WIN-01") or {}).get("cells")) or {}).get(
+        "problems") or []
+    if not es:
+        return ""
+    return ('<h3 id="window-errors">Time-range scaling: failed or skipped cells (TC-WIN-01)</h3><div class="warn">'
+            '<ul>%s</ul></div>' % "".join("<li>%s</li>" % escape(e) for e in es))
+
+
+def window_html(doc: dict) -> str:
+    """TC-WIN-01: the median latency of every query at every window on both systems, OS-OPT / CH per window, each
+    system's ratio to the shortest window, and every failed or skipped cell by name; "" without TC-WIN-01."""
+    w = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-WIN-01") or {}).get("cells")) or {}
+    if not w:
+        return ""
+    from .html import table
+    out = ['<p class="mut sm">Each query at each time window: %d warm-up and %d timed executions per cell, each on '
+           'a window of its own. The value is the median of the timed executions in ms. "x 15m" is the ratio to the '
+           'same system\'s shortest window. A cell is skipped when its answer reaches the result limit. The <a '
+           'href="%s#test-TC-WIN-01">full report</a> has the charts.</p>' % (
+               w.get("warmup") or 0, w.get("iters") or 0, FULL)]
+    wins = w.get("windows") or []
+    for rnd, qs in sorted((w.get("rounds") or {}).items()):
+        rows = []
+        for q in sorted(qs, key=lambda x: (len(x), x)):
+            for win in wins:
+                c = qs[q].get(win) or {}
+                o, h = c.get("os") or {}, c.get("ch") or {}
+                rows.append([escape(q), escape(win), _ms(o.get("median_ms")), _ms(h.get("median_ms")),
+                             _x(c.get("os_vs_ch")), _x(o.get("ratio_to_first")), _x(h.get("ratio_to_first")),
+                             escape("; ".join(c.get("problems") or []))])
+        head = ["query", "window", "OS-OPT ms", "CH ms", "OS-OPT / CH", "OS-OPT x 15m", "CH x 15m", "failed or skipped"]
+        if not any(r[-1] for r in rows):          # the column only where a cell failed or was skipped
+            head, rows = head[:-1], [r[:-1] for r in rows]
+        out.append("<h4>Round %s</h4>" % escape(str(rnd)) + '<div style="overflow-x:auto">%s</div>' % table(head, rows))
+    errs = w.get("problems") or []
+    if errs:
+        out.insert(1, '<div class="warn"><b>Failed or skipped cells</b><ul>%s</ul></div>'
+                   % "".join("<li>%s</li>" % escape(e) for e in errs))
+    return "".join(out)
+
+
 def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozenset()) -> str:
     qs = query_rows(doc, wa, cat)
     units = _units(doc)
@@ -991,9 +1076,14 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     from .reused import html as reused_html
     secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
-             + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)),
-            ("latency", "Latency per query", latency_html(doc, qs)),
-            ("tables", "Appendix 1. Table definitions",
+             + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
+             + storage_errors_html(doc) + window_errors_html(doc)),
+            ("latency", "Latency per query", latency_html(doc, qs))]
+    if storage_html(doc):
+        secs.append(("storage", "Storage (TC-STO-01)", storage_html(doc)))
+    if window_html(doc):
+        secs.append(("window", "Time-range scaling (TC-WIN-01)", window_html(doc)))
+    secs += [("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),
             ("queries", "Appendix 2. Query set", queries_html(qs, full_ids))]
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)

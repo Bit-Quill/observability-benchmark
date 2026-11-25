@@ -31,6 +31,10 @@ and the D-292 entry; nothing else differs.
 D-293 rebuilt all six references: the Q30 and Q32 ClickHouse texts (template and rendered), their answer rules, source
 notes and new text-change notes (full and concise), the G-19 and D-88 texts that name them and the D-293 entry;
 campaign-report.json gains `ch_text_forms` (empty: the synthetic runs store no texts). Nothing else differs.
+D-295..D-297 rebuilt the two index.html references: the explainer entries of TC-STO-01 and TC-WIN-01 (their test-plan
+rows now list what is read and how failed or skipped cells are recorded) and the new D-295 and D-297 entries they
+link; concise.html and campaign-report.json are unchanged (the synthetic campaign's TC-STO-01 and TC-WIN-01 records
+are of the earlier shape, which keep their earlier tables).
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

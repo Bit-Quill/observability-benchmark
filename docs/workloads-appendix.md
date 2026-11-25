@@ -3757,15 +3757,21 @@ SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"targets": {"os": ["logs", "spans"], "cs": ["logs", "spans"]}}` |
 
-After the load has settled, per target: OS-OPT `GET /_cat/indices/<index>?format=json&bytes=b` (`store.size`, `pri.store.size`; one number per index) and a PPL row count; ClickHouse (the ClickStack database):
+Read-only, once every target has settled (the TC-ING-01 settle reading, polled until two readings 5 s apart show no merge and the same segment or active part count, or the G-04 settle limit, recorded per target), all sizes in exact bytes. OS-OPT, per index: `GET /_cat/indices/<index>?format=json&bytes=b&expand_wildcards=all&h=index,health,status,pri,rep,docs.count,docs.deleted,store.size,pri.store.size,creation.date.string`, then `GET /<index>/_stats/store,docs,merge,segments`, `GET /_cat/segments/<index>?format=json&bytes=b&h=index,shard,prirep,segment,size`, and the PPL row count `source=<index> | stats count()`; the domain once: `GET /_cat/allocation?format=json&bytes=b&h=shards,disk.indices,node`, `GET /_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,store.size` (disk.indices per data node and their sum, against the store of every index on the domain, hidden ones included and listed) and the latest CloudWatch `RemoteStorageUsedSpace` datapoint (domain-level, best effort, in no ratio). ClickHouse (the ClickStack database), per target:
 
 ```sql
-SELECT sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes),
-        sum(data_uncompressed_bytes), count() FROM clusterAllReplicas(obench, system.parts)
-        WHERE database = 'obench_r1_cs' AND table = 'otel_logs | otel_traces_local' AND active
+-- on every node, by host
+SELECT count(), sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes), sum(data_uncompressed_bytes),
+       sum(secondary_indices_compressed_bytes), sum(secondary_indices_uncompressed_bytes),
+       sum(marks_bytes), sum(primary_key_bytes_in_memory)
+FROM system.parts WHERE database = 'obench_r1_cs' AND table = 'otel_logs | otel_traces_local' AND active;
+SELECT total_rows, total_bytes FROM system.tables WHERE database = 'obench_r1_cs' AND name = 'otel_logs | otel_traces_local';
+-- once
+SELECT count() FROM obench_r1_cs.otel_logs | otel_traces;
+SELECT shard_num, replica_num, host_name FROM system.clusters WHERE cluster = 'obench'
 ```
 
-plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over the load (OS-OPT).
+Dataset: the Parquet bytes and rows per signal from the manifest and the summed size of the local files the loader reads. Derived: bytes per row on each system and in Parquet, OS-OPT / ClickHouse on disk, each system / Parquet, ClickHouse uncompressed / compressed column data, the secondary-index share of the ClickHouse disk bytes. Cross-checks, each recorded with both values: rows equal the manifest; `_cat/indices` store equals `_stats` total store; the allocation sum equals the store of every index within 16 MiB; per ClickHouse node `system.parts` bytes equal `system.tables` total_bytes; the local Parquet files equal the manifest. The unit fails when a size cannot be read or a row count differs from the manifest. The raw JSON size is not measured (no exact source).
 
 </details>
 
@@ -4115,7 +4121,7 @@ Rules built from the templates (window-only templates once each, per-service tem
 | Parameters (plan defaults merged) | `{"windows": ["15m", "1h", "6h", "24h", "7d"], "warmup": 3, "iters": 10, "timeout_s": 60}` |
 | Queries | `"set:win8"`: Q7, Q18, Q34, Q30, Q26, Q19, Q2, Q11 |
 
-Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window, each on a window of its own (D-94; texts on 15-minute windows change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout 60 s.
+Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window, each on a window of its own (D-94; texts on 15-minute windows change only in their time literals); a cell whose warm-up answer reaches the result cap (the OS-OPT size limit, on both systems) is skipped. Timeout 60 s; every failed execution is recorded in its cell, and a cell with a failed timed execution forms no ratio.
 
 </details>
 
