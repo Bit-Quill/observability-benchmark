@@ -12,6 +12,7 @@ import json
 import os
 from html import escape
 
+from .. import oslayout
 from .html import fmt, table
 
 
@@ -35,9 +36,15 @@ def run_record(run_path: str) -> dict | None:
         return None
     lay = (conf or {}).get("layout") or oslayout.DEFAULT
     enter = ((qs or {}).get("enter") or [None])[-1]
+    effects = _in_effect(run_path)
     out = {"layout": lay, "name": (conf or {}).get("name"), "pre_filter": enter,
            "pre_filter_exit": ((qs or {}).get("exit") or [None])[-1],
-           "pre_filter_text": oslayout.prefilter_text(enter)}
+           "pre_filter_text": oslayout.prefilter_text(enter, effects[0] if len(effects) == 1 else None)}
+    if effects:
+        out["pre_filter_in_effect"] = effects
+        if len(effects) > 1:
+            out["pre_filter_text"] += " The value in effect changed between units: %s." % "; ".join(
+                "%s (%s) before %s" % (e.get("value"), e.get("source"), ", ".join(e.get("units") or [])) for e in effects)
     if lay == "daily" and out["name"]:
         out["objects"] = oslayout.object_names(out["name"])
         out["fairness"] = oslayout.FAIRNESS + " " + oslayout.NEWEST_TEXT + " " + oslayout.SEARCH_TEXT
@@ -113,6 +120,22 @@ def catalog_form_html(r: dict, single: dict | None) -> str:
                  "layout effect daily/single", "rewrite effect rewritten/catalog"], rows))
 
 
+def _in_effect(run_path) -> list:
+    """D-316: the distinct pre-filter values in effect the timed OS-OPT units read back before they ran (latest
+    attempt of each unit): [{value, source, units}]."""
+    import glob
+    from .envinfo import _latest_attempt
+    seen = {}
+    for u in sorted(glob.glob(os.path.join(run_path, "r*-*-os"))):
+        a = _latest_attempt(u)
+        man = _rj(os.path.join(a, "manifest.json"), {}) if a else {}
+        e = (((man or {}).get("os_query_settings") or {}).get("analytics.query.pre_filter_shard_size") or {}).get(
+            "in_effect")
+        if e and e.get("value") is not None:
+            seen.setdefault((e["value"], e.get("source")), []).append(os.path.basename(u))
+    return [{"value": v, "source": s, "units": us} for (v, s), us in seen.items()]
+
+
 def records(run_paths) -> dict:
     out = {}
     for p in run_paths or []:
@@ -151,7 +174,8 @@ def html(recs: dict, concise: bool = False) -> str:
                    '(D-299): ingest pipeline <code>%s</code>, index template <code>%s</code> for <code>%s</code>, '
                    'empty write index <code>%s</code>. %s</p><p class="note"><b>Pre-filter.</b> %s</p>' % (
                        escape(n["alias"]), escape(n["pipeline"]), escape(n["template"]), escape(n["pattern"]),
-                       escape(n["write"]), escape(r.get("fairness") or ""), escape(r.get("pre_filter_text") or "")))
+                       escape(n["write"]), escape(r.get("fairness") or ""),
+                       escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
         if days:
             rows = [["<code>%s</code>" % escape(d["index"]), fmt(d.get("docs")), _gb(d.get("store_bytes")),
                      escape(str(d.get("primaries"))), escape(d.get("sort") or "none")] for d in days]
