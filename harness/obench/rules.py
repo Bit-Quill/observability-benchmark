@@ -508,11 +508,14 @@ def _topn_approx(eq, cols, ro, rc, ref, pred):
 
 
 def row_key_columns(cols) -> list:
-    """Columns that identify a returned row in the load: row_id, else (@timestamp, body)."""
+    """Columns that identify a returned row in the load: row_id, else (@timestamp, body), else (timestamp,
+    request_id) (D-308: a W2 row; the request id is unique per row)."""
     if "row_id" in cols:
         return ["row_id"]
     if "@timestamp" in cols and "body" in cols:
         return ["@timestamp", "body"]
+    if "timestamp" in cols and "request_id" in cols:
+        return ["timestamp", "request_id"]
     return []
 
 

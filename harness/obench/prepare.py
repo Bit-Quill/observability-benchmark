@@ -2,7 +2,7 @@
 """Prepare a client host for `obench run` against a deployed environment.
 
     python -m obench.prepare --env /opt/obench/env.json --out ~/run/env.json --dest /opt/obench/data \
-        --tier S=datasets/S/<seed> [--tier XS=datasets/XS/<seed>] [--archive]
+        --tier S=datasets/S/<seed> [--tier XS=datasets/XS/<seed>] [--w2-tier S=<W2 prefix>] [--archive]
 
 Sets no OS-OPT cluster setting (D-270: the domain's own settings are used and G-14 records them before every OS-OPT
 unit, D-271) and checks that the domain answers over HTTP; fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its
@@ -133,7 +133,23 @@ def domain_answers(env: dict, answer: tuple) -> dict:
     return {"status": st}
 
 
-def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True) -> dict:
+def add_w2(env: dict, dest: str, w2_tiers: dict, fetch=None) -> None:
+    """D-308: fetch each W2 dataset (manifest, w2/*.parquet and pools.json, SHA-256 checked) into DEST/w2/<tier>/ and
+    list it under env `datasets_w2`, which only a W2 run reads; the W1 `datasets` are not touched."""
+    from .loaders.dataset import fetch_dataset
+    fetch = fetch or fetch_dataset
+    for tier, prefix in (w2_tiers or {}).items():
+        d = Path(dest) / "w2" / tier
+        r = fetch(env, prefix, str(d), workers=32)
+        if (r["manifest"] or {}).get("workload") != "w2":
+            raise RuntimeError("%s is not a W2 dataset (manifest workload %r)" % (prefix, r["manifest"].get("workload")))
+        pools = d / "pools.json"
+        env.setdefault("datasets_w2", {})[tier] = {"manifest": str(d / "manifest.json"), "root": str(d),
+                                                    "pools": str(pools) if pools.exists() else None, "s3": prefix,
+                                                    "files": r["files"]}
+
+
+def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True, w2_tiers: dict | None = None) -> dict:
     from .loaders.dataset import fetch_dataset
     env = json.loads(Path(env_path).read_text())
     env["kind"] = "aws"
@@ -156,6 +172,7 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
         ov = windowed_overlay(pools, tier)
         if ov:
             env["datasets"][tier]["pools_overlay"] = ov
+    add_w2(env, dest, w2_tiers)
     from .osmapping import env_layout
     env.pop("os_attr_layout", None)
     lay = env_layout(env)          # D-164: one index layout for the run's datasets; raises when they need both
@@ -180,10 +197,12 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--dest", default="/opt/obench/data")
     ap.add_argument("--tier", action="append", default=[], help="TIER=S3 prefix in the data bucket")
+    ap.add_argument("--w2-tier", action="append", default=[], help="TIER=S3 prefix of a W2 dataset (D-308)")
     ap.add_argument("--no-archive", action="store_true")
     a = ap.parse_args(argv)
     tiers = dict(t.split("=", 1) for t in a.tier)
-    print(json.dumps(prepare(a.env, a.out, a.dest, tiers, not a.no_archive), indent=1))
+    w2 = dict(t.split("=", 1) for t in a.w2_tier)
+    print(json.dumps(prepare(a.env, a.out, a.dest, tiers, not a.no_archive, w2), indent=1))
     return 0
 
 

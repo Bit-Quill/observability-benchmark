@@ -23,6 +23,8 @@ import yaml
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO_ROOT, "queries", "catalog")
+W2_DIR = os.path.join(REPO_ROOT, "queries", "w2")      # the second workload's catalog (D-307, D-308)
+WORKLOADS = {"w1": DEFAULT_DIR, "w2": W2_DIR}
 SPECIAL = ("params.yaml", "mixes.yaml")
 OVERLAY_SCHEMA = "obench-catalog-overlay/1"   # a file of other texts for catalog queries (clickstack.yaml)
 # text key in the catalog -> (system, lang); the `cs` texts (ClickHouse on the ClickStack tables) come from the
@@ -78,6 +80,7 @@ class Catalog:
     use_case_names: dict = field(default_factory=dict)  # use-case key -> name
     aliases: dict = field(default_factory=dict)     # source or covered query id (S1, QA3, T1-06, ...) -> query id
     sources: dict = field(default_factory=dict)     # source query id -> the query that runs its text
+    workload: str = "w1"                            # D-308: w1 (queries/catalog) or w2 (queries/w2)
 
     def ids(self) -> list:
         """Every catalog query, in catalog order; plan-local extra queries are never part of "all"."""
@@ -197,6 +200,7 @@ def load(catalog_dir: str | None = None, overlays: bool = True) -> Catalog:
     queries = {}
     params = mixes_doc = None
     levels, use_cases, aliases, sources = {}, {}, {}, {}
+    workload = "w1"
     ovl = []
     for path in files:
         base = os.path.basename(path)
@@ -212,6 +216,7 @@ def load(catalog_dir: str | None = None, overlays: bool = True) -> Catalog:
             mixes_doc = doc
             continue
         macros = doc.get("macros") or {}
+        workload = str(doc.get("workload") or workload)
         levels.update({int(k): v for k, v in (doc.get("levels") or {}).items()})
         use_cases.update(doc.get("use_cases") or {})
         for q in doc.get("queries") or []:
@@ -222,6 +227,9 @@ def load(catalog_dir: str | None = None, overlays: bool = True) -> Catalog:
             for key, sl in TEXT_KEYS.items():
                 if q.get(key):
                     texts[sl] = q[key]
+            if doc.get("workload") == "w2" and q.get("clickhouse_sql"):
+                # D-308: the W2 table is one schema on every ClickHouse system, so `cs` runs the ClickHouse text
+                texts[("cs", "chsql")] = q["clickhouse_sql"]
             known = {"id", "title", "window", "params", "equivalence", "level", "use_cases", "data"} | set(TEXT_KEYS)
             bad = [u for u in q.get("use_cases") or [] if u not in use_cases]
             if not q.get("level") or not q.get("use_cases") or bad:
@@ -255,9 +263,17 @@ def load(catalog_dir: str | None = None, overlays: bool = True) -> Catalog:
     cat = Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},
                   dashboards=mixes_doc.get("dashboards") or {}, alerts=mixes_doc.get("alerts") or {},
                   sweep=mixes_doc.get("sweep") or {}, hash=_hash_files(files), files=files, levels=levels,
-                  use_case_names=use_cases, aliases=aliases, sources=sources)
+                  use_case_names=use_cases, aliases=aliases, sources=sources, workload=workload)
     cat.drop_unsupported()
     return cat
+
+
+def load_for(workload: str | None = None) -> Catalog:
+    """D-308: the catalog of a workload (w1: queries/catalog, the default; w2: queries/w2)."""
+    w = workload or "w1"
+    if w not in WORKLOADS:
+        raise ValueError("unknown workload %r (one of %s)" % (w, sorted(WORKLOADS)))
+    return load(WORKLOADS[w])
 
 
 _DEFAULT = {}

@@ -24,16 +24,22 @@ from __future__ import annotations
 from . import rowcheck
 
 SIGNALS = ("logs", "spans")
+WORKLOAD_SIGNALS = {"w1": SIGNALS, "w2": ("w2",)}      # D-308: a W2 round reads only its one table
+
+
+def signals_of(env: dict) -> tuple:
+    """The signals a round of the env's workload reads (W1 when the env names none)."""
+    return WORKLOAD_SIGNALS[env.get("workload") or "w1"]
 FILE = "data-check.json"
 
 
 def _schema_ch(env: dict, system: str, signal: str, loader=None) -> dict:
     """SHOW CREATE TABLE of the signal's local table on every node against the loader's statement now."""
-    from .chschema import database, table
+    from .chschema import database_for, table
     from .clickstack import ddl as csddl
     from .env import names
     from .loaders.ch_insert import local_ddl
-    db = database(names(env), system)
+    db = database_for(names(env), system, signal)
     if loader is not None and hasattr(loader, "show_create"):      # the fake backend
         nodes = loader.show_create(env, signal)
     else:

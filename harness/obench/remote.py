@@ -123,7 +123,7 @@ def main(argv=None) -> int:
     from .select import Selection, build_steps
     rd = RunDir(a.runs, a.run_id)
     info = read_json(rd.p("run.json"))
-    cat = catalog_mod.load()
+    cat = catalog_mod.load_for(plan_mod.workload_of(info["plan"]))     # D-308
     plan = plan_mod.load(info["plan"], cat, executor_types())
     if (info.get("selection") or {}).get("tier"):
         plan.tier = info["selection"]["tier"]

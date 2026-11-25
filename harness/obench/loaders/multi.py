@@ -28,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-SIGNAL = {"logs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "spans": "spans", "w2": "w2"}       # D-308
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
 # D-172: the largest file of tiers XS and S. A whole-file insert of a 10M-row tier M file (600-700 MB) needs more server
@@ -129,7 +129,7 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from multiprocessing import get_context
     from ..backends.ppl import os_http
     from ..env import names
-    from .os_bulk import TARGETS, _bulk_file
+    from .os_bulk import _bulk_file, spec
     o = os_http(env)
     nm = names(env)
     from .os_bulk import layout
@@ -143,7 +143,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
             rel = os.path.relpath(j[1], prebuilt["root"])
             ent = entries[(j[0], rel)]
             o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
-        work.append((j[1], TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint, env["region"], o_))
+        if j[0] == "w2":
+            o_["layout"] = "w2"             # D-308: the W2 documents have one shape
+        work.append((j[1], spec(j[0])[1], nm[spec(j[0])[0]], o.endpoint, env["region"], o_))
     # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
     # executor and is reported, where Pool silently loses the task and waits for it forever
     from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -231,7 +233,7 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
                     "not be resolved exactly"}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
         pf = pq.ParquetFile(f)
-        sql = insert_sql(db, t, pf.schema_arrow.names, system)
+        sql = insert_sql(database(env, system, t), t, pf.schema_arrow.names, system)   # D-308: w2 has its own db
         if pf.metadata.num_rows > SLICE_ROWS:
             return sliced(t, f, manifest_rows, host, sql)
         amb = []

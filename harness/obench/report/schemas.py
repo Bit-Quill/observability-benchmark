@@ -107,26 +107,29 @@ def _unit(run_path, suffix):
 
 # ------------------------------------------------------------------ schema files
 
-def schema_files(repo_root) -> list:
-    """Every schema file of the W1 runs: [(relative name under schemas/, path)], ClickHouse DDL then OS-OPT JSON,
-    sorted. The W2 schemas (schemas/clickhouse/w2/, schemas/opensearch/w2/, D-306) belong to the W2 runs only."""
+def schema_files(repo_root, workload: str = "w1") -> list:
+    """Every schema file of a workload's runs: [(relative name under schemas/, path)], ClickHouse DDL then OS-OPT
+    JSON, sorted. The W2 schemas (schemas/clickhouse/w2/, schemas/opensearch/w2/, D-306) belong to the W2 runs only
+    (workload w2: those files and the logs index body they are built from, D-308)."""
     base = os.path.join(repo_root, "schemas")
     out = []
     for sub, pat in (("clickhouse", "**/*.sql"), ("opensearch", "**/*.json")):
         for p in sorted(glob.glob(os.path.join(base, sub, pat), recursive=True)):
             rel = os.path.relpath(p, base).replace(os.sep, "/")
-            if rel.split("/")[1] != "w2":
+            w2 = rel.split("/")[1] == "w2"
+            if (workload == "w2" and (w2 or rel == "opensearch/obench-logs-index.json")) or \
+                    (workload != "w2" and not w2):
                 out.append((rel, p))
     return out
 
 
-def file_hashes(repo_root=None) -> dict:
+def file_hashes(repo_root=None, workload: str = "w1") -> dict:
     """versions.lock.json `schema_files` (D-125): sha256 of every schema file the run's tree has."""
     if repo_root is None:
         from ..env import REPO
         repo_root = str(REPO)
     out = {}
-    for name, p in schema_files(repo_root):
+    for name, p in schema_files(repo_root, workload):
         with open(p, "rb") as f:
             out[name] = hashlib.sha256(f.read()).hexdigest()
     return out

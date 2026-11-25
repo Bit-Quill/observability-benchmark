@@ -41,6 +41,10 @@ LOG_PLACED = ()
 ACCESS_PREFIX = "logtype=ws:access"           # the start of every generated access line (generator/obgen/gen.py)
 SPAN_PLACED = ("http_route",)
 DAY_NS = 86400 * 10**9
+# D-308: the W2 table (one signal `w2`): groups per (container, day, level); totals rows, distinct trace ids, min and
+# max timestamp, the rows with an HTTP status of 500 or more, and the sum of `bytes` taken modulo P per row
+W2_GROUP = ("container", "day", "level")
+W2_TOTALS = ("rows", "trace_ids", "ts_min_ms", "ts_max_ms", "bytes_mod_p", "status_5xx")
 
 
 # ------------------------------------------------------------------ expected values (Parquet)
@@ -85,8 +89,72 @@ def _distinct(parts_dir: str, n_parts: int) -> int:
 BATCH_ROWS = 1_000_000
 
 
+def _trace_parts(handles, td, tid, n_parts=256):
+    """Append the first 64 bits of each non-empty trace id to its partition file (by the top byte)."""
+    import numpy as np
+    import pyarrow.compute as pc
+    tid = tid.filter(pc.and_kleene(pc.is_valid(tid), pc.not_equal(tid, "")))
+    h = _hex64(tid)
+    part = (h >> np.uint64(56)).astype(np.int64)
+    order = np.argsort(part, kind="stable")
+    h, part = h[order], part[order]
+    cuts = np.searchsorted(part, np.arange(n_parts + 1))
+    for p in range(n_parts):
+        a, b = cuts[p], cuts[p + 1]
+        if b > a:
+            if p not in handles:
+                handles[p] = open(os.path.join(td, "p%03d.u64" % p), "ab")
+            handles[p].write(h[a:b].tobytes())
+
+
+def expected_w2(files: list, tmp: str | None = None) -> dict:
+    """D-308: the expected groups and totals of the W2 table from its Parquet files (W2_GROUP, W2_TOTALS)."""
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    groups, tot = Counter(), Counter()
+    tmin = tmax = None
+    with tempfile.TemporaryDirectory(dir=tmp) as td:
+        handles = {}
+        try:
+            for f in files:
+                for b in pq.ParquetFile(f).iter_batches(batch_size=BATCH_ROWS, columns=[
+                        "timestamp", "trace_id", "container", "level", "http_status", "bytes"]):
+                    t = pa.Table.from_batches([b])
+                    ts = pc.cast(t["timestamp"], pa.int64()).combine_chunks()
+                    tot["rows"] += t.num_rows
+                    if t.num_rows:
+                        mm = pc.min_max(ts)
+                        tmin = mm["min"].as_py() if tmin is None else min(tmin, mm["min"].as_py())
+                        tmax = mm["max"].as_py() if tmax is None else max(tmax, mm["max"].as_py())
+                    day = pc.cast(pc.divide(ts, pa.scalar(DAY_NS, pa.int64())), pa.int64())
+                    g = pa.table({"c": t["container"], "d": day, "l": t["level"]}).group_by(["c", "d", "l"]).aggregate(
+                        [("c", "count")])
+                    for c, d, lv, n in zip(g["c"].to_pylist(), g["d"].to_pylist(), g["l"].to_pylist(),
+                                           g["c_count"].to_pylist()):
+                        groups[_key(c, _day(int(d) * DAY_NS), lv)] += int(n)
+                    st = t["http_status"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.int64)
+                    tot["status_5xx"] += int((st >= 500).sum())
+                    by = t["bytes"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.uint64)
+                    tot["bytes_mod_p"] += int((by % np.uint64(P)).astype(np.int64).sum())
+                    _trace_parts(handles, td, t["trace_id"].combine_chunks())
+        finally:
+            for fh in handles.values():
+                fh.close()
+        tot["trace_ids"] = _distinct(td, 256)
+    tot.setdefault("status_5xx", 0)
+    tot.setdefault("bytes_mod_p", 0)
+    out = {"groups": dict(sorted(groups.items())), "totals": dict(tot)}
+    out["totals"]["ts_min_ms"] = (tmin // 10**6) if tmin is not None else None
+    out["totals"]["ts_max_ms"] = (tmax // 10**6) if tmax is not None else None
+    return out
+
+
 def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
     """The expected groups and totals of one signal from its Parquet files (read one file at a time)."""
+    if signal == "w2":
+        return expected_w2(files, tmp)
     import numpy as np
     import pyarrow as pa
     import pyarrow.compute as pc
@@ -209,6 +277,12 @@ def ch_sql(db: str, system: str, signal: str) -> dict:
     """The ClickHouse statements of the reading of one schema (obench.chschema) and signal."""
     from . import chschema
     t = "%s.%s" % (db, chschema.table(system, signal))
+    if signal == "w2":                           # D-308
+        return {"groups": "SELECT container, toString(toDate(timestamp)), level, count() FROM %s GROUP BY 1, 2, 3" % t,
+                "totals": "SELECT count(), uniqExactIf(trace_id, trace_id != ''), toUnixTimestamp64Milli(min(timestamp)), "
+                          "toUnixTimestamp64Milli(max(timestamp)), sum(bytes %% 1000003), countIf(http_status >= 500) "
+                          "FROM %s" % t,
+                "totals_names": list(W2_TOTALS)}
     if signal == "logs":
         return {"groups": "SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM %s "
                           "GROUP BY 1, 2, 3" % t,
@@ -227,10 +301,10 @@ def ch_sql(db: str, system: str, signal: str) -> dict:
 def read_ch(env: dict, system: str, signal: str, db: str | None = None) -> dict:
     """The reading of one schema's table; db: another database with the same schema (a scratch load)."""
     from .backends.chhttp import ChHttp
-    from .chschema import database
+    from .chschema import database_for
     from .env import names
     h = ChHttp(env)
-    db = db or database(names(env), system)
+    db = db or database_for(names(env), system, signal)
     q = ch_sql(db, system, signal)
     groups = {_key(s, d, g): int(n) for s, d, g, n in h.query(q["groups"], timeout_s=1800)["rows"]}
     row = h.query(q["totals"], timeout_s=1800)["rows"][0]
@@ -250,6 +324,14 @@ def attr_path(path: str) -> str:
 def os_ppl(index: str, signal: str) -> dict:
     """The PPL statements of the OS-OPT reading of one index (the optimized engine has no _count or _search)."""
     a = attr_path
+    if signal == "w2":                           # D-308
+        return {"groups": "source=%s | stats count() as n by span(timestamp, 1d) as day, container, level" % index,
+                "group_cols": ("container", "day", "level"),
+                "totals": "source=%s | eval b = bytes %% 1000003, e = if(http_status >= 500, 1, 0) | stats count() as "
+                          "rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(b) as bytes_mod_p, sum(e) as "
+                          "status_5xx" % index,
+                "trace_ids": "source=%s | where trace_id != '' | stats count() as c by trace_id | stats count() as n"
+                             % index}
     if signal == "logs":
         # a map key grouped by `stats` is named first, so its column has the plain dotted name
         return {"groups": "source=%s | eval `resource.attributes.service.name` = %s | stats count() as n by "
@@ -305,7 +387,7 @@ def refused(r) -> bool:
 
 
 def trace_field(signal: str) -> str:
-    return "traceId" if signal == "logs" else "trace_id"
+    return "traceId" if signal == "logs" else "trace_id"       # spans and w2: trace_id
 
 
 def os_trace_partition(index: str, signal: str, prefix: str) -> str:
@@ -413,9 +495,12 @@ def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) 
     t = run(q["totals"], "totals")
     v = dict(zip(t.columns, t.rows[0]))
     tot = {"rows": int(v["rows"]), "ts_min_ms": _ms(v.get("tmin")), "ts_max_ms": _ms(v.get("tmax"))}
-    for c in (LOG_PLACED if signal == "logs" else SPAN_PLACED):
+    for c in (LOG_PLACED if signal == "logs" else SPAN_PLACED if signal == "spans" else ()):
         tot[c] = int(v.get(c) or 0)
-    if signal == "spans":
+    if signal == "w2":
+        tot["bytes_mod_p"] = int(v.get("bytes_mod_p") or 0)
+        tot["status_5xx"] = int(v.get("status_5xx") or 0)
+    elif signal == "spans":
         tot["duration_mod_p"] = int(v.get("duration_mod_p") or 0)
     else:
         tot["access_lines"] = int(v.get("access_lines") or 0)
