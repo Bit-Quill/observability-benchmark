@@ -124,15 +124,21 @@ def flavour(doc: dict) -> dict:
     f = {"os_version": ", ".join(one(osv)) or "n/a", "external": any(ext), "dedicated_managers": all(mgr) if mgr else None,
          "mixed": len(set(ext)) > 1 or len(set(mgr)) > 1, "region": ", ".join(one(reg)) or "n/a",
          "az_ids": one(az), "source": ", ".join(one(src)) or "n/a"}
+    lay = sorted({(r or {}).get("layout") or "single" for r in (sysd.get("os_logs_layout") or {}).values()})
+    if lay:                                     # D-299: only a campaign that records its logs layout
+        f["logs_layout"] = ", ".join(lay)
     f["label"] = flavour_label(f)
     return f
 
 
 def flavour_label(f: dict) -> str:
-    return "OS %s, %s, %s; %s %s" % (
+    return "OS %s, %s, %s; %s %s%s" % (
         f["os_version"], "external domain" if f["external"] else "our domain",
         "dedicated cluster managers" if f["dedicated_managers"] else "no dedicated cluster managers",
-        f["region"], "/".join(f["az_ids"]) or "n/a")
+        f["region"], "/".join(f["az_ids"]) or "n/a",
+        "; logs: %s" % ("one index per day" if f["logs_layout"] == "daily" else
+                        "single index" if f["logs_layout"] == "single" else f["logs_layout"])
+        if f.get("logs_layout") else "")
 
 
 # ------------------------------------------------------------------ reasons (mirrored in compare.ts)
@@ -915,7 +921,10 @@ def run_labels(runs: list) -> list:
     a campaign whose same-version campaigns do not all record that same build. The short labels differ right after the
     version ("3.9 own", "3.9 stg", "3.9 stg mgr")."""
     fl = [r["flavour"] for r in runs]
-    att = [lambda f: ("dedicated managers" if f["dedicated_managers"] else "no dedicated managers",
+    att = [lambda f: ({"daily": "logs one index per day", "single": "logs single index"}.get(
+                          f.get("logs_layout"), "logs %s" % (f.get("logs_layout") or "single index")),
+                      {"daily": "daily", "single": "single"}.get(f.get("logs_layout"), "single")),   # D-299
+           lambda f: ("dedicated managers" if f["dedicated_managers"] else "no dedicated managers",
                       "mgr" if f["dedicated_managers"] else ""),
            lambda f: (f["region"], f["region"]),
            lambda f: ("/".join(f["az_ids"]) or "n/a", "/".join(f["az_ids"]) or "n/a")]

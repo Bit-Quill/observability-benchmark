@@ -357,7 +357,11 @@ def render(q, system: str, lang: str, lit: dict) -> str:
     t = q.text(system, lang)
     if t is None:
         raise RenderError("%s has no %s/%s text" % (q.id, system, lang))
-    return expand(t, lit, q.macros).strip()
+    out = expand(t, lit, q.macros).strip()
+    if system == "os" and lang == "ppl" and lit.get("os_logs_layout") == "daily" and lit.get("os_logs"):
+        from .oslayout import newest_sort
+        out = newest_sort(out, lit["os_logs"])          # D-303
+    return out
 
 
 def literal_key(lit: dict) -> str:

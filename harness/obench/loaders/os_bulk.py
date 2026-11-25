@@ -587,7 +587,15 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
     out, problems = {}, []
     if not indices:
         problems.append("no index to check")
+    from .. import oslayout
+    lg = oslayout.logs_name(env)
+    pairs = []
     for target, idx in indices.items():
+        if target == "logs" and lg and idx == lg:      # D-299: every index behind the daily logs alias
+            pairs += [(target, m) for m in (oslayout.members(o, lg) or [idx])]
+        else:
+            pairs.append((target, idx))
+    for target, idx in pairs:
         code, j = o.json("GET", "/%s/_mapping" % idx, timeout_s=120)
         live = ((j or {}).get(idx) or {}).get("mappings") if isinstance(j, dict) else None
         sc, sj = o.json("GET", "/%s/_settings?include_defaults=true&flat_settings=true" % idx, timeout_s=120)
@@ -598,7 +606,8 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             problems.append("%s: mapping not readable (HTTP %s)" % (idx, code))
             out[idx] = {"http": code}
             continue
-        r = osmapping.check(osmapping.body(target, layout(env)), live, int(lim) if lim else None)
+        want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
+        r = osmapping.check(want, live, int(lim) if lim else None)
         r["limit_source"] = "index settings" if lim else "default (not readable: HTTP %s)" % sc
         out[idx] = dict(r, target=target)
         problems += ["%s: %s" % (idx, x) for x in r["problems"][:20]]
@@ -634,7 +643,22 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
     o = http or os_http(env)
     skip = tuple((tuning_of(env, "os").get("after_load_settings") or {}).keys())
     out, ok = {}, True
+    from .. import oslayout
+    lg = oslayout.logs_name(env)
     for target, idx in sorted(indices.items()):
+        if target == "logs" and lg and idx == lg:      # D-299: each day index, the write index, pipeline, template
+            rec = oslayout.settings_check(env, o)
+            if rec.get("status") == "absent":
+                out[idx] = {"target": target, "status": "absent", "diff": []}
+                continue
+            for m, r in rec["indices"].items():
+                out[m] = dict(r, target=target)
+            for k, v in rec["objects"].items():
+                out["%s (%s)" % (idx, k)] = {"target": target, "status": v, "diff": [] if v == "same" else [
+                    {"setting": k, "want": "as in schemas/opensearch/daily/", "live": v}]}
+                ok = ok and v == "same"
+            ok = ok and rec["ok"]
+            continue
         code, j = o.json("GET", "/%s/_settings?flat_settings=true" % idx, timeout_s=120)
         if code == 404:
             out[idx] = {"target": target, "status": "absent", "diff": []}
@@ -660,6 +684,8 @@ def settings_problem(rec: dict) -> str | None:
             parts.append("%s: %s" % (idx, ", ".join("%s is %s, the schema file gives %s" % (
                 x["setting"], json.dumps(x["live"]), "no value (the default)" if x["want"] is None
                 else json.dumps(x["want"])) for x in r["diff"][:4])))
+        elif r["status"] in ("absent", "differs") and r.get("diff"):
+            parts.append("%s: %s" % (idx, r["status"]))
         elif r["status"] != "same" and r["status"] != "absent":
             parts.append("%s: settings %s" % (idx, r["status"]))
     return ("a loaded OS-OPT index was not created from the current schema file (D-249); load the tier again "
@@ -672,6 +698,9 @@ class OsLoader:
     def ensure_index(self, env: dict, target: str, *, recreate=False, layout_: str | None = None) -> dict:
         o = os_http(env)
         idx = names(env)[TARGETS[target][0]]
+        from .. import oslayout
+        if target == "logs" and oslayout.logs_name(env) == idx:
+            return oslayout.ensure(o, env, idx, recreate=recreate)       # D-299: pipeline, template, write index
         code, _ = o.json("HEAD", f"/{idx}")
         if code == 200 and recreate:
             o.json("DELETE", f"/{idx}")
@@ -692,7 +721,11 @@ class OsLoader:
         for t in targets:
             self.ensure_index(env, t, layout_=lay)
         o = os_http(env)
-        shardplace.check(o, indexes, ad)
+        from .. import oslayout
+        # D-299: the daily logs alias holds only its write index before the load (the day indices are created by the
+        # template on their first row and read by G-23 at the timed pass); the sampler reads the alias, so every day
+        # index is in its samples
+        shardplace.check(o, oslayout.expand(env, indexes, o), ad)
         return shardplace.Sampler(o, indexes, ad).start()
 
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
@@ -754,5 +787,8 @@ class OsLoader:
 
     def drop(self, env: dict, target: str) -> dict:
         idx = names(env)[TARGETS[target][0]]
+        from .. import oslayout
+        if target == "logs" and oslayout.logs_name(env) == idx:
+            return {"index": idx, "status": 200, "daily": oslayout.drop(os_http(env), idx)}
         code, j = os_http(env).json("DELETE", f"/{idx}")
         return {"index": idx, "status": code}

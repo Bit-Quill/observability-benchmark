@@ -97,6 +97,51 @@ def os_index(idx: str, cat: list, stats: dict, segs: list, rows) -> dict:
     return out
 
 
+def os_alias(alias: str, members: list, cat: list, stats: dict, segs: list, rows) -> dict:
+    """D-299: the record of a daily logs alias (pure): each member index's record (`members`, os_index with no row
+    count of its own) and their sums under the record fields of one index, so the storage table reads it as it reads
+    a single index; `rows` is the PPL count over the alias."""
+    recs = [os_index(m, cat, stats, segs, 0) for m in members]
+    for r in recs:
+        r.pop("rows", None)
+        r["errors"] = [e for e in r.get("errors") or [] if "PPL row count" not in e] or None
+        if r["errors"] is None:
+            r.pop("errors")
+
+    def tot(get):
+        vals = [get(r) for r in recs]
+        return sum(vals) if vals and all(v is not None for v in vals) else None
+    seg = {}
+    for r in recs:
+        for k, d in (r.get("segments") or {}).items():
+            a = seg.setdefault(k, {"count": 0, "bytes": 0})
+            a["count"] += d["count"]
+            a["bytes"] += d["bytes"]
+    errors = ["%s: %s" % (r["index"], e) for r in recs for e in r.get("errors") or []]
+    if not recs:
+        errors.append("the alias %s has no index" % alias)
+    if rows is None:
+        errors.append("the PPL row count of %s not readable" % alias)
+    st = {k: tot(lambda r, k=k: (r.get("stats") or {}).get(k)) for k in (
+        "primaries_store_bytes", "total_store_bytes", "primaries_docs", "total_docs", "merges_current",
+        "segments_count")}
+    store = tot(lambda r: r.get("store_bytes"))
+    out = {"index": alias, "alias": True, "bytes": store, "store_bytes": store,
+           "pri_store_bytes": tot(lambda r: r.get("pri_store_bytes")), "docs_count": tot(lambda r: r.get("docs_count")),
+           "docs_deleted": tot(lambda r: r.get("docs_deleted")), "pri": tot(lambda r: r.get("pri")),
+           "rep": max([r.get("rep") or 0 for r in recs] or [0]),
+           "health": "green" if recs and all(r.get("health") == "green" for r in recs) else (
+               (recs and next((r.get("health") for r in recs if r.get("health") != "green"), None)) or None),
+           "status_index": "open" if recs and all(r.get("status_index") == "open" for r in recs) else None,
+           "creation_date": min([r.get("creation_date") for r in recs if r.get("creation_date")] or [None]),
+           "stats": st, "segments": seg, "rows": rows, "members": recs, "indices_count": len(recs),
+           "source": "_cat/indices, _stats, _cat/segments (bytes=b) of every index behind the alias, summed; PPL "
+                     "count() over the alias"}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
 def os_domain(alloc: list, cat_all: list, ours: list, cw: dict | None = None) -> dict:
     """The domain-level record (pure): `alloc` the _cat/allocation JSON rows, `cat_all` _cat/indices of every index
     (expand_wildcards=all), `ours` the benchmark's index names, `cw` the CloudWatch reading."""
@@ -172,15 +217,20 @@ def read_os(env: dict, targets: dict, http=None, count=None, cw=None) -> dict:
             raise RuntimeError("GET %s: HTTP %s %s" % (path.split("?")[0], code, str(j)[:200]))
         return j
     out = {}
-    names = ",".join(targets.values())
+    from .. import oslayout
+    lg = oslayout.logs_name(env)
+    mem = {ix: oslayout.members(h, ix) for ix in targets.values() if lg and ix == lg}   # D-299: daily alias
+    conc = [m for ix in targets.values() for m in (mem.get(ix) or [ix])]
+    names = ",".join(conc)
     cat = get("/_cat/indices/%s?format=json&bytes=b&expand_wildcards=all&h=%s" % (names, OS_CAT_H))
     stats = get("/%s/_stats/store,docs,merge,segments" % names)
     segs = get("/_cat/segments/%s?format=json&bytes=b&h=index,shard,prirep,segment,size" % names)
     for t, ix in targets.items():
-        out[t] = os_index(ix, cat, stats, segs, count(ix))
+        out[t] = (os_alias(ix, mem[ix], cat, stats, segs, count(ix)) if ix in mem
+                  else os_index(ix, cat, stats, segs, count(ix)))
     alloc = get("/_cat/allocation?format=json&bytes=b&h=shards,disk.indices,node")
     cat_all = get("/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,store.size")
-    dom = os_domain(alloc, cat_all, list(targets.values()), cw if cw is not None else _cw_remote(env))
+    dom = os_domain(alloc, cat_all, conc, cw if cw is not None else _cw_remote(env))
     return {"targets": out, "domain": dom, "read_at": _utc()}
 
 

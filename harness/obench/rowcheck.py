@@ -26,6 +26,7 @@ in every table.
 from __future__ import annotations
 
 import json
+import re
 import os
 import time
 import tempfile
@@ -370,13 +371,32 @@ def trace_ids_os(run_query, index: str, signal: str, single: str) -> tuple:
     return n, rec
 
 
-def read_os(env: dict, index: str, signal: str) -> dict:
+RETRY_TRIES = 2
+RETRY_WAIT_S = 30.0
+
+
+def retryable(r) -> bool:
+    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`)."""
+    e = str(getattr(r, "error", "") or "")
+    return getattr(r, "http_status", None) == 503 and re.search(r'"retryable"\s*:\s*true', e) is not None
+
+
+def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) -> dict:
     from .backends.ppl import PplBackend
-    be = PplBackend(env)
+    be = backend or PplBackend(env)
+    retries = []
     q = os_ppl(index, signal)
 
     def query(text, tag):
-        return be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
+        # D-304: a reading the engine answers 503 with `"retryable": true` (a node dropped the query stream under
+        # memory pressure; nothing restarted) is read again after RETRY_WAIT_S, at most RETRY_TRIES times; the
+        # attempts are recorded. Every other failure is final at once.
+        for k in range(RETRY_TRIES + 1):
+            r = be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
+            if r.ok or not retryable(r) or k == RETRY_TRIES:
+                return r
+            retries.append({"tag": tag, "http_status": r.http_status, "error": str(r.error)[:300]})
+            sleep(RETRY_WAIT_S)
 
     def run(text, tag):
         r = query(text, tag)
@@ -403,6 +423,8 @@ def read_os(env: dict, index: str, signal: str) -> dict:
     out = {"groups": dict(sorted(groups.items())), "index": index, "totals": tot}
     if trec.get("partitioned"):
         out["trace_ids_read"] = trec          # D-178: how the count was read (not compared)
+    if retries:
+        out["retries"] = retries              # D-304: readings repeated after a retryable 503 (not compared)
     return out
 
 
