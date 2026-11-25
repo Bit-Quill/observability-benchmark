@@ -65,9 +65,12 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     """The index body as written in the schema file of the layout (shards, replicas and every setting included);
     T1 tuning settings (env `tuning`, empty in T0) are added on top. D-308: the W2 index body is obench.w2schema's
     (the current logs index's settings without its sort, plus the W2 file)."""
+    from .. import osspans
     if target == "w2":
         from .. import w2schema
         body = w2schema.os_body()
+    elif target == "spans" and osspans.of(env) == "improved":       # D-320: the Improved spans index file
+        body = osspans.body(names(env)["os_spans"])
     else:
         body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
@@ -600,7 +603,7 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
     out, problems = {}, []
     if not indices:
         problems.append("no index to check")
-    from .. import oslayout
+    from .. import oslayout, osspans
     lg = oslayout.logs_name(env)
     pairs = []
     for target, idx in indices.items():
@@ -622,6 +625,8 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
         if target == "w2":                            # D-308: the W2 body of obench.w2schema
             from .. import w2schema
             want = w2schema.os_body()
+        elif target == "spans" and osspans.of(env) == "improved":       # D-320
+            want = osspans.body(idx)
         else:
             want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
         r = osmapping.check(want, live, int(lim) if lim else None)
@@ -645,7 +650,11 @@ def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
     if tbad:
         raise RuntimeError("pre-load check: the dataset's attribute_types differ from the %s index bodies: %s"
                            % (lay, "; ".join(tbad)[:800]))
-    res = layoutcheck.check(ds, sigs, {s: osmapping.body(s, lay) for s in sigs})
+    from .. import osspans
+    bodies = {s: osmapping.body(s, lay) for s in sigs}
+    if "spans" in bodies and osspans.of(env or {}) == "improved":       # D-320: the keys the Improved index holds
+        bodies["spans"] = osspans.body(names(env)["os_spans"])
+    res = layoutcheck.check(ds, sigs, bodies)
     bad = layoutcheck.failures(res)
     if bad:
         raise RuntimeError("pre-load check: attribute keys the index layout cannot hold: %s" % "; ".join(bad)[:800])
@@ -687,7 +696,13 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             out[idx] = {"target": target, "status": "unreadable (HTTP %s)" % code, "diff": []}
             ok = False
             continue
+        from .. import osspans
         d = settings_diff(index_body(env, target).get("settings") or {}, live, skip)
+        if target == "spans" and osspans.of(env) == "improved":        # D-320: its pipeline as the file gives it
+            ps = osspans.pipeline_status(o, idx)
+            if ps != "same":
+                d.append({"setting": "pipeline " + osspans.pipeline_name(idx), "want": "as in schemas/opensearch/"
+                          "improved/", "live": ps})
         out[idx] = {"target": target, "status": "differs" if d else "same", "diff": d}
         ok = ok and not d
     return {"ok": ok, "indices": out}
@@ -726,6 +741,9 @@ class OsLoader:
             code = 404
         if code == 200:
             return {"index": idx, "created": False}
+        from .. import osspans
+        if target == "spans" and osspans.of(env) == "improved":        # D-320: the pipeline before its index
+            osspans.ensure_pipeline(o, idx)
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
@@ -811,4 +829,7 @@ class OsLoader:
         if target == "logs" and oslayout.logs_name(env) == idx:
             return {"index": idx, "status": 200, "daily": oslayout.drop(os_http(env), idx)}
         code, j = os_http(env).json("DELETE", f"/{idx}")
+        from .. import osspans
+        if target == "spans" and osspans.of(env) == "improved":        # D-320
+            return {"index": idx, "status": code, "pipeline": osspans.drop_pipeline(os_http(env), idx)}
         return {"index": idx, "status": code}
