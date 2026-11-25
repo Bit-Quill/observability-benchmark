@@ -58,6 +58,11 @@ FAIRNESS = (
     "day runs on the OpenSearch data nodes during the load, so its cost is in OS-OPT's load time, as ClickHouse's "
     "partitioning and sorting are in its own. The ts_bucket_5m field and the empty write index are in OS-OPT's "
     "storage. A query over the whole 7-day range fans out to every day index's shards plus the write index's.")
+NEWEST_TEXT = (
+    "On this layout the OS-OPT texts that keep the newest or oldest N logs rows by time (Q2, Q4, Q6, Q27, Q28, Q32) "
+    "sort by ts_bucket_5m first and then by the time, in the same direction (D-303): the same rows in the same order, "
+    "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293); the query texts listed "
+    "in the catalog are those of the single layout.")
 
 
 def conf(env: dict) -> dict:
