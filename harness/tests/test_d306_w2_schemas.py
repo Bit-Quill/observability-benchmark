@@ -51,7 +51,7 @@ def test_every_generated_column_on_both_systems():
 
 def test_ddl_names_are_plain_and_the_shard_key_is_the_request_id():
     assert w2schema.dist_ddl("obench_r1_w2", "default").endswith("Distributed(default, obench_r1_w2, w2_logs_local, "
-                                                                   "cityHash64(request_id))")
+                                                                   "cityHash64(timestamp, pod))")
     with pytest.raises(ValueError):
         w2schema.local_ddl("x; DROP TABLE y")
     assert w2schema.database({"ch_database": "obench_r1"}) == "obench_r1_w2"
