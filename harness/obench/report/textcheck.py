@@ -145,10 +145,21 @@ def matches(template: str, macros: dict, lit: dict, recorded: str) -> bool:
     return re.fullmatch(pat, _norm(recorded), re.S) is not None
 
 
-def changed(cat, validation: dict | None) -> dict:
+def layout_template(tpl: str | None, layout: str | None) -> str | None:
+    """D-315: the PPL template as the run's OS-OPT logs layout renders it: on the daily layout the D-303 newest-N sort
+    and the D-314 attribute filter (obench.oslayout.layout_text on the template, whose logs name is `${os_logs}`);
+    unchanged on the single layout."""
+    if tpl is None or layout != "daily":
+        return tpl
+    from ..oslayout import layout_text
+    return layout_text(tpl.strip(), "${os_logs}")
+
+
+def changed(cat, validation: dict | None, layout: str | None = None) -> dict:
     """{qid: reason} for the queries of one round's validation document (val_view of one comparison) whose recorded
     text differs from the current catalog text in any literal set. A query the catalog no longer has is changed too;
-    an entry without recorded texts is not judged (a run written before the texts were recorded)."""
+    an entry without recorded texts is not judged (a run written before the texts were recorded). `layout` (D-315):
+    the run's OS-OPT logs layout; a daily run's PPL texts are compared with the template in that layout's form."""
     out = {}
     for e in (validation or {}).get("entries") or []:
         qid, texts = e.get("qid"), e.get("texts") or {}
@@ -164,6 +175,8 @@ def changed(cat, validation: dict | None) -> dict:
             if side not in texts:
                 continue
             tpl = q.text(system, lang)
+            if side == "os":
+                tpl = layout_template(tpl, layout)
             ok = tpl is not None and (matches(tpl, q.macros, lit, texts[side]) or any(
                 sd == side and (qids is None or qid in qids) and cur.search(tpl)
                 and matches(cur.sub(_rep(old), tpl), q.macros, lit, texts[side])
