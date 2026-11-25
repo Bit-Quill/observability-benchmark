@@ -1721,13 +1721,17 @@ class Engine:
             # D-299: the job's OpenSearch logs layout, written on every round job (env-run.json is merged, so a job
             # without the parameter must not inherit an earlier job's daily layout)
             extra["os_logs_layout"] = dict(job.params.get("os_logs_layout") or {"layout": "single"})
-            from .. import oslayout, osspans
+            from .. import caches, oslayout, osspans
             oslayout.of(extra)
             oslayout.logs_name(extra)
-            # D-320: the job's spans layout, written on every round job (env-run.json is merged; a job without it gets
-            # the current spans index)
+            # D-320, D-321, D-322: the spans layout, the OS-OPT cache policy and the in-place cache conversion of reused
+            # indices of the job, written on every round job (env-run.json is merged; a job without them gets the
+            # defaults: current spans, engine-default caches, no conversion)
             extra["os_spans_layout"] = dict(job.params.get("os_spans_layout") or {"layout": "current"})
+            extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
+            extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
             osspans.of(extra)
+            caches.policy(extra)
             rec_extra = None
             if job.kind == "tuned_round":
                 src = job.params.get("tuning_from") or next((d for d in job.needs if self.spec.job(d).kind == "tune"),

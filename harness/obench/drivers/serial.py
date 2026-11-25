@@ -24,7 +24,11 @@ def run_serial(ctx) -> dict:
         env = dict(env, ch_query_settings={**(env.get("ch_query_settings") or {}), **p["ch_settings"]})
     be = ctx.backend(env=env) if env is not ctx.env else ctx.backend()
     rc = ctx.rctx()
-    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=rc, block=ublock(ctx))}
+    from .. import caches
+    qs, cst = caches.around(be, lambda: serial_pass(ctx, be, ctx.step.queries, p, rc=rc, block=ublock(ctx)))
+    out = {"status": "ok", "queries": qs}
+    if cst is not None:
+        out[caches.STATS_KEY] = cst       # D-321: the cache counters before and after the scored pass
     if p.get("ch_settings"):
         out["ch_settings"] = dict(p["ch_settings"])
     from .. import oslayout
