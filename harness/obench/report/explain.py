@@ -155,8 +155,9 @@ CH_TEXT_KEYS = ("clickhouse_sql", "clickstack_sql")
 
 
 def ran_ch_texts(rounds) -> dict:
-    """D-293: {query id: [every distinct ClickHouse text the validation sets of the report's runs sent]}, for the
-    queries whose ClickHouse text a timed revision changed (textcheck.ch_form: Q30, Q32); stored texts only."""
+    """D-293, D-346: {query id: [every distinct ClickHouse text the validation sets of the report's runs sent]}, for
+    the queries whose ClickHouse text a timed revision changed (textcheck.ch_form: Q30, Q32; Q2, Q4, Q6, Q27, Q28);
+    stored texts only."""
     from . import textcheck
     out = {}
     for rr in rounds or []:
@@ -169,26 +170,34 @@ def ran_ch_texts(rounds) -> dict:
     return out
 
 
-# D-293: the line both report views put before the catalog's report_note of Q30 and Q32, by the ClickHouse forms the
-# report's runs sent (textcheck.ch_form); Q32's earlier text also ordered by Timestamp DESC
+# D-293, D-346: the line both report views put before the catalog's report_note of a query whose ClickHouse text a
+# timed revision changed, by the forms the report's runs sent (textcheck.ch_form); Q32's earlier text also ordered by
+# Timestamp DESC
+_KEY_DESC = "ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC"
 _EARLIER_CH = {"Q30": "lower(Body) LIKE lower('%frag%')",
-               "Q32": "lower(Body) LIKE lower('%frag%') with ORDER BY Timestamp DESC"}
+               "Q32": "lower(Body) LIKE lower('%frag%') with ORDER BY Timestamp DESC",
+               "Q2": "ORDER BY Timestamp DESC", "Q6": "ORDER BY Timestamp DESC", "Q27": "ORDER BY Timestamp DESC",
+               "Q28": "ORDER BY Timestamp DESC", "Q4": "ORDER BY Timestamp"}
 _CURRENT_CH = {"Q30": "Body ILIKE '%frag%'",
-               "Q32": "Body ILIKE '%frag%' with ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp) DESC"}
+               "Q32": "Body ILIKE '%frag%' with " + _KEY_DESC,
+               "Q2": _KEY_DESC, "Q6": _KEY_DESC, "Q27": _KEY_DESC, "Q28": _KEY_DESC,
+               "Q4": "ORDER BY (toStartOfFiveMinutes(Timestamp), Timestamp)"}
 
 
 def ch_sent(qid: str, forms: tuple) -> str | None:
-    """The sentence that says which ClickHouse text of Q30 or Q32 a report's runs sent (forms: ("D-293",),
-    ("current",) or both)."""
-    if qid not in _EARLIER_CH:
+    """The sentence that says which ClickHouse text of a query a timed revision changed a report's runs sent (forms:
+    (<decision>,), ("current",) or both, textcheck.CH_TEXT_DECISION)."""
+    from . import textcheck
+    dec = textcheck.CH_TEXT_DECISION.get(qid)
+    if qid not in _EARLIER_CH or not dec:
         return None
-    if forms == ("D-293",):
-        return "These runs sent the earlier ClickHouse text, %s (before D-293)." % _EARLIER_CH[qid]
+    if forms == (dec,):
+        return "These runs sent the earlier ClickHouse text, %s (before %s)." % (_EARLIER_CH[qid], dec)
     if forms == ("current",):
-        return "These runs sent %s (D-293)." % _CURRENT_CH[qid]
-    if forms == ("D-293", "current"):
-        return ("These runs sent both ClickHouse texts (%s before D-293, %s after it), so their rounds of this query are "
-                "not pooled." % (_EARLIER_CH[qid], _CURRENT_CH[qid]))
+        return "These runs sent %s (%s)." % (_CURRENT_CH[qid], dec)
+    if forms == (dec, "current"):
+        return ("These runs sent both ClickHouse texts (%s before %s, %s after it), so their rounds of this query are "
+                "not pooled." % (_EARLIER_CH[qid], dec, _CURRENT_CH[qid]))
     return None
 
 
@@ -196,14 +205,14 @@ def as_run(wa: dict, ran: dict | None, ran_ch: dict | None = None) -> dict:
     """D-250: a query whose runs sent its distinct count as `dc(` or `distinct_count(` (runs before D-250) shows its
     PPL texts in that form, the texts it ran. D-292: a query whose runs sent the text of before a query-scoped
     revision (textcheck.REVISIONS: Q25, Q36) shows its PPL and ClickHouse texts in that form. D-293: a query whose
-    runs sent the earlier ClickHouse text (`ran_ch`, ran_ch_texts: Q30, Q32) shows its ClickHouse texts in that form,
-    and its report_note starts with the text the runs sent (ch_sent). Every other record is unchanged."""
+    runs sent the earlier ClickHouse text (`ran_ch`, ran_ch_texts; D-346 likewise) shows its ClickHouse texts in that
+    form, and its report_note starts with the text the runs sent (ch_sent). Every other record is unchanged."""
     from . import textcheck
     fix, early, early_ch, sent = {}, {}, {}, {}
     for q, ts in (ran_ch or {}).items():
         if q not in (wa.get("queries") or {}):
             continue
-        fs = tuple(sorted({textcheck.ch_form(q, x) for x in ts} - {None}, key=lambda f: f != "D-293"))
+        fs = tuple(sorted({textcheck.ch_form(q, x) for x in ts} - {None}, key=lambda f: f == "current"))
         if fs:
             sent[q] = fs
         dec = next((textcheck.earlier(q, x, "ch") for x in ts if textcheck.earlier(q, x, "ch")), None)
@@ -299,7 +308,7 @@ def as_run_ppl(text: str, ran: str | None, qid: str | None = None) -> str:
 def as_run_ch(text: str, ran: str | None, qid: str, ran_ch: list | None = None) -> str:
     """D-292: one ClickHouse text of `qid` in the earlier form of a revision when the run's PPL text `ran` used the
     earlier form of the same revision (the two texts of one query changed together). D-293: or when a ClickHouse text
-    the run sent (`ran_ch`, ran_ch_texts) used the earlier form of a ClickHouse-only revision (Q30, Q32)."""
+    the run sent (`ran_ch`, ran_ch_texts) used the earlier form of a ClickHouse-only revision (D-293, D-346)."""
     from . import textcheck
     dec = textcheck.earlier(qid, ran, "os")
     if not dec:
@@ -311,7 +320,7 @@ def appendix_for(wa: dict, timed, ran: dict | None = None, ran_ch: dict | None =
     """D-180: the appendix records as a report shows them: an unscored catalog query that the report's runs did not
     time or validate (`timed`: query ids) is left out, its record and its id in every test's query list, so the report
     of a run from before the query was added renders as before. `ran` (ran_texts): the texts the runs sent (D-250,
-    as_run); `ran_ch` (ran_ch_texts): the ClickHouse texts of Q30 and Q32 the runs sent (D-293)."""
+    as_run); `ran_ch` (ran_ch_texts): the ClickHouse texts the timed revisions changed (D-293, D-346)."""
     from . import categories as CATS
     wa = as_run(wa, ran, ran_ch)
     drop = [q for q in (wa.get("queries") or {}) if CATS.unscored(q) and q not in set(timed or ())]

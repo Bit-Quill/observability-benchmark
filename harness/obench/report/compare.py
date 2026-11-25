@@ -13,8 +13,9 @@ tested against.
 Runs are grouped by dataset tier. Per tier, with the campaigns in the order given (the first is the reference):
 
 - the common set: the queries every compared campaign of the tier scored (each campaign's own common set, D-114,
-  intersected), less Q30 and Q32 where the campaigns sent different ClickHouse texts of them (D-293: their rows are
-  marked "ClickHouse text differs (D-293)" and a warning names the texts);
+  intersected), less the queries whose ClickHouse text a timed revision changed where the campaigns sent different
+  texts of them (D-293: Q30, Q32; D-346: Q2, Q4, Q6, Q27, Q28; their rows are marked "ClickHouse text differs
+  (D-...)" and a warning names the texts);
 - per campaign: its flavour (OS version, ours or external, dedicated cluster managers or not, region and AZ IDs, from
   the identity block D-188, else the hardware record), code tree and plan, the headline OS/CH geometric mean over the
   common set with a 95% CI and over its own set (its published headline);
@@ -1117,18 +1118,28 @@ def _cat_doc(docs):
     return {"categories": {}, "titles": {}, "labels": {}, "order": []}, None
 
 
-# D-293: the queries whose ClickHouse text changed while both texts were timed, and the label of each form
-CH_TEXT_QUERIES = ("Q30", "Q32")
-CH_FORM_LABEL = {"D-293": "the text before D-293 (lower(Body) LIKE)", "current": "the D-293 text (Body ILIKE)"}
+# D-293, D-346: the queries whose ClickHouse text changed while both texts were timed (the decision of each), and the
+# label of each form
+CH_TEXT_DECISION = {"Q30": "D-293", "Q32": "D-293", "Q2": "D-346", "Q4": "D-346", "Q6": "D-346", "Q27": "D-346",
+                    "Q28": "D-346"}
+CH_TEXT_QUERIES = tuple(CH_TEXT_DECISION)
+CH_FORM_LABEL = {"D-293": {"D-293": "the text before D-293 (lower(Body) LIKE)",
+                           "current": "the D-293 text (Body ILIKE)"},
+                 "D-346": {"D-346": "the text before D-346 (ORDER BY Timestamp)",
+                           "current": "the D-346 text (the sort key's order)"}}
 
 
 def ch_text_forms(doc) -> dict:
-    """{qid: forms} of the ClickHouse texts of Q30 and Q32 a campaign's runs sent (campaign-report.json
-    `ch_text_forms`, D-293); a report without the field was built before D-293, so its runs sent the earlier form."""
+    """{qid: forms} of the ClickHouse texts of CH_TEXT_QUERIES a campaign's runs sent (campaign-report.json
+    `ch_text_forms`, D-293). A report built before a revision (not in its `ch_text_decisions`; a report without the
+    field covers D-293 only, one without `ch_text_forms` none) is read as runs that sent the revision's earlier form."""
     f = doc.get("ch_text_forms")
-    if isinstance(f, dict):
-        return {q: list(v or []) for q, v in f.items()}
-    return {q: ["D-293"] for q in CH_TEXT_QUERIES}
+    out = {q: list(v or []) for q, v in f.items()} if isinstance(f, dict) else {}
+    covered = set(doc.get("ch_text_decisions") or (["D-293"] if isinstance(f, dict) else []))
+    for q, dec in CH_TEXT_DECISION.items():
+        if dec not in covered:
+            out[q] = [dec]
+    return out
 
 
 def ch_text_differs(docs: list, names: list) -> dict:
@@ -1137,11 +1148,13 @@ def ch_text_differs(docs: list, names: list) -> dict:
     the tier) and its row is marked. A campaign that recorded no text of the query is not counted."""
     out = {}
     for q in CH_TEXT_QUERIES:
+        dec = CH_TEXT_DECISION[q]
         fs = [tuple(ch_text_forms(d).get(q) or ()) for d in docs]
         known = {f for f in fs if f}
         if len(known) > 1 or any(len(f) > 1 for f in known):
-            out[q] = "ClickHouse text differs (D-293): %s" % "; ".join(
-                "%s sent %s" % (n, " and ".join(CH_FORM_LABEL.get(x, x) for x in f)) for n, f in zip(names, fs) if f)
+            sent = ["%s sent %s" % (n, " and ".join(CH_FORM_LABEL[dec].get(x, x) for x in f))
+                    for n, f in zip(names, fs) if f]
+            out[q] = "ClickHouse text differs (%s): %s" % (dec, "; ".join(sent))
     return out
 
 
@@ -1150,7 +1163,7 @@ def tier_compare(docs: list, names: list) -> dict:
     for d in docs:
         s = set(own_set(d))
         common = s if common is None else common & s
-    differs = ch_text_differs(docs, names)          # D-293: not compared like for like, out of the common set
+    differs = ch_text_differs(docs, names)          # D-293, D-346: not compared like for like, out of the common set
     common = sorted((x for x in common or () if x not in differs), key=qkey)
     runs = [campaign_entry(d, n, common) for d, n in zip(docs, names)]
     for i, (r, (lg, sh)) in enumerate(zip(runs, run_labels(runs))):       # D-197

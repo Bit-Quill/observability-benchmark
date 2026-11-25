@@ -81,8 +81,8 @@ FAIRNESS = (
 NEWEST_TEXT = (
     "On this layout the OS-OPT texts that keep the newest or oldest N logs rows by time (Q2, Q4, Q6, Q27, Q28, Q32) "
     "sort by ts_bucket_5m first and then by the time, in the same direction (D-303): the same rows in the same order, "
-    "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293); the query texts listed "
-    "in the catalog are those of the single layout.")
+    "in the day indices' key order, as the ClickHouse texts order by ClickStack's key (D-293, D-346); the query texts "
+    "listed in the catalog are those of the single layout.")
 PIPELINE_TEXT = (
     "Only the write index runs the ingest pipeline (its index.default_pipeline); the day indices have none. The loader "
     "always writes to the alias (each action line of a Parquet-built body names the alias; pre-built bodies are posted "
@@ -424,7 +424,7 @@ def settings_problem(rec: dict) -> str | None:
 # stops; on a day index (sort ts_bucket_5m first) the same text sorts every matching row of every shard. In the daily
 # layout the logs texts sort by (ts_bucket_5m, @timestamp) in the same direction instead, which is the same order
 # (the bucket is @timestamp rounded down, so it never decreases as @timestamp grows) and the same rows, as the
-# ClickHouse texts order by (toStartOfFiveMinutes(Timestamp), Timestamp) for ClickStack's key (D-293).
+# ClickHouse texts order by (toStartOfFiveMinutes(Timestamp), Timestamp) for ClickStack's key (D-293, D-346).
 _DROPS = ("stats", "eventstats", "fields", "join", "lookup", "top", "rare", "timechart", "chart", "dedup", "rename",
           "patterns", "parse", "grok", "spath")
 _SORT = re.compile(r"^sort\s+(-\s*)?(`@timestamp`|@timestamp|(\w+))\s*$")

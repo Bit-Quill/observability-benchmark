@@ -319,16 +319,22 @@ def log_sd(boots) -> float | None:
 
 
 def ch_text_forms(run_paths: list) -> dict:
-    """D-293: {qid: sorted forms} of the ClickHouse texts of Q30 and Q32 that the runs' TC-VAL-01 entries recorded:
-    "D-293" for the earlier form (lower(Body) LIKE), "current" for Body ILIKE. The comparison (obench.report.compare)
-    reads it to keep two campaigns that sent different texts from being compared like for like; a merged report
-    without the field was built before D-293, whose runs all sent the earlier form."""
+    """D-293, D-346: {qid: sorted forms} of the ClickHouse texts of the queries a timed revision changed
+    (textcheck.CH_TEXT_DECISION: Q30 and Q32 by D-293; Q2, Q4, Q6, Q27, Q28 by D-346) that the runs' TC-VAL-01
+    entries recorded: the decision for the earlier form, "current" for the current one, the earlier first. The
+    comparison (obench.report.compare) reads it to keep two campaigns that sent different texts from being compared
+    like for like; `ch_text_decisions` (CH_TEXT_DECISIONS) names the revisions a report's forms cover, so a merged
+    report built before a revision is read as runs that sent its earlier form."""
     from . import textcheck
     out = {}
     for rf in (textcheck.run_forms(p) for p in run_paths):
         for q, fs in (rf or {}).items():
             out.setdefault(q, set()).update(f[3:] for f in fs if str(f).startswith("ch:"))
-    return {q: sorted(fs, key=lambda f: f != "D-293") for q, fs in sorted(out.items()) if fs}
+    return {q: sorted(fs, key=lambda f: f == "current") for q, fs in sorted(out.items()) if fs}
+
+
+# the timed ClickHouse text revisions whose forms ch_text_forms covers (campaign-report.json `ch_text_decisions`)
+CH_TEXT_DECISIONS = ("D-293", "D-346")
 
 
 def _unpool_mixed(runs: list, run_paths: list) -> None:
@@ -1397,7 +1403,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                               for q in sorted(r.get("warmup_failures") or {}, key=_qkey)
                               for e in r["warmup_failures"][q]]
     doc["ch_system"] = ch_system()
-    doc["ch_text_forms"] = ch_text_forms(run_paths)      # D-293: which ClickHouse text of Q30, Q32 the runs sent
+    doc["ch_text_forms"] = ch_text_forms(run_paths)      # D-293, D-346: which ClickHouse texts the runs sent
+    doc["ch_text_decisions"] = list(CH_TEXT_DECISIONS)
     from . import reused as reused_mod
     rsc = reused_mod.scope(runs)                         # D-294: rounds that read data an earlier run loaded
     if rsc:
@@ -1412,7 +1419,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     from . import explain
     from ..catalog import REPO_ROOT
     ct["context"]["ran_texts"] = explain.ran_texts(evr)          # D-250: the texts the runs sent
-    ct["context"]["ran_ch_texts"] = explain.ran_ch_texts(evr)    # D-293: the ClickHouse texts of Q30, Q32
+    ct["context"]["ran_ch_texts"] = explain.ran_ch_texts(evr)    # D-293, D-346: the ClickHouse texts they changed
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",

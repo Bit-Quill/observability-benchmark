@@ -38,6 +38,9 @@ are of the earlier shape, which keep their earlier tables).
 D-299 rebuilt the four index.html and campaign-report.json references: the schema file list gains the three files of
 the daily logs layout (schemas/opensearch/daily/; "13 files", their rows and the `build_tree_schema_files` keys) and
 the explainer entries of the decision they link; concise.html is unchanged. Nothing else differs.
+D-346 rebuilt all six: the Q2, Q4, Q6, Q27 and Q28 ClickHouse texts (template and rendered, their order), their source
+notes and new text-change notes (full and concise) and the D-346 entry; campaign-report.json gains `ch_text_decisions`.
+Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
