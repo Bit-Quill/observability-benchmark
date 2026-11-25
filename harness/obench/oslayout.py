@@ -22,6 +22,7 @@ the single layout. Under that name the cluster holds (schemas/opensearch/daily/,
                       empty, every row moves to its day's index, which the template creates on its first row
 
 `ensure` creates the three, `drop` removes them and every day index, `members` lists the indices behind the alias,
+`align_mappings` (after the load) puts every field any of them maps into the mapping of each that lacks it,
 `expand` turns a run's index names into the concrete indices the per-index checks read, `settings_check` is D-249's
 check of a reused daily layout (each day index against the template, the write index against its body and empty, the
 pipeline and template present and equal to the files).
@@ -48,6 +49,7 @@ FILES = {"pipeline": "obench-logs-daily-pipeline.json", "template": "obench-logs
 PREFILTER = "analytics.query.pre_filter_shard_size"
 PREFILTER_DEFAULT = "128"
 RECORD = "os-query-settings.json"
+ALIGN_FILE = "mapping-align.json"
 BUCKET_MS = 300_000
 FAIRNESS = (
     "The daily layout lays the OS-OPT logs out as ClickStack's otel_logs table is laid out: one index per UTC day "
@@ -278,6 +280,76 @@ def settings_problem(rec: dict) -> str | None:
                 for x in r["diff"][:3]) or r["status"]))
     return ("the daily logs layout on the domain was not created from the current layout files (D-249, D-299); "
             "load the logs again: " + "; ".join(parts))[:1500]
+
+
+# ------------------------------------------------------------------ the mappings behind the alias
+def _leaves(props: dict, path=()) -> dict:
+    """{(name, ...): leaf mapping} of a `properties` tree; an object node's own parameters stay out (a key of a
+    `disable_objects` map is one flat name, as `_mapping` returns it)."""
+    out = {}
+    for k, v in (props or {}).items():
+        if isinstance(v, dict) and "properties" in v and "type" not in v:
+            out.update(_leaves(v["properties"], path + (k,)))
+        elif isinstance(v, dict) and v.get("type") in (None, "object") and "properties" in v:
+            out.update(_leaves(v["properties"], path + (k,)))
+        else:
+            out[path + (k,)] = v
+    return out
+
+
+def _objects(props: dict, path=()) -> dict:
+    """{(name, ...): the object node's own parameters (type, dynamic, disable_objects)} of a `properties` tree."""
+    out = {}
+    for k, v in (props or {}).items():
+        if isinstance(v, dict) and "properties" in v and v.get("type") in (None, "object"):
+            out[path + (k,)] = {x: y for x, y in v.items() if x != "properties"}
+            out.update(_objects(v["properties"], path + (k,)))
+    return out
+
+
+def _tree(leaves: dict, objects: dict | None = None) -> dict:
+    """The `properties` tree of `leaves`; each object node carries its parameters from `objects`, so the keys of a
+    `disable_objects` map stay flat names (without the parameter the server reads a dotted key as nested objects)."""
+    root = {}
+    for path, v in sorted(leaves.items()):
+        node = root
+        for i, k in enumerate(path[:-1]):
+            o = node.setdefault(k, {})
+            o.update((objects or {}).get(path[:i + 1]) or {})
+            node = o.setdefault("properties", {})
+        node[path[-1]] = v
+    return root
+
+
+def align_mappings(o, logs: str) -> dict:
+    """After a daily load: every field that any index behind the alias maps (the attribute keys the load discovered
+    through the dynamic templates) is put into the mapping of every index that lacks it (PUT _mapping; no document
+    changes), so each index the alias names knows the same fields. The analytics engine refuses a query on a field
+    that one of the indices does not map ("[query_string] is not supported on [<field>] for this index"); the empty
+    write index maps none of the discovered keys and a day with few rows maps fewer than the others.
+    -> {indices: {index: fields added}, fields, errors}."""
+    mem = members(o, logs)
+    code, j = o.json("GET", "/%s/_mapping" % logs, timeout_s=300)
+    if code != 200 or not isinstance(j, dict):
+        return {"indices": {}, "fields": 0, "errors": ["GET /%s/_mapping: HTTP %s" % (logs, code)]}
+    props = {ix: ((j.get(ix) or {}).get("mappings") or {}).get("properties") or {} for ix in mem}
+    per = {ix: _leaves(props[ix]) for ix in mem}
+    union, objs = {}, {}
+    for ix in mem:
+        for k, v in per[ix].items():
+            union.setdefault(k, v)
+        for k, v in _objects(props[ix]).items():
+            objs.setdefault(k, v)
+    out, errors = {}, []
+    for ix in mem:
+        miss = {k: v for k, v in union.items() if k not in per[ix]}
+        out[ix] = sorted(".".join(k) for k in miss)
+        if not miss:
+            continue
+        c, r = o.json("PUT", "/%s/_mapping" % ix, {"properties": _tree(miss, objs)}, timeout_s=300)
+        if not _ok(c):
+            errors.append("%s: PUT _mapping HTTP %s %s" % (ix, c, json.dumps(r)[:300]))
+    return {"indices": out, "fields": len(union), "errors": errors}
 
 
 # ------------------------------------------------------------------ the shard pre-filter
