@@ -212,7 +212,7 @@ def test_prefilter_set_refused_cleared():
     rec = oslayout.prefilter_enter(ENV, o)
     assert rec["status"] == "set" and rec["effective"] == "1" and o.persistent == {oslayout.PREFILTER: "1"}
     assert oslayout.unit_record(rec)[oslayout.PREFILTER]["effective"] == "1"
-    assert "set " + oslayout.PREFILTER + " to 1" in oslayout.prefilter_text(rec)
+    assert "requested 1, in effect 1 (persistent cluster setting, set by the benchmark" in oslayout.prefilter_text(rec)
     ex = oslayout.prefilter_exit(ENV, rec, o)
     assert ex["effective"] == "128" and o.persistent == {}
     # a single-layout run clears a value left on the domain before its first unit
@@ -226,7 +226,7 @@ def test_prefilter_set_refused_cleared():
     rec = oslayout.prefilter_enter(ENV, o)
     assert rec["status"] == "refused" and rec["effective"] == "128" and rec["put"]["http"] == 401
     assert "payload is not allowed" in oslayout.unit_record(rec)[oslayout.PREFILTER]["error"]
-    assert "refused it (HTTP 401)" in oslayout.prefilter_text(rec)
+    assert "in effect 128 (engine default; the domain refused the setting, HTTP 401)" in oslayout.prefilter_text(rec)
     assert oslayout.prefilter_exit(ENV, rec, o) is None
 
 
@@ -277,7 +277,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
         "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
     assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "refused"
     h = logslayout.html({"r": rec})
-    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "refused it (HTTP 401)" in h
+    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "the domain refused the setting, HTTP 401" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
     assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
@@ -287,7 +287,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     (single / "env.redacted.json").write_text(json.dumps({"os_logs_layout": {"layout": "single"}}))
     (single / oslayout.RECORD).write_text(json.dumps({"enter": [oslayout.prefilter_enter({}, FakeOs())]}))
     hs = logslayout.html({"s": logslayout.run_record(str(single))})
-    assert "single index" in hs and "at its default (128)" in hs
+    assert "single index" in hs and "was 128 (engine default) for every unit" in hs
     old = tmp_path / "old"
     old.mkdir()
     (old / "env.redacted.json").write_text("{}")

@@ -66,6 +66,15 @@ def _sha(path):
     return h.hexdigest()
 
 
+def prefilter_steps(steps) -> set:
+    """D-316: the OS-OPT steps before which a daily run's pre-filter value may be set: every OS-OPT step after the
+    run's last OS-OPT load step (TC-ING-01), or every OS-OPT step when the run loads nothing; the first of them to run
+    sets it."""
+    os_steps = [s for s in steps if "os" in (getattr(s, "systems", None) or ())]
+    last_load = max((i for i, s in enumerate(os_steps) if s.test.type == "ingest"), default=-1)
+    return {s.key for s in os_steps[last_load + 1:] if s.test.type != "ingest"}
+
+
 class Conductor:
     def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
         self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
@@ -346,7 +355,13 @@ class Conductor:
         pf = getattr(self, "_prefilter", None)
         if pf and system in ("os", "both"):
             from . import oslayout
-            man["os_query_settings"] = oslayout.unit_record(pf["enter"])      # D-299
+            eff = None
+            if step.test.type != "ingest":      # D-316: the value in effect, read back before the unit
+                try:
+                    eff = oslayout.in_effect(pf["env"])
+                except Exception as e:  # noqa: BLE001  recorded; the unit runs
+                    eff = {"readable": False, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+            man["os_query_settings"] = oslayout.unit_record(pf["enter"], eff)      # D-299, D-316
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
@@ -574,16 +589,18 @@ class Conductor:
             self.prefilter_exit()           # D-299: the pre-filter back to its default after a daily run
 
     def prefilter_enter(self, steps) -> dict | None:
-        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: a
-        daily run sets its value, any other run clears a value left on the domain); the record goes to
-        os-query-settings.json and into every OS-OPT unit's manifest."""
+        """D-299: before the first unit, the shard pre-filter of the run's logs layout (oslayout.prefilter_enter: the
+        value before the run is captured; any run without a request clears a value left on the domain). D-316: a
+        daily run's value is set later, by prefilter_apply_before, after the run's OS-OPT logs load and before its
+        first other OS-OPT step. The record goes to os-query-settings.json and into every OS-OPT unit's manifest."""
         from . import oslayout
         rounds = sorted({s.round for s in steps if "os" in (getattr(s, "systems", None) or ())})
         if self.env.get("kind") == "fake" or not rounds:
             return None
         env = self.lane_env("os", rounds[0])
+        self._prefilter_at = prefilter_steps(steps)
         try:
-            rec = oslayout.prefilter_enter(env)
+            rec = oslayout.prefilter_enter(env, apply=False)
         except Exception as e:  # noqa: BLE001  recorded; the units record that the setting was not readable
             rec = {"layout": oslayout.of(env), "status": "not readable", "error": "%s: %s" % (
                 type(e).__name__, str(e)[:300]), "requested": oslayout.prefilter(env)}
@@ -593,6 +610,23 @@ class Conductor:
         write_json(self.run.p(oslayout.RECORD), doc)
         self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"))
         return rec
+
+    def prefilter_apply_before(self, step) -> None:
+        """D-316: a daily run's pre-filter value is set right before the first OS-OPT step after its logs load (the
+        first OS-OPT step when the run loads nothing)."""
+        pf = getattr(self, "_prefilter", None)
+        if not pf or (pf["enter"] or {}).get("status") != "pending" or step.key not in getattr(self, "_prefilter_at", ()):
+            return
+        from . import oslayout
+        try:
+            rec = oslayout.prefilter_apply(pf["env"], pf["enter"])
+        except Exception as e:  # noqa: BLE001  recorded; the units record what is in effect
+            rec = pf["enter"]
+            rec.update(status="not readable", error="%s: %s" % (type(e).__name__, str(e)[:300]))
+        doc = read_json(self.run.p(oslayout.RECORD), {}) or {}
+        doc.setdefault("enter", []).append(rec)
+        write_json(self.run.p(oslayout.RECORD), doc)
+        self.run.event("os_query_settings", status=rec.get("status"), effective=rec.get("effective"), step=step.key)
 
     def prefilter_exit(self) -> None:
         from . import oslayout
@@ -643,6 +677,7 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
+            self.prefilter_apply_before(step)      # D-316: after the logs load, before the first timed OS-OPT step
             # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
             # other units run again, and a step with every unit done is closed with those results

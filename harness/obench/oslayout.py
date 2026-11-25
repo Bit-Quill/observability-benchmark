@@ -541,9 +541,18 @@ def _effective(rd: dict):
     return None
 
 
-def prefilter_enter(env: dict, http=None) -> dict:
-    """Before a run's first unit: a daily run with a pre-filter value sets it; any other run makes sure no value of
-    ours is left (a persistent value is cleared). -> the record (layout, requested, put, read, effective, status)."""
+def _source(rd: dict) -> str | None:
+    """Where the value in effect comes from: transient, persistent or default (D-316)."""
+    if not rd.get("readable"):
+        return None
+    return next((k for k in ("transient", "persistent", "default") if rd.get(k) is not None), None)
+
+
+def prefilter_enter(env: dict, http=None, apply: bool = True) -> dict:
+    """At the start of a run: the value before the run is captured (`before`). A daily run with a pre-filter value
+    sets it when `apply` (or later, prefilter_apply: D-316 sets it after the logs load, before the first timed OS-OPT
+    unit; status `pending` until then); any other run makes sure no value of ours is left (a persistent value is
+    cleared). -> the record (layout, requested, before, put, read, effective, source, status)."""
     from .backends.ppl import os_http
     o = http or os_http(env)
     lay, want = of(env), prefilter(env)
@@ -552,56 +561,125 @@ def prefilter_enter(env: dict, http=None) -> dict:
     before = prefilter_read(o)
     rec["before"] = before
     if want is not None:
-        rec["put"] = prefilter_put(o, want)
-        rec["status"] = "set" if rec["put"]["accepted"] else "refused"
-    elif before.get("persistent") is not None:
+        if not apply:
+            rec["status"] = "pending"
+            rec["read"] = before
+            rec["effective"], rec["source"] = _effective(before), _source(before)
+            return rec
+        return prefilter_apply(env, rec, o)
+    if before.get("persistent") is not None:
         rec["put"] = prefilter_put(o, None)
         rec["status"] = "cleared" if rec["put"]["accepted"] else "not cleared"
     else:
         rec["status"] = "default"
     rec["read"] = prefilter_read(o)
-    rec["effective"] = _effective(rec["read"])
+    rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
     if lay == "single" and rec["effective"] not in (None, PREFILTER_DEFAULT, rec["read"].get("default")):
         rec["status"] = "not cleared"
     return rec
 
 
+def prefilter_apply(env: dict, rec: dict, http=None) -> dict:
+    """D-316: set the daily run's value (persistent) in place, after the logs load; status set or refused."""
+    from .backends.ppl import os_http
+    o = http or os_http(env)
+    rec["put"] = prefilter_put(o, rec.get("requested"))
+    rec["status"] = "set" if rec["put"]["accepted"] else "refused"
+    rec["applied_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    rec["read"] = prefilter_read(o)
+    rec["effective"], rec["source"] = _effective(rec["read"]), _source(rec["read"])
+    return rec
+
+
+def in_effect(env: dict, http=None) -> dict:
+    """D-316: the value in effect, read back before a timed OS-OPT unit (GET _cluster/settings with the defaults):
+    {value, source (transient | persistent | default), at} or {readable: false}."""
+    from .backends.ppl import os_http
+    rd = prefilter_read(http or os_http(env))
+    if not rd.get("readable"):
+        return {"readable": False, "http": rd.get("http"), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {"value": _effective(rd), "source": _source(rd), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
 def prefilter_exit(env: dict, enter: dict | None, http=None) -> dict | None:
-    """At the end of a run that set the value: back to the default (null)."""
+    """At the end of a run that set the value: back to the value captured before the run (D-316; null when none was
+    set, the engine default)."""
     if not enter or enter.get("status") != "set":
         return None
     from .backends.ppl import os_http
     o = http or os_http(env)
-    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "put": prefilter_put(o, None)}
+    back = (enter.get("before") or {}).get("persistent")
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "put": prefilter_put(o, back), "restored": back}
     rec["read"] = prefilter_read(o)
     rec["effective"] = _effective(rec["read"])
     return rec
 
 
-def unit_record(enter: dict | None) -> dict | None:
-    """The `os_query_settings` entry of a unit's manifest."""
+def unit_record(enter: dict | None, effect: dict | None = None) -> dict | None:
+    """The `os_query_settings` entry of a unit's manifest: the run's request and, D-316, the value in effect read back
+    before the unit with its source."""
     if not enter:
         return None
-    return {"logs_layout": enter.get("layout"), PREFILTER: {
-        "requested": enter.get("requested"), "status": enter.get("status"),
-        "effective": enter.get("effective"),
-        "error": ((enter.get("put") or {}).get("error") if enter.get("status") in ("refused", "not cleared")
-                  else None)}}
+    r = {"requested": enter.get("requested"), "status": enter.get("status"),
+         "effective": enter.get("effective"),
+         "error": ((enter.get("put") or {}).get("error") if enter.get("status") in ("refused", "not cleared")
+                   else None)}
+    if effect is not None:
+        r["in_effect"] = effect
+        if effect.get("value") is not None:
+            r["effective"], r["source"] = effect.get("value"), effect.get("source")
+    return {"logs_layout": enter.get("layout"), PREFILTER: r}
 
 
-def prefilter_text(enter: dict | None) -> str:
-    """One plain sentence on the pre-filter of a run, for both report views."""
+def _source_text(rec: dict) -> str:
+    src = rec.get("source")
+    if src == "default":
+        return "engine default"
+    if src == "persistent" and rec.get("status") == "set":
+        return "persistent cluster setting, set by the benchmark"
+    if src in ("persistent", "transient"):
+        return "%s cluster setting, set on the domain, not by the benchmark" % src
+    return "source not readable"
+
+
+DOC_TEXT = (
+    "What the setting does: the OpenSearch search API documents its pre_filter_shard_size request parameter as \"A "
+    "prefilter size threshold for triggering a prefilter operation on search shards. If the number of shards a search "
+    "request expands to exceeds this value, OpenSearch performs a prefilter operation to eliminate shards that cannot "
+    "match documents based on query rewriting. Default is 128.\" "
+    "(https://docs.opensearch.org/latest/api-reference/search-apis/search/). We found no public documentation of the "
+    "cluster setting analytics.query.pre_filter_shard_size of the Optimized engine; that it plays the same role for "
+    "PPL and SQL queries is our reading of its name and default, not a documented fact.")
+
+
+def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
+    """Plain sentences on the pre-filter of a run, for both report views (D-316): the value requested, the value in
+    effect with its source (read back before the timed units; a value the service set is never called the default),
+    and, when the two differ, that the requested configuration was not measured."""
     if not enter:
         return ""
     st, want = enter.get("status"), enter.get("requested")
+    eff = dict(enter)
+    if effect and effect.get("value") is not None:
+        eff.update(effective=effect["value"], source=effect.get("source"))
+    val = eff.get("effective") or "not readable"
+    if want is None:
+        if st in ("default", "cleared"):
+            return "%s was %s (%s) for every unit%s." % (
+                PREFILTER, val, _source_text(eff), ", after the benchmark cleared a persistent value" if st == "cleared"
+                else "")
+        return "%s could not be cleared before the run: %s; in effect %s (%s)." % (
+            PREFILTER, (enter.get("put") or {}).get("error"), val, _source_text(eff))
     if st == "set":
-        return ("The benchmark set %s to %s (persistent cluster setting) for the daily layout's units and set it back "
-                "to the default after them: the daily layout has more log shards than the single index, and the "
-                "pre-filter lets a query skip the day indices its time range cannot match." % (PREFILTER, want))
-    if st == "refused":
-        return ("The benchmark asked the domain to set %s to %s for the daily layout; the domain refused it (HTTP %s), "
-                "so the daily layout ran with the default (%s)." % (
-                    PREFILTER, want, (enter.get("put") or {}).get("http"), enter.get("effective") or "not readable"))
-    if st in ("default", "cleared"):
-        return "%s was at its default (%s) for every unit." % (PREFILTER, enter.get("effective") or "not readable")
-    return "%s could not be cleared before the run: %s." % (PREFILTER, (enter.get("put") or {}).get("error"))
+        why = "the benchmark set it after the logs load, before the first timed unit, and restored the earlier value after the run"
+    elif st == "refused":
+        why = "the domain refused the setting, HTTP %s" % (enter.get("put") or {}).get("http")
+    elif st == "pending":
+        why = "not set yet: no timed unit ran after the load"
+    else:
+        why = st or "unknown"
+    out = "%s: requested %s, in effect %s (%s; %s)." % (PREFILTER, want, val, _source_text(eff), why)
+    if str(want) != str(eff.get("effective")):
+        out += (" The requested configuration (pre-filter %s) was not measured: the daily layout's results here are "
+                "with %s in effect." % (want, val))
+    return out
