@@ -20,23 +20,23 @@ from obench.select import Selection
 ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------ the reader on recorded responses
-# A tier M reading (two indices of 6 primaries and 0 replicas on 3 data nodes; 3 ClickHouse shards of 1 replica):
-# the responses below have the shape each API returns; the values are a real reading's.
+# Two indices of 6 primaries and 0 replicas on 3 data nodes and 3 ClickHouse shards of 1 replica: the responses
+# below have the shape each API returns; the values are synthetic.
 CAT = [{"index": "obench-logs-r1", "health": "green", "status": "open", "pri": "6", "rep": "0",
-        "docs.count": "1001747257", "docs.deleted": "0", "store.size": "261540520484",
-        "pri.store.size": "261540520484", "creation.date.string": "2026-11-24T13:40:11.930Z"},
+        "docs.count": "100000001", "docs.deleted": "0", "store.size": "20000000123",
+        "pri.store.size": "20000000123", "creation.date.string": "2026-11-24T13:40:11.930Z"},
        {"index": "obench-spans-r1", "health": "green", "status": "open", "pri": "6", "rep": "0",
-        "docs.count": "999936151", "docs.deleted": "0", "store.size": "142230811203",
-        "pri.store.size": "142230811203", "creation.date.string": "2026-11-24T13:40:13.029Z"}]
-STATS = {"indices": {"obench-logs-r1": {"primaries": {"store": {"size_in_bytes": 261540520484},
-                                                      "docs": {"count": 1001747257}},
-                                        "total": {"store": {"size_in_bytes": 261540520484},
-                                                  "docs": {"count": 1001747257}, "merges": {"current": 0},
+        "docs.count": "99000002", "docs.deleted": "0", "store.size": "10000000456",
+        "pri.store.size": "10000000456", "creation.date.string": "2026-11-24T13:40:13.029Z"}]
+STATS = {"indices": {"obench-logs-r1": {"primaries": {"store": {"size_in_bytes": 20000000123},
+                                                      "docs": {"count": 100000001}},
+                                        "total": {"store": {"size_in_bytes": 20000000123},
+                                                  "docs": {"count": 100000001}, "merges": {"current": 0},
                                                   "segments": {"count": 147}}},
-                     "obench-spans-r1": {"primaries": {"store": {"size_in_bytes": 142230811203},
-                                                       "docs": {"count": 999936151}},
-                                         "total": {"store": {"size_in_bytes": 142230811203},
-                                                   "docs": {"count": 999936151}, "merges": {"current": 0},
+                     "obench-spans-r1": {"primaries": {"store": {"size_in_bytes": 10000000456},
+                                                       "docs": {"count": 99000002}},
+                                         "total": {"store": {"size_in_bytes": 10000000456},
+                                                   "docs": {"count": 99000002}, "merges": {"current": 0},
                                                    "segments": {"count": 115}}}}}
 
 
@@ -44,43 +44,43 @@ def _segs(ix, n, total):
     return [{"index": ix, "prirep": "p", "size": str(total // n + (total % n if i == 0 else 0))} for i in range(n)]
 
 
-SEGS = _segs("obench-logs-r1", 147, 256590010415) + _segs("obench-spans-r1", 115, 137202776196)
-ALLOC = [{"node": "n1", "disk.indices": "131309796023", "shards": "5"},
-         {"node": "n2", "disk.indices": "136216457914", "shards": "5"},
-         {"node": "n3", "disk.indices": "136245504662", "shards": "5"}]
+SEGS = _segs("obench-logs-r1", 147, 19000000001) + _segs("obench-spans-r1", 115, 9500000002)
+ALLOC = [{"node": "n1", "disk.indices": "10000000000", "shards": "5"},
+         {"node": "n2", "disk.indices": "10000000000", "shards": "5"},
+         {"node": "n3", "disk.indices": "10000426579", "shards": "5"}]          # our two indices + 426,000 B
 
 
 def test_os_index_record_keeps_every_figure_exactly():
-    r = sizes.os_index("obench-spans-r1", CAT, STATS, SEGS, 999936151)
-    assert r["bytes"] == r["store_bytes"] == r["pri_store_bytes"] == 142230811203
-    assert (r["docs_count"], r["docs_deleted"], r["pri"], r["rep"], r["health"]) == (999936151, 0, 6, 0, "green")
+    r = sizes.os_index("obench-spans-r1", CAT, STATS, SEGS, 99000002)
+    assert r["bytes"] == r["store_bytes"] == r["pri_store_bytes"] == 10000000456
+    assert (r["docs_count"], r["docs_deleted"], r["pri"], r["rep"], r["health"]) == (99000002, 0, 6, 0, "green")
     assert r["creation_date"] == "2026-11-24T13:40:13.029Z"
-    assert r["stats"] == {"primaries_store_bytes": 142230811203, "total_store_bytes": 142230811203,
-                          "primaries_docs": 999936151, "total_docs": 999936151, "merges_current": 0,
+    assert r["stats"] == {"primaries_store_bytes": 10000000456, "total_store_bytes": 10000000456,
+                          "primaries_docs": 99000002, "total_docs": 99000002, "merges_current": 0,
                           "segments_count": 115}
-    assert r["segments"] == {"primary": {"count": 115, "bytes": 137202776196}}
+    assert r["segments"] == {"primary": {"count": 115, "bytes": 9500000002}}
     assert "errors" not in r
 
 
 def test_os_domain_lists_other_indices_and_the_allocation_sum():
     cat_all = [{"index": c["index"], "store.size": c["store.size"]} for c in CAT] + [
-        {"index": ".plugins-ml-config", "store.size": "426912"}]
+        {"index": ".plugins-ml-config", "store.size": "426000"}]
     d = sizes.os_domain(ALLOC, cat_all, ["obench-logs-r1", "obench-spans-r1"], {"value": None, "note": "x"})
-    assert d["allocation_disk_indices_sum"] == 403771758599
-    assert d["all_indices_store_sum"] == 403771331687 + 426912 == d["allocation_disk_indices_sum"]
-    assert d["other_indices"] == {".plugins-ml-config": 426912}
+    assert d["allocation_disk_indices_sum"] == 30000426579
+    assert d["all_indices_store_sum"] == 30000000579 + 426000 == d["allocation_disk_indices_sum"]
+    assert d["other_indices"] == {".plugins-ml-config": 426000}
 
 
 def test_ch_table_sums_nodes_and_keeps_system_tables_beside():
-    per = {"a": [74, 333896882, 38864590891, 20836669637, 306275144776, 18010487600, 0, 15505113, 1156882],
-           "b": [58, 333943270, 38860570802, 20839901997, 306339314192, 18003433305, 0, 15637908, 1154006],
-           "c": [70, 333907105, 38880800675, 20839407785, 306280533973, 18024006343, 0, 15656400, 1155568]}
-    tabs = {"a": [333896882, 38864590891], "b": [333943270, 38860570802], "c": [333907105, 38880800675]}
-    r = sizes.ch_table("obench_r1_cs.otel_logs_local", per, tabs, 1001747257)
-    assert r["rows"] == r["rows_parts"] == 1001747257 and r["parts"] == 202
-    assert r["bytes"] == r["bytes_on_disk"] == r["tables_total_bytes"] == 116605962368
-    assert r["data_uncompressed_bytes"] == 918894992941
-    assert r["secondary_indices_compressed_bytes"] == 54037927248
+    per = {"a": [74, 33000001, 3800000011, 2000000021, 30000000031, 1800000041, 0, 1500051, 115061],
+           "b": [58, 33000002, 3800000012, 2000000022, 30000000032, 1800000042, 0, 1500052, 115062],
+           "c": [70, 33000003, 3800000013, 2000000023, 30000000033, 1800000043, 0, 1500053, 115063]}
+    tabs = {"a": [33000001, 3800000011], "b": [33000002, 3800000012], "c": [33000003, 3800000013]}
+    r = sizes.ch_table("obench_r1_cs.otel_logs_local", per, tabs, 99000006)
+    assert r["rows"] == r["rows_parts"] == 99000006 and r["parts"] == 202
+    assert r["bytes"] == r["bytes_on_disk"] == r["tables_total_bytes"] == 11400000036
+    assert r["data_uncompressed_bytes"] == 90000000096
+    assert r["secondary_indices_compressed_bytes"] == 5400000126
     c = sizes.ch_cluster([[1, 1, "a"], [2, 1, "b"], [3, 1, "c"]], "obench")
     assert (c["shards"], c["replicas_per_shard"]) == (3, 1)
 
@@ -95,7 +95,7 @@ def test_cross_checks_pass_and_fail_with_both_values():
     assert ck["rows equal the manifest"]["pass"]
     assert ck["_cat/indices store.size equals _stats total store"]["pass"]
     a = ck["_cat/allocation disk.indices sum equals the store of every index"]
-    assert a["pass"] and a["b"] - a["a"] == -426912 and a["tolerance"] == sizes.ALLOC_TOL_BYTES
+    assert a["pass"] and a["b"] - a["a"] == -426000 and a["tolerance"] == sizes.ALLOC_TOL_BYTES
     assert ck["local Parquet files equal the manifest (logs)"]["pass"]
     dsz["logs"]["local_bytes"] = 11
     rec["targets"]["logs"]["rows"] = 4
@@ -203,16 +203,16 @@ def test_the_load_end_store_is_labelled_and_the_settled_one_shown(tmp_path):
     (tmp_path / "r1-TC-STO-01-os" / "a1").mkdir(parents=True)
     (tmp_path / "r1-TC-STO-01-os" / "a1" / "result.json").write_text(json.dumps(
         {"checks": [], "read_at": "2026-11-25T03:40:00Z", "targets": {
-            "spans": {"index": "obench-spans-r1", "bytes": 142230811203, "settled": True},
-            "logs": {"index": "obench-logs-r1", "bytes": 261540520484, "settled": True}}}))
+            "spans": {"index": "obench-spans-r1", "bytes": 10000000456, "settled": True},
+            "logs": {"index": "obench-logs-r1", "bytes": 20000000123, "settled": True}}}))
     rec = {"settled_store": envinfo.settled_store(str(tmp_path))}
-    c = envinfo._store_cell(rec, "obench-spans-r1", {"store_bytes": 180691230693})
-    assert c.startswith("142.23 GB (TC-STO-01, read 2026-11-25T03:40:00Z)") and (
-        "180.69 GB at the end of the load, before background merges finished") in c
-    assert envinfo._store_cell(rec, "obench-logs-r1", {"store_bytes": 261540520484}) == \
-        "261.54 GB (TC-STO-01, read 2026-11-25T03:40:00Z)"
-    assert envinfo._store_cell({}, "x", {"store_bytes": 27199487376}) == \
-        "27.20 GB at the end of the load, before background merges finished"
+    c = envinfo._store_cell(rec, "obench-spans-r1", {"store_bytes": 13000000789})
+    assert c.startswith("10.00 GB (TC-STO-01, read 2026-11-25T03:40:00Z)") and (
+        "13.00 GB at the end of the load, before background merges finished") in c
+    assert envinfo._store_cell(rec, "obench-logs-r1", {"store_bytes": 20000000123}) == \
+        "20.00 GB (TC-STO-01, read 2026-11-25T03:40:00Z)"
+    assert envinfo._store_cell({}, "x", {"store_bytes": 27100000000}) == \
+        "27.10 GB at the end of the load, before background merges finished"
     assert envinfo.settled_store(str(tmp_path / "none")) == {}
 
 
@@ -384,4 +384,4 @@ def test_read_os_sends_only_gets():
     r = sizes.read_os({}, {"logs": "obench-logs-r1", "spans": "obench-spans-r1"}, http=H(),
                       count=lambda ix: 1, cw={"value": None, "note": "x"})
     assert {m for m, _ in sent} == {"GET"} and len(sent) == 5
-    assert r["targets"]["spans"]["store_bytes"] == 142230811203
+    assert r["targets"]["spans"]["store_bytes"] == 10000000456
