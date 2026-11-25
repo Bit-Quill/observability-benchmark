@@ -289,3 +289,24 @@ def test_kept_stacks_are_reminded(eng, monkeypatch):
     t[0] += 13 * 3600
     eng.remind_kept_stacks()
     assert len([e for e in eng.state["events"] if e["kind"] == "stack_kept"]) == 1
+
+
+def test_a_w2_job_installs_its_w2_tiers_only(eng, tmp_path):
+    """D-311: a job with params.workload w2 fetches its W2 tiers (--w2-tier) with their pins and no W1 tier."""
+    job = eng.spec.jobs[0]
+    ds = eng.spec.doc["dataset"]
+    ds.setdefault("tiers", {}).update({"S": "datasets/v3/S/42", "M": "datasets/v3/M/42"})
+    ds["pins"] = {"S": "1" * 64, "M": "2" * 64}
+    ds["w2_tiers"] = {"S": "datasets/w2/v1/S/42", "M": "datasets/w2/v1/M/42"}
+    ds["w2_pins"] = {"S": "3" * 64, "M": "4" * 64}
+    job.params.update(tiers=["S"], workload="w2")
+    eng.code_tarball = lambda: (tmp_path / "c.tgz", "h", 1)
+    eng.state["jobs"].setdefault(job.id, {})["account"] = "a"
+    js = dict(eng.state["jobs"][job.id], account="a")
+    try:
+        eng.start_prepare(job, js, fake_env("ra"))
+    except Exception:  # noqa: BLE001
+        pass
+    script = (eng.home / "stacks" / "ra" / "prep.sh").read_text()
+    assert "--w2-tier S=datasets/w2/v1/S/42" in script and "--tier S=" not in script
+    assert "w2/S=" + "3" * 64 in script and "4" * 64 not in script and "1" * 64 not in script

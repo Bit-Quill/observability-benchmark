@@ -1990,22 +1990,25 @@ class Publisher:
         return out
 
     # ---------------------------------------------------------------- ETA (obench.campaign.status.eta)
-    def load_totals(self, run, acct, env, spec):
-        """OpenSearch documents and ClickHouse rows of one round's load, from the tier's dataset manifest in S3."""
+    def load_totals(self, run, acct, env, spec, job=None):
+        """OpenSearch documents and ClickHouse rows of one round's load, from the tier's dataset manifest in S3. D-311:
+        a W2 job (`params.workload: w2`) loads its one table from the spec's `dataset.w2_tiers` manifest (`rows.w2`)."""
         if run in self._totals:
             return self._totals[run]
         ds = spec.get("dataset") or {}
-        pfx = (ds.get("tiers") or {}).get(ds.get("tier"))
+        jp = (job or {}).get("params") or {}
+        w2 = jp.get("workload") == "w2"
+        tier = (list(jp.get("tiers") or []) or [ds.get("tier")])[0] if w2 else ds.get("tier")
+        pfx = (ds.get("w2_tiers" if w2 else "tiers") or {}).get(tier)
         tot = None
         if pfx:
             s3 = self.session(acct).client("s3")
             m = json.loads(s3.get_object(Bucket=env.get("data_bucket") or env["bucket"],
                                          Key=pfx.rstrip("/") + "/manifest.json")["Body"].read())
             r = m.get("rows") or {}
-            # every system loads the logs and the spans once (OS-OPT, and each ClickHouse schema)
-            tot = {"os": int(r.get("logs", 0)) + int(r.get("spans", 0)),
-                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0)),
-                   "cs": int(r.get("logs", 0)) + int(r.get("spans", 0))}
+            # every system loads the logs and the spans once (OS-OPT, and each ClickHouse schema); a W2 job its table
+            n = int(r.get("w2", 0)) if w2 else int(r.get("logs", 0)) + int(r.get("spans", 0))
+            tot = {"os": n, "ch": n, "cs": n}
         self._totals[run] = tot
         return tot
 
@@ -2021,7 +2024,7 @@ class Publisher:
                     return float(x["rows_per_s"])
         return 0.0
 
-    def measured(self, view, js, spec):
+    def measured(self, view, js, spec, job=None):
         """Measured projection of a round whose current unit is the bulk load (OpenSearch loads first): the domain's
         searchable documents against the load's total, at the rate of the last 15 minutes."""
         c = js.get("conductor") or {}
@@ -2032,7 +2035,7 @@ class Publisher:
         docs = [p for p in (self.domain.get(run) or {}).get("SearchableDocuments") or [] if p[1] is not None]
         if not env or len(docs) < 3:
             return None
-        tot = self.load_totals(run, js.get("account") or env.get("account"), env, spec)
+        tot = self.load_totals(run, js.get("account") or env.get("account"), env, spec, job)
         if not tot:
             return None
         recent = [p for p in docs if p[0] >= docs[-1][0] - 900]
@@ -2060,7 +2063,7 @@ class Publisher:
                 cstatus.add_recovery(v, jsr, rv, now)
             views.append(v)
             try:
-                ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec)
+                ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec, sj.get(j["id"]))
             except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
                 ms[j["id"]] = None
         etas, views = cstatus.campaign_etas(views, jss, now, measured=ms, stacks=self.stack_info(sj, st))

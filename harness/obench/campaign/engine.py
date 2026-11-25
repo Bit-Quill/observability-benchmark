@@ -1594,9 +1594,15 @@ class Engine:
         a = self.acct(js["account"])
         # `params.tiers` of a job limits the tiers installed on its clients (a tier S round needs no tier M copy)
         want = set(job.params.get("tiers") or ds["tiers"])
-        tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items() if t in want)
+        if job.params.get("workload") == "w2":
+            # D-311: a W2 job installs its W2 tiers (spec `dataset.w2_tiers`, pinned by `dataset.w2_pins`) and no W1
+            # tier; prepare puts them in /opt/obench/data/w2/<tier>/
+            tiers = " ".join("--w2-tier %s=%s" % (t, p) for t, p in (ds.get("w2_tiers") or {}).items() if t in want)
+            pins = {"w2/" + t: v for t, v in (ds.get("w2_pins") or {}).items() if t in want}
+        else:
+            tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items() if t in want)
+            pins = {t: v for t, v in dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]}).items() if t in want}
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
-        pins = {t: v for t, v in dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]}).items() if t in want}
         script = PREP_SCRIPT.format(run=env["run_id"], bucket=a["bucket"], tiers=tiers, hash=h,
                                     pins=" ".join("%s=%s" % kv for kv in sorted(pins.items())), cli_b=cli_b,
                                     tb=tb.name)

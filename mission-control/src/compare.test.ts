@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compare, compareFromHash, flavour, hashWithCompare, pageHtml, reason, runLabels, takeaway, uniqueNames } from "./compare.ts";
+import { compare, compareFromHash, flavour, hashWithCompare, pageHtml, reason, runLabels, takeaway, uniqueNames, workloadsOf } from "./compare.ts";
 
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
@@ -128,4 +128,10 @@ test("D-299: the logs layout tells two campaigns of one version apart, as compar
   const old = flavour(doc("z", null));
   assert.equal(old.logs_layout, undefined);
   assert.ok(!old.label.includes("logs:"));
+});
+
+test("campaigns of two workloads are never compared on one page (D-309)", () => {
+  assert.deepEqual(workloadsOf([{}, { workload: { id: "w2" } }]), ["w1", "w2"]);
+  assert.deepEqual(workloadsOf([{ workload: { id: "w2" } }, { workload: { id: "w2" } }]), ["w2"]);
+  assert.throws(() => compare([{}, { workload: { id: "w2" } }]), /cannot be compared on one page/);
 });

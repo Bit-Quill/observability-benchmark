@@ -1045,7 +1045,14 @@ export const METHOD = "Common set: the queries every compared campaign of the ti
   + "by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows "
   + "only when the watch began.";
 
+// D-309: the workloads of the campaigns (campaign-report.json `workload.id`; W1 when absent), sorted
+export function workloadsOf(docs: Doc[]): string[] {
+  return [...new Set(docs.map((d) => String(d?.workload?.id || "w1")))].sort();
+}
+
 export function compare(docs: Doc[], names?: string[]): Doc {
+  const wl = workloadsOf(docs);
+  if (wl.length > 1) throw new Error(`campaigns of workloads ${wl.join(", ")} cannot be compared on one page`);
   const nm = names || docs.map((d) => campaignName(d));
   const tiers = new Map<string, [Doc[], string[]]>();
   docs.forEach((d, i) => {

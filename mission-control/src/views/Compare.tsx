@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { campaignLabel, orderCampaigns } from "../campaigns";
 import { Doc, van } from "../data";
-import { compare, compareFromHash, hashWithCompare, pageHtml, tierOf, uniqueNames } from "../compare";
+import { compare, compareFromHash, hashWithCompare, pageHtml, tierOf, uniqueNames, workloadsOf } from "../compare";
 import { attachCompare, renderCompare } from "../compare-view.js";
 import viewJs from "../compare-view.js?raw";
 import "../compare.css";
@@ -55,10 +55,12 @@ export function CompareView({ index }: { index: Doc | null }) {
     window.location.hash = hashWithCompare(window.location.hash, next);
   };
   const ready = sel.map((id) => got[id]).filter((g): g is Got => !!g?.doc);
-  const model = useMemo(() => (ready.length ? compare(ready.map((g) => g.doc!), uniqueNames(ready.map((g) => {
+  // D-309: a W2 headline is never set beside a W1 one; the view says so instead of comparing
+  const mixed = workloadsOf(ready.map((g) => g.doc!)).length > 1;
+  const model = useMemo(() => (ready.length && !mixed ? compare(ready.map((g) => g.doc!), uniqueNames(ready.map((g) => {
     const row = rows.find((r) => r.id === g.id);
     return String((g.doc!.runs || [])[0]?.record?.name || row?.campaign || g.id);
-  }), ready.map((g) => tierOf(g.doc!)))) : null), [ready.map((g) => g.id).join(","), rows.length]);
+  }), ready.map((g) => tierOf(g.doc!)))) : null), [ready.map((g) => g.id).join(","), rows.length, mixed]);
   const html = useMemo(() => (model ? renderCompare(model) : ""), [model]);
   const root = useRef<HTMLElement | null>(null);
   // the view's behaviour (linked hover, table switch, sorting, detail panel): listeners from the bundled module, no
@@ -94,6 +96,8 @@ export function CompareView({ index }: { index: Doc | null }) {
       </div>
       {!sel.length && <div className="k">Tick two or more campaigns; their published merged reports are compared per dataset tier.</div>}
       {/* the HTML compare-view.js renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
+      {mixed && <p className="note">These campaigns ran different workloads (W1 and W2); their headlines are never
+        compared on one page. Select campaigns of one workload.</p>}
       {model && <main className="cmpd" ref={root} dangerouslySetInnerHTML={{ __html: html }} />}
     </div>
   );
