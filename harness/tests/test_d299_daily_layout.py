@@ -251,7 +251,8 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
         "obench-logs-d1-2026.01.01", "obench-logs-d1-2026.01.02"]
     assert rec["write_index"]["docs"] == 0 and rec["pre_filter"]["status"] == "recorded"
     h = logslayout.html({"r": rec})
-    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h and "was 128 (engine default) for every OpenSearch unit" in h
+    assert "one index per UTC day" in h and "obench-logs-d1-ch-exact" in h
+    assert "Pre-filter threshold in effect 128 (engine default)" in h
     assert "ingest pipeline that computes the bucket" in h and "(write index)" in h and ">30<" in h
     assert "sort by ts_bucket_5m first and then by the time" in h
     assert "2 day indices" in h and ">13<" in h          # 6 + 6 + 1 primary shards
@@ -261,7 +262,7 @@ def test_both_views_state_the_layout_and_the_pre_filter(tmp_path):
     (single / "env.redacted.json").write_text(json.dumps({"os_logs_layout": {"layout": "single"}}))
     (single / oslayout.RECORD).write_text(json.dumps({"enter": [oslayout.prefilter_enter({}, FakeOs())]}))
     hs = logslayout.html({"s": logslayout.run_record(str(single))})
-    assert "single index" in hs and "was 128 (engine default) for every OpenSearch unit" in hs
+    assert "single index" in hs and "Pre-filter threshold in effect 128 (engine default)" in hs
     old = tmp_path / "old"
     old.mkdir()
     (old / "env.redacted.json").write_text("{}")

@@ -667,6 +667,11 @@ DOC_TEXT = (
     "PPL and SQL queries is our reading of its name and default, not a documented fact.")
 
 
+# D-345: the one sentence both views add to the value in effect of a run that read it and did not set it
+RECOMMENDED_TEXT = ("The next-round document recommends 1 for the daily layout, but a domain owner cannot set it on "
+                    "Amazon OpenSearch Service, so the runs use the domain's value (D-345).")
+
+
 def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
     """Plain sentences on the pre-filter of a run, for both report views: the value in effect with its source (read
     back before the timed units, D-316; a value the service set is never called the default). A record of a run before
@@ -683,9 +688,8 @@ def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
     if st in ("recorded", "not readable") and "requested" not in enter:      # D-345
         if eff.get("effective") is None:
             return "%s could not be read before the run." % PREFILTER
-        return ("%s was %s (%s) for every OpenSearch unit: the shard pre-filter runs only for a query over at least "
-                "that many shards. A domain owner cannot change it on Amazon OpenSearch Service, so the benchmark "
-                "reads it and does not set it (D-345)." % (PREFILTER, val, _source_text(eff)))
+        return ("Pre-filter threshold in effect %s (%s), read as %s before the run and before every OpenSearch "
+                "unit. %s" % (val, _source_text(eff), PREFILTER, RECOMMENDED_TEXT))
     if want is None:
         if st in ("default", "cleared"):
             return "%s was %s (%s) for every unit%s." % (
