@@ -39,6 +39,16 @@ removes objects of those names, and a report of such a run renders from its own 
 check of a reused daily layout (each day index against the template, the write index against its body and empty, the
 pipeline and template present and equal to the files).
 
+D-367: `ch-exact` is a third layout: one logs index under the run's logs name, created from
+schemas/opensearch/chexact/obench-logs-chexact-index.json (the daily template's ch-exact mapping with `severity.text`
+indexed and without `ts_bucket_5m`, the composite format, 6 shards, sort [@timestamp, service_name] ascending, both
+caches false, the template's analysis and Parquet compression), with `index.default_pipeline` `<logs>-attrs`
+(obench-logs-chexact-pipeline.json: only the daily pipeline's attribute script, no bucket and no day routing). A run
+selects it with env `os_logs_layout` {layout: ch-exact, name: <logs name>}. TC-ING-01 creates the pipeline before the
+index; the loader writes to the index, whose default pipeline fills the six attribute arrays. The ch-exact mapping's
+two query forms stay (D-314's attribute filter, D-347's `| fields -` of the six arrays); the newest-N sort of D-303
+does not apply (the index sort starts with @timestamp), nor does D-315's catalog-form reading (one layout).
+
 The shard pre-filter (`analytics.query.pre_filter_shard_size`, default 128) runs only for a query over at least that
 many shards. On Amazon OpenSearch Service a domain owner cannot change it (`PUT _cluster/settings` answers that the
 payload is not allowed) and the PPL endpoint takes no per-request value (HTTP 400 "contains unrecognized parameter"),
@@ -54,11 +64,15 @@ import re
 import time
 from pathlib import Path
 
-LAYOUTS = ("single", "daily")
+LAYOUTS = ("single", "daily", "ch-exact")
 DEFAULT = "single"
+# D-367: the layouts whose PPL logs texts render in the layout's own form (layout_text)
+RENDERED = ("daily", "ch-exact")
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
+CHX_DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "chexact"
+CHX_FILES = {"index": "obench-logs-chexact-index.json", "pipeline": "obench-logs-chexact-pipeline.json"}
 # D-313: the settings the template file contributes; every other setting of a day index is the single layout's
 # D-319: plus the Parquet compression of the 17:25 template (ZSTD level 3, and the per-field ZSTD list)
 TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis", "index.parquet.compression_type",
@@ -119,13 +133,29 @@ def of(env: dict) -> str:
 
 
 def logs_name(env: dict) -> str | None:
-    """The logs name of a daily run (the alias), None in the single layout."""
+    """The logs name of a daily run (the alias), None in the single and ch-exact layouts."""
     if of(env) != "daily":
         return None
+    return _name(env, "daily")
+
+
+def _name(env: dict, lay: str) -> str:
     n = conf(env).get("name")
     if not n or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(n)):
-        raise ValueError("the daily logs layout needs os_logs_layout.name (lower-case index name), got %r" % (n,))
+        raise ValueError("the %s logs layout needs os_logs_layout.name (lower-case index name), got %r" % (lay, n))
     return str(n)
+
+
+def index_name(env: dict) -> str | None:
+    """D-367: the logs index name of a ch-exact run (one index, not an alias), None in the other layouts."""
+    if of(env) != "ch-exact":
+        return None
+    return _name(env, "ch-exact")
+
+
+def name_of(env: dict) -> str | None:
+    """The logs name the layout gives (the daily alias or the ch-exact index), None in the single layout."""
+    return logs_name(env) or index_name(env)
 
 
 KEYS = ("layout", "name")
@@ -184,6 +214,71 @@ def write_index_settings(env: dict, logs: str) -> dict:
     st = dict(daily_index_body(env, logs)["settings"])
     st.update(write_index_body(logs)["settings"])
     return st
+
+
+# ------------------------------------------------------------------ D-367: the ch-exact mapping in one index
+def _chx_file(kind: str, logs: str) -> dict:
+    return json.loads((CHX_DIR / CHX_FILES[kind]).read_text().replace("{logs}", logs))
+
+
+def chexact_pipeline_name(logs: str) -> str:
+    return logs + "-attrs"
+
+
+def chexact_body(logs: str) -> dict:
+    """The ch-exact index body as its file gives it (settings and mapping), with the logs name in its pipeline."""
+    return _chx_file("index", logs)
+
+
+def chexact_pipeline_body(logs: str) -> dict:
+    return _chx_file("pipeline", logs)
+
+
+def ensure_chexact_pipeline(o, logs: str) -> int:
+    n = chexact_pipeline_name(logs)
+    code, j = o.json("PUT", "/_ingest/pipeline/%s" % n, chexact_pipeline_body(logs), timeout_s=120)
+    if not _ok(code):
+        raise RuntimeError("ch-exact logs pipeline %s: HTTP %s %s" % (n, code, json.dumps(j)[:800]))
+    return code
+
+
+def drop_chexact_pipeline(o, logs: str) -> int:
+    return o.json("DELETE", "/_ingest/pipeline/%s" % chexact_pipeline_name(logs), timeout_s=120)[0]
+
+
+def chexact_pipeline_status(o, logs: str) -> str:
+    """D-249 for the pipeline of a reused ch-exact logs index: same | differs | absent."""
+    n = chexact_pipeline_name(logs)
+    code, j = o.json("GET", "/_ingest/pipeline/%s" % n, timeout_s=120)
+    if code == 404:
+        return "absent"
+    live = (j or {}).get(n) if isinstance(j, dict) else None
+    return "same" if code == 200 and (live or {}).get("processors") == chexact_pipeline_body(logs)["processors"] \
+        else "differs"
+
+
+CHX_FAIRNESS = (
+    "The ch-exact layout keeps the OS-OPT logs in one index sorted by time, then service (@timestamp, service_name, "
+    "both ascending), with the ch-exact mapping: the fields ClickStack's otel_logs table indexes are indexed, every "
+    "other field is a Parquet column only, and severity.text is also indexed, as OpenSearch indexes a keyword by "
+    "default; ClickStack's table has no index on SeverityText. ClickStack partitions its logs by day and orders them by "
+    "5-minute bucket, service and time; this index has no per-day split and no bucket field. The ingest pipeline that "
+    "fills the six attribute key and item arrays runs on the OpenSearch data nodes during the load, so its cost is in "
+    "OS-OPT's load time, and the arrays are in OS-OPT's storage, as ClickHouse's attribute indexes are in its own.")
+CHX_PIPELINE_TEXT = (
+    "The index runs the ingest pipeline on every row (its index.default_pipeline). The pipeline writes each attribute "
+    "value as text (Painless toString: a long 200 gives http.response.status_code=200, a boolean gives =true), which "
+    "is the text ClickHouse's string maps hold for the same rows; no query reads the six arrays.")
+CHX_SEARCH_TEXT = (
+    "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
+    "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314): the attribute keywords have "
+    "index: false here, and the engine refuses a search-command filter on them; the LIKE is the one the ClickHouse "
+    "text runs.")
+CHX_HELPERS_TEXT = (
+    "On this layout the OS-OPT texts that return whole log rows (Q3, Q6, Q27, Q33, Q39) end with | fields - and the "
+    "six attribute key and item arrays (D-347): the arrays exist only to mirror ClickStack's attribute text indexes, "
+    "which ClickHouse keeps out of its rows, so both systems return the log record's own fields. The newest-N texts "
+    "run as the catalog gives them (sort - @timestamp | head N): the index sort starts with @timestamp.")
 
 
 def iso_ms(text: str) -> int:
@@ -486,29 +581,34 @@ def search_like(text: str, logs: str) -> str:
 # BY only, the mapKeys / *AttributeItems indexes are skip-index expressions), and the ClickHouse texts select the log
 # record's own columns. A text that returns whole rows leaves them out, so it returns the same record as on the single
 # layout (at tier XS they doubled the payload of Q6, 1.81 MB to 3.79 MB for 1,000 rows).
-HELPER_FIELDS = ("ts_bucket_5m", "resource_attr_keys", "resource_attr_items", "log_attr_keys", "log_attr_items",
-                 "scope_attr_keys", "scope_attr_items")
+ATTR_FIELDS = ("resource_attr_keys", "resource_attr_items", "log_attr_keys", "log_attr_items", "scope_attr_keys",
+               "scope_attr_items")
+HELPER_FIELDS = ("ts_bucket_5m",) + ATTR_FIELDS
 # the commands after which a text no longer returns the whole rows of the index (an explicit field list, an
 # aggregation, or the rows of another source)
 _PROJECTS = ("fields", "table", "stats", "top", "rare", "timechart", "chart", "join", "lookup", "append", "appendcol",
              "patterns")
 
 
-def whole_row_fields(text: str, logs: str) -> str:
+def whole_row_fields(text: str, logs: str, fields: tuple = HELPER_FIELDS) -> str:
     """The daily layout's form of a PPL text over `logs` that returns whole rows: the same text with `| fields - `
-    and the HELPER_FIELDS appended. Any other text (a field list, an aggregation, another source) is unchanged."""
+    and `fields` (the HELPER_FIELDS; ATTR_FIELDS on the ch-exact layout, D-367) appended. Any other text (a field
+    list, an aggregation, another source) is unchanged."""
     pipes = [x.strip() for x in text.split("|")]
     m0 = re.match(r"^source\s*=\s*([^\s|]+)(\s|$)", pipes[0] if pipes else "")
     if not m0 or m0.group(1) != logs:
         return text
     if any((cmd.split(None, 1)[0] if cmd else "") in _PROJECTS for cmd in pipes[1:]):
         return text
-    return text.rstrip() + " | fields - " + ", ".join(HELPER_FIELDS)
+    return text.rstrip() + " | fields - " + ", ".join(fields)
 
 
-def layout_text(text: str, logs: str) -> str:
-    """Every rewrite of the daily layout (D-303 newest-N sort, D-314 attribute filter, D-347 the helper fields of a
-    whole-row text) on one PPL text over `logs`."""
+def layout_text(text: str, logs: str, layout: str = "daily") -> str:
+    """Every rewrite of the layout on one PPL text over `logs`: on the daily layout the D-303 newest-N sort, the D-314
+    attribute filter and D-347's helper fields of a whole-row text; on the ch-exact layout (D-367) the D-314 filter
+    and the six attribute arrays of a whole-row text (no newest-N sort: the index sort starts with @timestamp)."""
+    if layout == "ch-exact":
+        return whole_row_fields(search_like(text, logs), logs, ATTR_FIELDS)
     return whole_row_fields(search_like(newest_sort(text, logs), logs), logs)
 
 

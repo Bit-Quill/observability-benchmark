@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-368: plans/p1-nr1-daily-full-M.yaml on tier M under its own name, for the ch-exact logs layout in one index
+# (D-367): the layout is the job's `params.os_logs_layout`, so the tests, rounds and loads are those of
+# plans/p1-nr1-daily-full-M.yaml (both systems loaded on an empty stack, then every test).
+schema: obench-plan/1
+extends: p1-nr1-daily-full-M.yaml
+name: p1-chx1-full-M

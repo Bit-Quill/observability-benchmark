@@ -90,6 +90,17 @@ PURPOSE = {
         "OS-OPT daily (ch-exact) logs layout (D-299, D-313): the empty write index behind the logs alias (the "
         "template's 6 shards since D-319; 1 shard before; the pipeline as its default pipeline)",
         "TC-ING-01 creates it; the loader writes to the alias, every row moves to its day's index"),
+    "opensearch/chexact/obench-logs-chexact-index.json": (
+        "OS-OPT ch-exact logs index (D-367): one index with the daily template's ch-exact mapping, severity.text "
+        "indexed and no ts_bucket_5m; composite Parquet + Lucene, 6 shards, sort @timestamp then service_name "
+        "ascending, both index caches false, ZSTD level 3 with the 100-field list; the pipeline <logs>-attrs as its "
+        "default pipeline",
+        "TC-ING-01 creates it for a ch-exact-layout run; every timed OS-OPT logs query of such a run reads it"),
+    "opensearch/chexact/obench-logs-chexact-pipeline.json": (
+        "OS-OPT ch-exact logs layout (D-367): the ingest pipeline that writes the keys and key=value items of the "
+        "resource, log and scope attributes into six arrays (the daily pipeline's attribute script, without the "
+        "5-minute bucket and the day routing)",
+        "TC-ING-01 creates it before the ch-exact logs index; the index runs it on every row"),
     "opensearch/otel-logs-template.json": ("the AWS-documented OTel logs index template, unmodified",
                                            "gate G-15 re-tests it on the build under test every run"),
     "opensearch/otel-traces-template.json": ("the AWS-documented OTel traces index template, unmodified",

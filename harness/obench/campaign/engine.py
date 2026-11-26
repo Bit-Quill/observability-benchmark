@@ -1740,7 +1740,7 @@ class Engine:
             from .. import caches, oslayout, osspans
             oslayout.of(extra)
             oslayout.check(extra)
-            oslayout.logs_name(extra)
+            oslayout.name_of(extra)               # D-367: the daily and ch-exact layouts need their name
             # D-320, D-321, D-322, D-323: the spans layout, the OS-OPT cache policy, the in-place cache conversion of
             # reused indices and the ClickHouse query settings of the job, written on every round job (env-run.json is
             # merged; a job without them gets the defaults: current spans, engine-default caches, no settings)
