@@ -15,7 +15,7 @@ serial executions, purposes warmup, hot and first_run; with "+probe" the TC-SER-
 "timeout"|"rejected"|"error5xx"|"error"[/N][+probe]}, /N failing every N-th execution by its iteration,
 mismatch: ["<qid>@<system>"],
 explain_fail: ["<qid>@<system>"], qualify_fail: ["TC-ENV-01", "G-16", ...], latency_scale: {"os": 1.0, "ch": 1.0},
-text_index_unused: true (the G-19 index analysis shows no use of idx_lower_body).
+text_index_unused: true (the G-19 index analysis shows no use of idx_lower_body or of a W2 text index).
 """
 from __future__ import annotations
 
@@ -426,8 +426,10 @@ class FakeBackend:
         t0 = self.clock.now_ns()
         if options:                       # G-19: a synthetic index analysis; fault key `text_index_unused`
             plan = "Expression\n  ReadFromMergeTree\n    Indexes:\n      Skip\n        Name: idx_lower_body"
-            if "lower(Body)" in text and not self.cfg.get("text_index_unused"):
-                plan = "Filter column: __text_index_idx_lower_body_synthetic\n" + plan
+            if not self.cfg.get("text_index_unused"):     # each text index the text filters on (W1, W2: D-364)
+                from .. import textidx
+                for ix in textidx.indexes_of(text) + textidx.indexes_of(text, "w2"):
+                    plan = "Filter column: __text_index_%s_synthetic\n" % ix + plan
             return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + 2_000_000, columns=["explain"],
                           rows=[[ln] for ln in plan.split("\n")], n_rows=plan.count("\n") + 1, n_bytes=len(plan),
                           http_status=200)
