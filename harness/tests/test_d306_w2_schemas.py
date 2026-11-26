@@ -111,6 +111,19 @@ def catalog_root():
     return catalog.REPO_ROOT
 
 
+def test_low_cardinality_columns_are_the_few_valued_strings():
+    """D-354 (proposed): LowCardinality(String) on the 12 string columns with at most a few thousand values at any
+    tier; ids, the pod, paths, addresses, users and sessions stay String."""
+    import re as _re
+    ddl = w2schema.local_ddl("obench_r1_w2")
+    lc = sorted(_re.findall(r"^\s+(\w+) LowCardinality\(String\),", ddl, _re.M))
+    assert lc == sorted(["level", "host", "stream", "namespace", "container", "node", "app", "app_version",
+                         "http_method", "region", "zone", "cluster"])
+    for c in ("message", "pod", "trace_id", "span_id", "request_id", "http_path", "tls_fingerprint", "user_id",
+              "session_id"):
+        assert _re.search(r"^\s+%s String," % c, ddl, _re.M), c
+
+
 def test_w2_data_check_reads_the_server_statement_with_backquoted_names():
     """D-355: SHOW CREATE TABLE writes every column name in backquotes; the W2 schema file writes them plain. The data
     check (D-294) compares the two after normalization, so the same table compares equal and a changed type does not."""
