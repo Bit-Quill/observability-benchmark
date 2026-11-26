@@ -99,7 +99,9 @@ each sorted by `ts_bucket_5m` (the time rounded down to 5 minutes), service and 
 `lower(Body)` with `splitByNonAlpha`), no stored copy and no `keyword` sub-field; `index: false` on every keyword
 ClickHouse does not index; the attribute keys and `key=value` items in six arrays (the `mapKeys` and `*AttributeItems`
 text indexes), filled by the pipeline; the trace id and the session id indexed. The single layout keeps its mapping
-(with `body.keyword`), the baseline of every earlier round. Both report views compare, field by field, what each
+(with `body.keyword`), the baseline of every earlier round. A third layout, `ch-exact` (D-367), keeps the ch-exact mapping in one index
+sorted by time, then service, with `severity.text` also indexed and no bucket field; its pipeline fills only the six attribute
+arrays. Both report views compare, field by field, what each
 system indexes. The shard pre-filter `analytics.query.pre_filter_shard_size` is the domain's own value,
 never set by the benchmark (D-345), read before the run and before every OS-OPT unit (D-316); both report views give
 the value in effect and its source. On the daily layout the

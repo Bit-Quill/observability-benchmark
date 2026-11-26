@@ -90,9 +90,9 @@ def names(env: dict, load: str | None = None) -> dict:
     ClickStack schema, is always the exporter database with `_cs` appended (obench.chschema)."""
     def out(load_id, os_logs, os_spans, db, w2=None):
         if load is None:
-            from .oslayout import logs_name
+            from .oslayout import name_of
             from .osspans import spans_name
-            os_logs = logs_name(env) or os_logs         # D-299: the daily layout's logs name (an alias)
+            os_logs = name_of(env) or os_logs           # D-299, D-367: the daily alias or the ch-exact index
             os_spans = spans_name(env) or os_spans      # D-320: the Improved spans index's own name, when given
         r = {"load": load_id, "os_logs": os_logs, "os_spans": os_spans, "ch_database": db,
              "cs_database": db + "_cs"}

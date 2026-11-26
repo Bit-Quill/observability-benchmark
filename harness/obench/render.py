@@ -364,9 +364,9 @@ def render(q, system: str, lang: str, lit: dict) -> str:
     if t is None:
         raise RenderError("%s has no %s/%s text" % (q.id, system, lang))
     out = expand(t, lit, q.macros).strip()
-    if system == "os" and lang == "ppl" and lit.get("os_logs_layout") == "daily" and lit.get("os_logs"):
+    if system == "os" and lang == "ppl" and lit.get("os_logs_layout") in ("daily", "ch-exact") and lit.get("os_logs"):
         from .oslayout import layout_text
-        out = layout_text(out, lit["os_logs"])          # D-303, D-314, D-347
+        out = layout_text(out, lit["os_logs"], lit["os_logs_layout"])          # D-303, D-314, D-347, D-367
     return out
 
 

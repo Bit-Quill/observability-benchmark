@@ -390,6 +390,22 @@ each OS-OPT unit's `manifest.json` (`os_query_settings`) records the value it re
 a daily layout by hand (a scratch load, never a campaign's): delete `<name>-*` indices, then
 `DELETE _index_template/<name>-daily` and `DELETE _ingest/pipeline/<name>-daily`.
 
+### The ch-exact logs index (D-367)
+
+`params.os_logs_layout: {layout: ch-exact, name: <logs name>}` (`campaigns/p1-os39-chx1.yaml`) loads the OS-OPT logs
+into one index of that name, created from `schemas/opensearch/chexact/obench-logs-chexact-index.json` (the ch-exact
+mapping with `severity.text` indexed, sort `@timestamp`, `service_name` ascending, both caches false), with the ingest
+pipeline `<name>-attrs` (the attribute arrays only) as its default pipeline; TC-ING-01 creates the pipeline before the
+index. There is no alias, template or write index. To read what such a run left on the domain:
+
+```
+GET _cat/indices/<name>?v&h=index,docs.count,pri,store.size
+GET <name>/_settings/index.sort*,index.default_pipeline
+GET _ingest/pipeline/<name>-attrs
+```
+
+Removing it by hand (a scratch load, never a campaign's): `DELETE <name>`, then `DELETE _ingest/pipeline/<name>-attrs`.
+
 ### The Improved spans index and the cache policy (D-320..D-323)
 
 `params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index
