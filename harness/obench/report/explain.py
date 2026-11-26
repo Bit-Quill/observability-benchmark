@@ -170,6 +170,65 @@ def ran_ch_texts(rounds) -> dict:
     return out
 
 
+def sent_texts(rounds) -> dict:
+    """D-363: {query id: {round, literal_set, literals, os, ch}} from the validation set of the report's runs that comes
+    first (lowest round, then lowest literal set) among those whose unit stored its texts (D-121; `rounds` as
+    obench.report.evidence.load_run returns them)."""
+    best = {}
+    for rr in rounds or []:
+        for x in rr.get("sets") or []:
+            t = x.get("texts") or {}
+            if t.get("source") != "stored" or not (t.get("os") or t.get("ch")):
+                continue
+            k = (int(x.get("round") or 1), int(x.get("literal_set") or 0))
+            q = x.get("qid")
+            if q not in best or k < best[q][0]:
+                best[q] = (k, {"round": k[0], "literal_set": k[1], "literals": dict(x.get("literals") or {}),
+                               "os": t.get("os"), "ch": t.get("ch")})
+    return {q: v for q, (_, v) in best.items()}
+
+
+def workload_appendix(wa: dict, workload: str, sent: dict | None = None) -> dict:
+    """D-363: the appendix records of a report of another workload than W1: `wa` (the W1 appendix,
+    tools/workloads_appendix.py) with its queries replaced by one record per query of that workload's catalog, in the
+    shape of a W1 record (title, level, facts, the catalog's templates, the texts as sent), each marked with its
+    `workload`. The texts as sent are those the report's runs stored (`sent`, sent_texts); a query no run stored a text
+    for keeps its templates and has no rendered texts."""
+    from .. import catalog
+    cat = catalog.load_for(workload)
+    qs = {}
+    for qid in cat.ids():
+        q, m = cat.queries[qid], cat.queries[qid].meta
+        facts = [["What it measures", str(m.get("intent") or q.title)],
+                 ["Level", ("level %d: %s" % (q.level, cat.levels.get(q.level, ""))) if q.level else ""],
+                 ["Use cases", ", ".join(cat.use_case_names.get(u, u) for u in q.use_cases)],
+                 ["Source", str(m.get("source") or "")],
+                 ["File", "`queries/%s/%s`; reads the %s table" % (workload, q.source_file, workload.upper())],
+                 ["Window", "all (the whole data range)" if q.window == "all" else q.window],
+                 ["Selectivity", str(m.get("selectivity") or "")],
+                 ["Parameters", ", ".join("`%s`" % p for p in q.params)],
+                 ["Answer rule", "`%s`" % json.dumps(q.equivalence, ensure_ascii=False)],
+                 ["Translation", str(m.get("translation") or "")]]
+        s = (sent or {}).get(qid) or {}
+        lit = s.get("literals") or {}
+        db = lit.get("%s_database" % workload)
+        rd = {"round": s["round"], "literal_set": s["literal_set"],
+              "literals": {k: v for k, v in lit.items() if k in ("t0", "t1") or k in q.params},
+              "ppl": s.get("os"), "opensearch_sql": None, "clickhouse_sql": s.get("ch"), "clickhouse_database": db,
+              "clickstack_sql": s.get("ch"), "clickstack_database": db} if s else {}
+        qs[qid] = {"id": qid, "title": q.title, "level": q.level, "level_label": cat.levels.get(q.level, ""),
+                   "use_cases": list(q.use_cases), "use_case_labels": [cat.use_case_names.get(u, u) for u in q.use_cases],
+                   "data": q.data, "source": m.get("source"),
+                   "file": "queries/%s/%s" % (workload, q.source_file), "facts": facts, "limits": [],
+                   "report_note": m.get("report_note"), "workload": workload,
+                   "template": {"ppl": q.text("os", "ppl"), "opensearch_sql": q.text("os", "sql"),
+                                "clickhouse_sql": q.text("ch", "chsql"), "clickstack_sql": q.text("cs", "chsql")},
+                   "rendered": rd,
+                   "markdown": ("**Rendered**, round %s, literal set %s, as the report's runs stored it (TC-VAL-01, "
+                                "D-121):" % (s["round"], s["literal_set"])) if s else ""}
+    return dict(wa or {}, queries=qs)
+
+
 # D-293, D-346: the line both report views put before the catalog's report_note of a query whose ClickHouse text a
 # timed revision changed, by the forms the report's runs sent (textcheck.ch_form); Q32's earlier text also ordered by
 # Timestamp DESC
@@ -504,14 +563,20 @@ class Explainer:
         a round report (texts only; the round's numbers are in that report's own tables and panels)."""
         from .. import catalog
         self.root, self.doc, self.ctx, self.round = root, doc, ctx or {}, round_report
-        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx),
+        # D-363: a report of another workload than W1 lists that workload's queries (workload_appendix)
+        wl = str(((doc or {}).get("workload") or {}).get("id") or (ctx or {}).get("workload") or "w1")
+        base = wa if wa is not None else appendix_json(root)
+        if wl != "w1" and not any(str((v or {}).get("workload") or "w1") == wl
+                                  for v in (base.get("queries") or {}).values()):
+            base = workload_appendix(base, wl, (ctx or {}).get("sent_texts"))
+        self.wa = appendix_for(base, report_timed(doc, ctx),
                                (ctx or {}).get("ran_texts"), (ctx or {}).get("ran_ch_texts"))
         self.dec = decisions(root)
         self.gates = gate_rows(root)
         self.mixes = (_yaml(os.path.join(root, "queries", "catalog", "mixes.yaml")).get("mixes") or {})
         self.params = _yaml(os.path.join(root, "queries", "catalog", "params.yaml"))
         try:
-            self.cat = catalog.load()
+            self.cat = catalog.load() if wl == "w1" else catalog.load_for(wl)
         except Exception:  # noqa: BLE001  the explanations still build without the unsupported notes
             self.cat = None
         tests = set(self.wa.get("test_purpose") or {}) | set(self.wa.get("tests") or {}) | set(
@@ -1399,8 +1464,12 @@ class Explainer:
         res = "" if self.round else self._query_latency(q) + self._query_answers(q)
         evh = (self.ctx.get("evidence") or {}).get(q) if not self.round else None
         from . import categories as CATS
-        return self._wrap(q, "%s: %s" % (escape(q), escape(w.get("title") or "")), "query, %s" % (
-            ", ".join(self.trig("cat:" + k, CATS.short(k)) for k in CATS.of(q)) or "plan-local"),
+        if w.get("workload"):       # D-363: the query's own level and use cases (the category entries are W1's)
+            kind = escape(", ".join((["level %d" % w["level"]] if w.get("level") else []) +
+                                    list(w.get("use_case_labels") or [])))
+        else:
+            kind = ", ".join(self.trig("cat:" + k, CATS.short(k)) for k in CATS.of(q)) or "plan-local"
+        return self._wrap(q, "%s: %s" % (escape(q), escape(w.get("title") or "")), "query, %s" % kind,
             [("Overview", "".join(ov)), ("Texts", "".join(tx)), ("Results", res), ("Answer evidence", evh or "")])
 
     @staticmethod

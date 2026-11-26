@@ -125,6 +125,26 @@ def load_prebuilt_manifest(env, pb: dict) -> dict:
     return {(f["target"], f["source"]): f for f in man["files"]}
 
 
+def os_layout_opt(env: dict, jobs: list) -> str | None:
+    """The index layout an OS-OPT worker passes to every file (D-164): the run's (os_bulk.layout, which raises when
+    the run names none); D-360: None for a load of the W2 table alone, whose documents have no W1 layout and whose
+    run installs no W1 dataset to name one."""
+    if jobs and all(j[0] == "w2" for j in jobs):
+        return None
+    from .os_bulk import layout
+    return layout(env)
+
+
+def worker_env(env: dict, spec: dict) -> dict:
+    """The run env a worker loads with: the coordinator's targets and (D-360) its workload from jobs.json, so the W2
+    index and database names hold in a worker that reads env-run.json without them."""
+    if spec.get("targets"):
+        env["targets"] = spec["targets"]
+    if spec.get("workload"):
+        env["workload"] = spec["workload"]
+    return env
+
+
 def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from multiprocessing import get_context
     from ..backends.ppl import os_http
@@ -133,8 +153,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     o = os_http(env)
     nm = names(env)
     from .os_bulk import layout
+    # D-164: the run's index layout (os_layout_opt); D-171: an external domain's auth
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024),
-            "layout": layout(env), **getattr(o, "auth_opts", dict)()}  # D-164: the run's index layout; D-171: an external domain's auth
+            "layout": os_layout_opt(env, jobs), **getattr(o, "auth_opts", dict)()}
     entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
     work = []
     for j in jobs:
@@ -368,8 +389,7 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     os.environ.setdefault("AWS_METADATA_SERVICE_TIMEOUT", "5")
     env = load_env(env_path)
     spec = json.loads(Path(jobs_path).read_text())
-    if spec.get("targets"):
-        env["targets"] = spec["targets"]
+    env = worker_env(env, spec)
     jobs = [list(j) for j in spec["jobs"]]
     os.makedirs(out, exist_ok=True)
     stop = threading.Event()
@@ -459,6 +479,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         clear_records(cdir)            # D-165: the summary counts every record file here; none of an earlier load
         jp = os.path.join(cdir, "jobs.json")
         Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt,
+                                        **({"workload": env["workload"]} if env.get("workload") else {}),
                                         **(extra or {})}))
         args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
                 "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]

@@ -161,6 +161,15 @@ def difference(d, c1, c2=None) -> dict:
     return {"side": "between", "driver_minus_curl_ms": 0.0}
 
 
+def cross_database(env: dict, system: str) -> str:
+    """The database the cross-check's ClickHouse texts run in: the schema's (exporter or ClickStack); D-361: the W2
+    database in a W2 run, whose queries read the W2 table there (as backends.chhttp.make's backend does)."""
+    from ..chschema import W2, database, database_for
+    from ..env import names
+    nm = names(env)
+    return database_for(nm, system, W2) if env.get("workload") == "w2" else database(nm, system)
+
+
 def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cross: dict | None = None,
           agree_pct: float = 5.0, agree_ms: float = 1.0, record=None) -> dict:
     """cross: {"os": [(query_id, ppl_text), ...], "ch": [(query_id, sql), ...]}; agree_pct/agree_ms: the tolerance
@@ -193,10 +202,8 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
                                                       capture=False), n_cross, rec(qid))
         c2, e2 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in after])
         out["cross"].append(entry("os", qid, dms, err, c1, e1, c2, e2))
-    from ..chschema import database
-    from ..env import names
     for chs in ("ch", "cs"):           # the two ClickHouse schemas: the same nodes, each its own database
-        db = database(names(env), chs)
+        db = cross_database(env, chs)
         for qid, sql in (cross or {}).get(chs, []):
             before, drv, after = passes(sql, n_cross)
             host = chb.http.hosts[0]

@@ -1243,7 +1243,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     # D-121: the answer evidence of every validation unit (texts, both answers, why each gate passed)
     from . import evidence
     from .. import catalog as catalog_mod
-    ev_cat = catalog_mod.load()
+    ev_wl = workload_of_runs(run_paths)
+    ev_cat = catalog_mod.load() if ev_wl == "w1" else catalog_mod.load_for(ev_wl)     # D-363: the rounds' workload
     evr = []
     for p_ in list(run_paths) + list(val_paths or []):
         evr += evidence.load_run(p_, ev_cat)
@@ -1420,6 +1421,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     from ..catalog import REPO_ROOT
     ct["context"]["ran_texts"] = explain.ran_texts(evr)          # D-250: the texts the runs sent
     ct["context"]["ran_ch_texts"] = explain.ran_ch_texts(evr)    # D-293, D-346: the ClickHouse texts they changed
+    ct["context"]["sent_texts"] = explain.sent_texts(evr)        # D-363: the texts a W2 report lists per query
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",

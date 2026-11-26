@@ -95,6 +95,13 @@ def treehash(root: str) -> tuple:
     return hashlib.sha256("\n".join(sorted(out)).encode()).hexdigest(), len(out)
 
 
+
+def workload_env(params: dict) -> dict:
+    """D-360: the run-env keys of a job's workload: {"workload": <name>} for a job of another workload than W1 (the
+    W2 jobs), so every process that reads env-run.json names that workload's index and database; {} for W1."""
+    w = (params or {}).get("workload")
+    return {"workload": str(w)} if w and w != "w1" else {}
+
 class Engine:
     def __init__(self, spec_path: str, bindings_path: str, log=None):
         self.spec = load_spec(spec_path)
@@ -1741,6 +1748,9 @@ class Engine:
             extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
             extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
             extra["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
+            # D-360: the job's workload in the run env, so every process that reads env-run.json (the loader
+            # workers, client B's units) names the W2 index and database; a W1 job writes none
+            extra.update(workload_env(job.params))
             osspans.of(extra)
             caches.policy(extra)
             rec_extra = None

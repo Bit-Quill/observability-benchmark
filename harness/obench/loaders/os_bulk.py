@@ -506,7 +506,7 @@ def _bulk_file(job):
         st["retry_s"] = round(st["retry_s"], 3)
         return st
     lay = opts.get("layout")
-    if not lay:
+    if not lay and shape != "w2":          # D-360: the W2 documents (w2docs) have no W1 index layout
         raise RuntimeError("%s: the load names no index layout (opts layout, D-164)" % path)
     pf = pq.ParquetFile(path)
     from collections import Counter
@@ -609,12 +609,14 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
     """G-22: the live `_mapping` of each loaded index ({target: index}) against the rules of its schema file
     (obench.osmapping.check): every field of the type its rule gives, no field that no rule gives, the field count
     within `index.mapping.total_fields.limit`. The field list and types are recorded per index. Fails on any
-    problem, on an unreadable mapping, and when no index is given."""
+    problem, on an unreadable mapping, and when no index is given. D-357 (obench.oscomposite): on an index of the
+    composite data format the `store: true` the format adds to text fields is accepted; each index's accepted paths
+    are kept (`composite_store`) and named in `accepted` and in the detail."""
     o = http or os_http(env)
-    out, problems = {}, []
+    out, problems, accepted = {}, [], []
     if not indices:
         problems.append("no index to check")
-    from .. import oslayout, osspans
+    from .. import oscomposite, oslayout, osspans
     lg = oslayout.logs_name(env)
     pairs = []
     for target, idx in indices.items():
@@ -640,12 +642,21 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             want = osspans.body(idx)
         else:
             want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
-        r = osmapping.check(want, live, int(lim) if lim else None)
+        r = oscomposite.check(want, live, int(lim) if lim else None, composite=oscomposite.is_composite(st))
         r["limit_source"] = "index settings" if lim else "default (not readable: HTTP %s)" % sc
         out[idx] = dict(r, target=target)
         problems += ["%s: %s" % (idx, x) for x in r["problems"][:20]]
+        if r["composite_store"]:
+            accepted.append(oscomposite.line(idx, r["composite_store"]))
     return {"gate": "G-22", "status": "fail" if problems else "pass",
-            "detail": "; ".join(problems)[:2000], "indices": out}
+            "detail": _g22_detail(problems, accepted), "indices": out, "accepted": accepted}
+
+
+def _g22_detail(problems: list, accepted: list, cap: int = 2000) -> str:
+    """G-22's detail: the problems (cut to fit), then every accepted difference in full (D-357)."""
+    acc = "; ".join(accepted)
+    pr = "; ".join(problems)[:max(0, cap - len(acc) - 2)] if acc else "; ".join(problems)[:cap]
+    return "; ".join(x for x in (pr, acc) if x)
 
 
 def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
