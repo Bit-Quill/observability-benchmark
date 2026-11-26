@@ -65,9 +65,32 @@ def prepare(b: dict, live: dict) -> tuple:
     return out, sorted(acc)
 
 
+# `_mapping` leaves out a parameter at its default, so a schema file that spells the default out (`"index": true`
+# on the ch-exact logs index's `severity.text`, D-367) would read as "index is None live".
+PARAM_DEFAULTS = {"index": True, "doc_values": True, "store": False}
+
+
+def with_defaults(b: dict, live: dict) -> dict:
+    """The live mappings with each parameter of PARAM_DEFAULTS that a listed field of the file sets, and that the
+    live field leaves out, filled in at its default. `live` is not changed."""
+    fnodes = osmapping.node_map(b["mappings"]["properties"])
+    out = copy.deepcopy(live or {})
+    lnodes = osmapping.node_map(out.get("properties") or {})
+    for path, node in fnodes.items():
+        ln = lnodes.get(path)
+        if not isinstance(ln, dict) or node.get("type") in (None, "object", "nested"):
+            continue
+        for k, v in PARAM_DEFAULTS.items():
+            if k in node and k not in ln:
+                ln[k] = v
+    return out
+
+
 def check(b: dict, live: dict, limit: int | None = None, composite: bool = False) -> dict:
-    """G-22 over one index (obench.osmapping.check), with the composite format's `store: true` on text fields
-    accepted when `composite`. Adds `composite` and `composite_store` (the accepted paths) to the result."""
+    """G-22 over one index (obench.osmapping.check), with parameters left out at their default read as the default,
+    and the composite format's `store: true` on text fields accepted when `composite`. Adds `composite` and
+    `composite_store` (the accepted paths) to the result."""
+    live = with_defaults(b, live)
     if not composite:
         return dict(osmapping.check(b, live, limit), composite=False, composite_store=[])
     cmp_live, acc = prepare(b, live)
