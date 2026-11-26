@@ -133,20 +133,28 @@ def domain_answers(env: dict, answer: tuple) -> dict:
     return {"status": st}
 
 
-def add_w2(env: dict, dest: str, w2_tiers: dict, fetch=None) -> None:
+def add_w2(env: dict, dest: str, w2_tiers: dict, fetch=None, pools_fetch=None) -> None:
     """D-308: fetch each W2 dataset (manifest, w2/*.parquet and pools.json, SHA-256 checked) into DEST/w2/<tier>/ and
-    list it under env `datasets_w2`, which only a W2 run reads; the W1 `datasets` are not touched."""
+    list it under env `datasets_w2`, which only a W2 run reads; the W1 `datasets` are not touched. D-359: the manifest
+    does not list pools.json, so it is downloaded from the dataset's own prefix as W1's is (fetch_pools); a W2 dataset
+    without a pools.json, or with one of another workload, is refused (the W2 queries' literals come only from it)."""
     from .loaders.dataset import fetch_dataset
     fetch = fetch or fetch_dataset
+    pools_fetch = pools_fetch or fetch_pools
     for tier, prefix in (w2_tiers or {}).items():
         d = Path(dest) / "w2" / tier
         r = fetch(env, prefix, str(d), workers=32)
         if (r["manifest"] or {}).get("workload") != "w2":
             raise RuntimeError("%s is not a W2 dataset (manifest workload %r)" % (prefix, r["manifest"].get("workload")))
-        pools = d / "pools.json"
+        pools = pools_fetch(env, prefix, d)
+        if not pools or not Path(pools).exists():
+            raise RuntimeError("W2 dataset %s has no pools.json under its prefix: the W2 queries take their literals "
+                               "from it" % prefix)
+        wl = (json.loads(Path(pools).read_text()) or {}).get("workload")
+        if wl not in (None, "w2"):
+            raise RuntimeError("pools file %s of %s is of workload %r, not w2" % (pools, prefix, wl))
         env.setdefault("datasets_w2", {})[tier] = {"manifest": str(d / "manifest.json"), "root": str(d),
-                                                    "pools": str(pools) if pools.exists() else None, "s3": prefix,
-                                                    "files": r["files"]}
+                                                    "pools": str(pools), "s3": prefix, "files": r["files"]}
 
 
 def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True, w2_tiers: dict | None = None) -> dict:
