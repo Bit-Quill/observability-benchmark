@@ -2,8 +2,9 @@
 """W2 schemas (the second workload, generator/obgen/w2.py) on both systems, with the same index presence.
 
   ClickHouse  schemas/clickhouse/w2/w2_logs.sql: `w2_logs_local` (MergeTree ORDER BY timestamp) on every node and a
-              Distributed table `w2_logs` over them, sharded on SHARD_KEY. Indexes: bloom_filter(0.01) GRANULARITY 1
-              on trace_id, span_id and pod; a text index (splitByNonAlpha) on lower(message); none on container.
+              Distributed table `w2_logs` over them, sharded on SHARD_KEY. Indexes: a text index (array tokenizer:
+              the whole value is one token, D-364) on trace_id, span_id and pod; a text index (splitByNonAlpha) on
+              lower(message); none on container. Every OS-indexed column has an inverted index on both systems.
   OS-OPT      schemas/opensearch/w2/obench-w2-index.json: the current logs index's settings (shards, replicas,
               codec, composite Parquet + Lucene format) without its sort, plus the file's settings (sort by the
               timestamp alone, the analyzer) and mappings. Indexed: trace_id, span_id, pod (keyword) and message
