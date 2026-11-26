@@ -50,16 +50,39 @@ ROWS = (
     ("TraceFlags", "no index", "flags", "long (columnar)", "same"),
 )
 
+# D-367: the rows that differ on the ch-exact layout in one index (schemas/opensearch/chexact/
+# obench-logs-chexact-index.json); every other row is the same as ROWS
+SINGLE_ROWS = {
+    "Timestamp": ("Timestamp", "PARTITION BY toDate(Timestamp); ORDER BY key 1 toStartOfFiveMinutes(Timestamp), key 3 "
+                  "Timestamp", "@timestamp", "one index, no per-day split; index sort key 1 @timestamp; date fields "
+                  "columnar", "differs: one index sorted by the time itself, where ClickHouse has one partition per day "
+                  "ordered by the 5-minute bucket first"),
+    "ServiceName": ("ServiceName", "ORDER BY key 2; no skip index", "service_name",
+                    "index sort key 2 (after the nanosecond time, so it orders only rows of the same time); keyword, "
+                    "index: false", "differs: rows are not grouped by service inside a time bucket"),
+    "SeverityText, SeverityNumber": ("SeverityText, SeverityNumber", "no index", "severity.text, severity.number",
+                                     "keyword, indexed (OpenSearch's default for a keyword); integer (columnar)",
+                                     "differs: severity.text is indexed on OpenSearch only"),
+}
 
-def html(concise: bool = False) -> str:
-    rows = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
-             escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in ROWS]
+
+def rows(layout: str = "daily") -> tuple:
+    if layout != "ch-exact":
+        return ROWS
+    return tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+
+
+def html(concise: bool = False, layout: str = "daily") -> str:
+    rows_ = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
+              escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in rows(layout)]
+    what = ("the ch-exact mapping in one logs index (D-367)" if layout == "ch-exact"
+            else "the daily layout's ch-exact mapping")
     note = ('<p class="note"><b>What each system indexes (D-313).</b> ClickHouse: the ClickStack logs table '
-            '(otel_logs_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: the daily layout\'s '
-            'ch-exact mapping. Rows marked differs are where the two do not index the same thing.</p>')
+            '(otel_logs_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: %s. Rows marked differs '
+            'are where the two do not index the same thing.</p>' % what)
     return note + '<div style="overflow-x:auto">%s</div>' % table(
         ["ClickHouse column", "ClickHouse indexing", "OpenSearch field", "OpenSearch (ch-exact) indexing", "same?"],
-        rows)
+        rows_)
 
 
 # D-320: ClickHouse's otel_traces table (SHOW CREATE TABLE otel_traces_local, the same as

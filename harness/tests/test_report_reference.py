@@ -43,6 +43,9 @@ notes and new text-change notes (full and concise) and the D-346 entry; campaign
 Nothing else differs.
 D-366 rebuilt the two campaign-report.json: they gain `summary` (each run's A/A drift and per-query comparison, the
 example requests, for the one-page summary). Nothing else differs.
+D-367 rebuilt the four index.html and campaign-report.json references: the two ch-exact single-index schema files
+("17 files", their rows and the `build_tree_schema_files` keys) and the D-367 entry with the D-347 entry it links;
+concise.html is unchanged. Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
