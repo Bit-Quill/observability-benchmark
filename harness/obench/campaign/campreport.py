@@ -703,6 +703,58 @@ def step(eng, rp) -> None:
         eng.event(None, "report_failed", "merged report %s failed in step %s: %s" % (
             rp["dir"], rp.get("step"), rp.get("error")), "alert")
     eng.save(upload=True)
+    build_summary(eng)                 # D-364: once no merged report of the campaign is building or due
+
+
+SUMMARY_SUFFIX = "-summary"
+
+
+def build_summary(eng) -> dict | None:
+    """D-364: the campaign's one-page summary (obench.report.summary) over its built merged reports, once no report
+    group is building or due: <home>/www/reports/<campaign>-summary/ (summary.html, summary.json), replaced in one
+    rename, where the publisher reads it. State `campaign_summary` {state: ready|failed, started, ended, inputs,
+    dir, error}; events summary_ready and summary_failed. A failure is written to the engine log and the state and
+    never stops or fails the campaign (nothing is raised)."""
+    try:
+        gs = groups(eng)
+        if any(get_rp(eng, g).get("state") == "building" or due(eng, g) for g in gs):
+            return None
+        www = eng.home / "www" / "reports"
+        dirs = [get_rp(eng, g).get("dir") for g in gs if get_rp(eng, g).get("state") == "ready"]
+        dirs = [d for d in dirs if d and (www / d / "campaign-report.json").is_file()]
+        if not dirs:
+            return None
+    except Exception as e:  # noqa: BLE001  the summary never touches the campaign
+        eng.log("summary: not started: %s: %s" % (type(e).__name__, e))
+        return None
+    name = eng.spec.name + SUMMARY_SUFFIX
+    rec = {"state": "building", "started": _iso(), "ended": None, "inputs": dirs, "dir": name, "error": None}
+    try:
+        from ..report import summary
+        work = eng.home / "campaign-report" / name
+        if work.exists():
+            shutil.rmtree(work)
+        lines = []
+        rc = summary.write([str(www / d) for d in dirs], str(work), log=lines.append)
+        for ln in lines[-20:]:
+            eng.log("summary: %s" % ln)
+        if rc != 0:
+            raise RuntimeError("its independent check found differences (rc %d); nothing installed" % rc)
+        install(str(work), str(www), name)
+        rec.update(state="ready", ended=_iso())
+        eng.event(None, "summary_ready", "campaign summary ready: www/reports/%s/summary.html (%d merged report(s))"
+                  % (name, len(dirs)))
+    except Exception as e:  # noqa: BLE001  logged and recorded; the campaign carries on
+        rec.update(state="failed", ended=_iso(), error="%s: %s" % (type(e).__name__, str(e)[:500]))
+        eng.log("summary: FAILED %s" % rec["error"])
+        eng.event(None, "summary_failed", "campaign summary not built (the campaign is not affected): %s"
+                  % rec["error"], "warn")
+    eng.state["campaign_summary"] = rec
+    try:
+        eng.save(upload=True)
+    except Exception as e:  # noqa: BLE001
+        eng.log("summary: state not saved: %s" % e)
+    return rec
 
 
 ENGINE_FRESH_S = 600      # an engine saves its state every poll; older than this, no engine is running

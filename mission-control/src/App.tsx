@@ -14,7 +14,7 @@ import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
 import { CompareView } from "./views/Compare";
-import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts } from "./campaigns";
+import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, summariesOf, summaryHref } from "./campaigns";
 
 applyDensity(Density.Compact);
 
@@ -54,9 +54,23 @@ function Reports({ c }: { c: Doc }) {
     <span className="reps" title={title}>
       <span className="k">reports</span>
       <a className="main" href={m.html} {...ext}>Full report</a>
+      {summaryHref(c.summary) && <a href={summaryHref(c.summary)!} {...ext} title={`one-page summary of the campaign's merged reports, built ${utc(c.summary.built)}`}>Summary</a>}
       {m.concise && <a href={m.concise} {...ext}>Concise</a>}
       {((m.rounds || []) as string[]).map((r) => <a key={r} href={r} {...ext}>Round {roundLabel(r)}</a>)}
       <span className="k opt">{m.dir}</span>
+    </span>
+  );
+}
+
+// D-364: the summaries of several campaigns (built on the controller with `obench report --summary ... --publish`).
+function Summaries({ index }: { index: Doc | null }) {
+  const list = summariesOf(index?.campaigns || []);
+  if (!list.length) return null;
+  const ext = { target: "_blank", rel: "noreferrer" };
+  return (
+    <span className="reps" title="one-page summaries of several campaigns">
+      <span className="k">Summaries</span>
+      {list.map((s) => <a key={s.name} href={summaryHref(s)!} {...ext} title={`${s.title || s.name}: ${(s.campaigns || []).join(", ")}; built ${utc(s.built)}`}>{s.name}</a>)}
     </span>
   );
 }
@@ -86,6 +100,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       {row?.stale && row.status !== "ended" && <span className="warn" title="its publisher has not written the campaign list for 15 minutes">no update since {van(row.generated)}</span>}
       {running && <span><span className="k">quick</span><b>{running}</b></span>}
       <Reports c={c} />
+      <Summaries index={index} />
       {/* the report links come second so they never wrap out of sight; the strip wraps instead of clipping */}
       <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
         {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}

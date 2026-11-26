@@ -1399,6 +1399,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
            "validation_notes": {q: [{"outcome": o, "text": t} for o, t in rows] for q, rows in ev_notes.items()}}
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
+    from . import summary as summary_mod          # D-364: what the one-page summary needs beyond the report
+    doc["summary"] = summary_mod.block(runs, evr)
     # D-233: every failed warm-up execution of the rounds' TC-SER-01 units (recorded, not scored); [] when none failed
     doc["warmup_failures"] = [dict(e, run=r.get("run_id"), query=q) for r in runs
                               for q in sorted(r.get("warmup_failures") or {}, key=_qkey)
