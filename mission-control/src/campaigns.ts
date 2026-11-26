@@ -77,3 +77,26 @@ export function unitOnSide(unit: string, side: string): boolean {
 export function systemLabel(s: string): string {
   return s === "os" ? "OpenSearch" : s === "cs" ? "ClickHouse (ClickStack)" : "ClickHouse";
 }
+
+// D-366: the one-page summaries. A campaign's own summary (campaign document `summary`, reports/<id>/summary.html)
+// and the summaries of several campaigns (`summaries` on each campaign row of the list, reports/<id>/summary-<name>.html,
+// the same page published under every campaign it covers). Only a path of that form is linked.
+const SUMMARY_HREF = /^reports\/[a-z0-9][a-z0-9-]{0,39}\/summary(-[a-z0-9][a-z0-9-]{0,39})?\.html$/;
+
+export function summaryHref(x: Row | null | undefined): string | null {
+  const h = x?.html;
+  return typeof h === "string" && SUMMARY_HREF.test(h) ? h : null;
+}
+
+// The Summaries list: every multi-campaign summary the campaign rows name, once per name (the copy of the first row
+// that lists it), newest build first.
+export function summariesOf(rows: Row[]): Row[] {
+  const seen = new Map<string, Row>();
+  for (const r of rows || []) {
+    for (const s of r.summaries || []) {
+      if (!s?.name || seen.has(s.name) || !summaryHref(s)) continue;
+      seen.set(s.name, s);
+    }
+  }
+  return [...seen.values()].sort((a, b) => String(b.built || "").localeCompare(String(a.built || "")));
+}
