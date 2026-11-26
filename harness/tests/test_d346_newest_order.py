@@ -110,3 +110,31 @@ def test_the_merged_report_records_the_revisions_it_covers():
     src = (ROOT / "harness" / "obench" / "report" / "campaign.py").read_text()
     assert re.search(r'doc\["ch_text_decisions"\] = list\(CH_TEXT_DECISIONS\)', src)
     assert copy.deepcopy(C.CH_FORM_LABEL)["D-346"]["current"] == "the D-346 text (the sort key's order)"
+
+
+def test_on_the_daily_layout_both_clickhouse_forms_pass_the_text_check_beside_the_d303_ppl_texts():
+    """D-315 reconciled: a daily run's PPL texts are compared in the layout's form (D-303 sort), its ClickHouse texts
+    as on the single layout; the current (D-346) and the earlier ClickHouse form are both accepted on either layout,
+    and the earlier one is the run's own form (not pooled)."""
+    from obench.backends import fake
+    from test_d315_textcheck_layout import ENV as DAILY, _validation
+    cat = catalog.load()
+    for env, lay in ((dict(fake.fake_env(), **DAILY), "daily"), (fake.fake_env(), "single")):
+        v = _validation(cat, env)
+        assert textcheck.changed(cat, v, lay) == {}, lay
+        cur = {e["qid"]: e for e in v["entries"] if e["qid"] in ALL}
+        assert set(cur) == set(ALL)
+        for q, e in cur.items():
+            assert TUPLE in e["texts"]["ch"] and textcheck.entry_forms(e) >= {"ch:current"}, (lay, q)
+            if lay == "daily":
+                assert "ts_bucket_5m" in e["texts"]["os"], q          # D-303's sort, beside D-346's order
+        old = copy.deepcopy(v)
+        for e in old["entries"]:
+            if e["qid"] in ALL:
+                e["texts"]["ch"] = _old(e["texts"]["ch"], e["qid"])
+                assert textcheck.ch_form(e["qid"], e["texts"]["ch"]) == "D-346", (lay, e["qid"])
+        assert textcheck.changed(cat, old, lay) == {}, lay
+        bad = copy.deepcopy(v)
+        e = next(x for x in bad["entries"] if x["qid"] == "Q6")
+        e["texts"]["ch"] = e["texts"]["ch"].replace(TUPLE + " DESC LIMIT", "ORDER BY ServiceName DESC LIMIT")
+        assert "Q6" in textcheck.changed(cat, bad, lay), lay
