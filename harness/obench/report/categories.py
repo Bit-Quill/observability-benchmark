@@ -63,10 +63,28 @@ def ordered(ks) -> list:
     return sorted(ks, key=lambda k: (order.index(k) if k in order else len(order), str(k)))
 
 
+_W2 = {}
+
+
+def _w2_cat():
+    """The W2 catalog (D-307), loaded once, or None (an archived tree without it)."""
+    if "cat" not in _W2:
+        try:
+            _W2["cat"] = catalog.load_for("w2")
+        except Exception:  # noqa: BLE001  as _cat
+            _W2["cat"] = None
+    return _W2["cat"]
+
+
 def unscored(qid: str) -> str:
-    """D-180: why a catalog query is not scored (catalog `scored: false`), or "" (a scored or unknown query)."""
+    """D-180: why a catalog query is not scored (catalog `scored: false`), or "" (a scored or unknown query). D-365: an
+    id the W1 catalog does not know is looked up in the W2 catalog, so the W2 companions W01R-W19R stay out of a merged
+    W2 headline."""
     c = _cat()
-    return c.unscored(qid) if c else ""
+    if c is not None and qid in c.queries:
+        return c.unscored(qid)
+    w = _w2_cat()
+    return w.unscored(qid) if w is not None else ""
 
 
 def scored_only(ids) -> list:

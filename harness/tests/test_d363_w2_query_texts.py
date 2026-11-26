@@ -32,7 +32,7 @@ def test_sent_texts_take_the_first_stored_set():
 def test_workload_appendix_records():
     wa = X.workload_appendix({"tests": {"TC-SER-01": {}}, "queries": {"Q1": {}}}, "w2", X.sent_texts(_rounds()))
     cat = catalog.load_for("w2")
-    assert list(wa["queries"]) == cat.ids() and len(wa["queries"]) == 19 and wa["tests"] == {"TC-SER-01": {}}
+    assert list(wa["queries"]) == cat.ids() and len(wa["queries"]) == 38 and wa["tests"] == {"TC-SER-01": {}}
     r = wa["queries"]["W01"]
     assert r["workload"] == "w2" and r["title"] == cat.queries["W01"].title and r["level"] == 1
     assert r["template"]["ppl"] == cat.queries["W01"].text("os", "ppl")

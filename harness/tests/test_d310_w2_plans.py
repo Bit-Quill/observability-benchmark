@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-310: the W2 plans (plans/w2-{XS,S,M}.yaml): their tests and targets, and the S plan end to end on the fake
 backend through the conductor (load, row check, storage, answer checks, serial tests) with the merged report's own
-W2 headline in both views."""
+W2 headline in both views. D-365: `queries: all` runs the unscored companions W01R-W19R as well; TC-AA-01 (set aa19)
+and the headline keep the 19 scored queries."""
 import json
 import os
 
@@ -27,8 +28,10 @@ def test_the_plans(tier):
     ing, sto = p.test("TC-ING-01"), p.test("TC-STO-01")
     assert ing.params["targets"] == {"os": ["w2"], "cs": ["w2"]} and ing.params["scored_targets"] == ["w2"]
     assert sto.params["targets"] == {"os": ["w2"], "cs": ["w2"]}
-    for tid in ("TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-AA-01"):
-        assert p.test(tid).queries == ["W%02d" % i for i in range(1, 20)], tid
+    scored = ["W%02d" % i for i in range(1, 20)]
+    for tid in ("TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04"):
+        assert p.test(tid).queries == scored + [q + "R" for q in scored], tid
+    assert p.test("TC-AA-01").queries == scored
     assert p.test("TC-SER-04").systems == ["cs"]
     assert "G-15" not in p.test("COMPAT").params["gates"]
 
@@ -65,7 +68,9 @@ def test_the_s_plan_runs_end_to_end(run):
         sto = json.loads(sorted(rd.glob("r1-TC-STO-01-%s/a*/result.json" % s))[-1].read_text())
         assert "w2" in json.dumps(sto)
     rep = json.loads((rd / "report" / "report.json").read_text())
-    assert rep["overall"]["n"] == 19 and sorted(rep["per_query"]) == ["W%02d" % i for i in range(1, 20)]
+    scored = ["W%02d" % i for i in range(1, 20)]
+    assert rep["overall"]["n"] == 19 and sorted(rep["per_query"]) == sorted(scored + [q + "R" for q in scored])
+    assert ">unscored</span>" in (rd / "report" / "index.html").read_text()   # D-365: W01R-W19R, never scored
 
 
 def test_the_merged_report_has_its_own_w2_headline_in_both_views(run, tmp_path):
@@ -75,7 +80,9 @@ def test_the_merged_report_has_its_own_w2_headline_in_both_views(run, tmp_path):
     doc = json.loads((tmp_path / "m" / "campaign-report.json").read_text())
     assert doc["workload"] == {"id": "w2", "note": W2_NOTE}
     assert doc["catalog"]["titles"]["W01"].startswith("Rows with one trace id")
-    assert sorted(doc["merged"]["queries"]) == ["W%02d" % i for i in range(1, 20)]
+    scored = ["W%02d" % i for i in range(1, 20)]
+    assert sorted(doc["merged"]["queries"]) == sorted(scored + [q + "R" for q in scored])   # D-365: listed as well
+    assert doc["merged"]["common"]["ids"] == scored and doc["merged"]["overall"]["n"] == 19   # the headline
     from html import escape
     for f in ("index.html", "concise.html"):
         h = (tmp_path / "m" / f).read_text()
