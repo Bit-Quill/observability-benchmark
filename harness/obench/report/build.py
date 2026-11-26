@@ -1249,7 +1249,9 @@ class Report:
             "panels": set(re.findall(r'<section class="qp" id="t-([^"]+)"', panels)),
             "qpanels": set(re.findall(r'<section class="qp" id="q-([^"]+)"', panels)),
             "ran_texts": explain.ran_texts(getattr(self, "ev", None)),                          # D-250
-            "ran_ch_texts": explain.ran_ch_texts(getattr(self, "ev", None))}, round_report=True)    # D-293
+            "ran_ch_texts": explain.ran_ch_texts(getattr(self, "ev", None)),                    # D-293
+            "workload": getattr(self.m, "workload", None),                                        # D-363
+            "sent_texts": explain.sent_texts(getattr(self, "ev", None))}, round_report=True)
         sections = list(self.sections)
         body = ex.linkify("".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in sections))
         panels = ex.linkify(panels)
