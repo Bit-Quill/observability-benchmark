@@ -75,13 +75,23 @@ schema, query text, data or vocabulary with that benchmark.
   `manifest.json` (SHA-256, rows, row-id range and first/last time per file; checksums over the row ids and the
   message bytes; the shape counts) and `pools.json` (the literal lists of the W2 queries, each element with its row
   count where the generator knows it).
-* Message text: request lines, connection, cache, job, retry, failure, probe, GC, config and router lines with level
-  words and identifiers; common tokens (`request`, `id`, `ms`, ...) and rare planted tokens (`zq` + 6 base-36
-  characters, one per million rows, about 20 rows each); 1% of the lines hold non-ASCII text (a micro sign, an arrow,
-  Japanese words), so the tokenizer check covers non-ASCII bytes.
-* No real account ids, host names, internal addresses or instance ids: hosts are under `.k8s.example`, pod and client IPs in
-  the RFC 5737 documentation ranges. `obgen w2-check` fails on a twelve-digit number, an
-  instance id, a cloud host name, an ARN or any IPv4 address outside those ranges in any string column or pool.
+* Traffic (D-348): rows come in bursts of 256; every trace lives inside one burst, so its lines are close in time and
+  interleaved with other traces. 12% of the rows are background lines (probes, GC, metrics scrapes, pool stats, config
+  reloads, job runs) with no trace, span or request id. The other rows belong to traces of skewed size (mean about 8
+  lines, up to 128) that enter by an edge app and visit further services; each visit (hop) is one pod with its own
+  span id and request id, shared by its lines (about 3), and its first line is the hop's access line (written by the
+  pod's mesh proxy where the app has one). Request-scoped lines print the trace, span and request ids as whole tokens.
+* Skew: apps (32, each in one of 16 namespaces), pods inside an app, users, their home clients and the client libraries
+  (TLS fingerprint and user agent) follow power laws; the container is the app's main container, its mesh proxy or
+  its metrics agent; region, zone and cluster follow the node; a session is one 30-minute visit of a user.
+* Message text: our own line shapes of varied length (mean about 1.07 KB): proxy and server access lines, structured
+  JSON app lines with request payloads, handler, SQL debug and outbound-call lines, rejected and failed requests, and
+  background lines; 75% of failed requests and every failed job carry a multi-line stack trace (joined with newlines,
+  capped at 16 KB); 1% of the lines hold non-ASCII text, so the tokenizer check covers non-ASCII bytes.
+* No real account ids, host names, internal addresses or instance ids: hosts are under `.k8s.example`; nodes are in
+  the RFC 5737 range 192.0.2.0/24, pods and clients in the RFC 2544 benchmarking block 198.18/15 (D-349).
+  `obgen w2-check` fails on a twelve-digit number, an instance id, a cloud host name, an ARN or any IPv4 address
+  outside those ranges in any string column or pool, and on an empty pool element.
 
 ```
 python -m obgen.cli w2-generate --out OUT --tier S --seed 42 --workers 16

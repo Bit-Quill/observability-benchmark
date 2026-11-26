@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # W2 query catalog (the second workload, D-307): 19 queries over the W2 table (generator/obgen/w2.py, schemas D-306):
-#   W01-W08  indexed counts: one trace id, one span id, a rare message token, a common token, a container and a trace
-#            id, a container and a rare token, a common AND a rare token, one pod
+#   W01-W08  indexed counts: one trace id, one span id, a request id (a rare message token), a common token, a container and a trace
+#            id, a container and a request id, a common AND a rare token, one pod
 #   W09-W11  aggregations over the whole range: rows per hour, the top 10 namespaces, rows per hour with a token
 #   W12-W19  the newest 100 whole rows for each predicate of W01-W08
 # The query shapes follow the public description of a one-billion-log container-logs benchmark; the texts, ids,
@@ -69,12 +69,12 @@ queries:
   equivalence:
     rule: exact
 - id: W03
-  title: Rows with a rare message token, whole range
+  title: Rows with a request id (a rare message token), whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a rare message token over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a request id (a rare message token) over the whole data range (an index lookup on both systems).
   window: all
   selectivity: point
   params:
@@ -130,12 +130,12 @@ queries:
   equivalence:
     rule: exact
 - id: W06
-  title: Rows with a container and a rare token, whole range
+  title: Rows with a container and a request id, whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a container and a rare token over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a container and a request id over the whole data range (an index lookup on both systems).
   window: all
   selectivity: point
   params:
@@ -150,12 +150,12 @@ queries:
   equivalence:
     rule: exact
 - id: W07
-  title: Rows with a common and a rare token, whole range
+  title: Rows with a common token and a request id, whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a common and a rare token over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a common token and a request id over the whole data range (an index lookup on both systems).
   window: all
   selectivity: point
   params:
@@ -308,12 +308,12 @@ queries:
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
 - id: W14
-  title: Newest 100 rows with a rare message token, whole range
+  title: Newest 100 rows with a request id (a rare message token), whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a rare message token (all 27 columns, newest first).
+  intent: Fetch the 100 newest whole rows that match a request id (a rare message token) (all 27 columns, newest first).
   window: all
   selectivity: point
   params:
@@ -378,12 +378,12 @@ queries:
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
 - id: W17
-  title: Newest 100 rows with a container and a rare token, whole range
+  title: Newest 100 rows with a container and a request id, whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a container and a rare token (all 27 columns, newest first).
+  intent: Fetch the 100 newest whole rows that match a container and a request id (all 27 columns, newest first).
   window: all
   selectivity: point
   params:
@@ -401,12 +401,12 @@ queries:
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
 - id: W18
-  title: Newest 100 rows with a common and a rare token, whole range
+  title: Newest 100 rows with a common token and a request id, whole range
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a common and a rare token (all 27 columns, newest first).
+  intent: Fetch the 100 newest whole rows that match a common token and a request id (all 27 columns, newest first).
   window: all
   selectivity: point
   params:

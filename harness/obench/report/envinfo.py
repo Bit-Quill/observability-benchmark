@@ -240,7 +240,7 @@ def summarize(man, chk, sha=None) -> dict:
                            "end": (man.get("window") or {}).get("end"), "days": t.get("days")},
                 "rows": man.get("rows") or {}, "parquet": by,
                 "shape": {k: sh.get(k) for k in ("apps", "namespaces", "pods", "nodes", "clients", "users",
-                                                 "rare_tokens", "trace_rows")}}
+                                                 "traces", "trace_rows")}}
     return {"tier": t.get("name"), "seed": man.get("seed"), "generator": man.get("generator"),
             "generator_version": man.get("version"), "manifest_sha256": sha,
             "window": {"start_ns": (man.get("window") or {}).get("start_ns"), "end": (man.get("window") or {}).get("end"),

@@ -51,11 +51,19 @@ def fetch_text(ch_text: str, cols: list, rows: list) -> str | None:
         ids = sorted({int(rules.norm(r[cols.index("row_id")])) for r in rows})
         return "SELECT * FROM (%s) WHERE row_id IN (%s)" % (inner, ", ".join(map(str, ids)))
     if kc == ["timestamp", "request_id"]:            # D-308: a W2 row fetch; ids are checked before they are quoted
-        ids = sorted({str(r[cols.index("request_id")]) for r in rows})
+        ids = sorted({str(r[cols.index("request_id")]) for r in rows} - {""})
         bad = [x for x in ids if not REQUEST_ID.fullmatch(x)]
         if bad:
             raise ValueError("request id %r is not a hex id" % bad[0][:40])
-        return "SELECT * FROM (%s) WHERE request_id IN (%s)" % (inner, ", ".join("'%s'" % x for x in ids))
+        # D-350: a background line has no request id; it is fetched by its time among the rows without one. The
+        # reading's ms is rounded (rules.norm) and ClickHouse's toUnixTimestamp64Milli truncates, so the ms on either
+        # side are fetched too; a fetched row no returned row has is never compared
+        ms = sorted({int(rules.norm(r[cols.index("timestamp")])) + d for r in rows
+                     if str(r[cols.index("request_id")]) == "" for d in (-1, 0, 1)})
+        conds = ["request_id IN (%s)" % ", ".join("'%s'" % x for x in ids)] if ids else []
+        if ms:
+            conds.append("(request_id = '' AND toUnixTimestamp64Milli(timestamp) IN (%s))" % ", ".join(map(str, ms)))
+        return "SELECT * FROM (%s) WHERE %s" % (inner, " OR ".join(conds))
     ms = sorted({int(rules.norm(r[cols.index("@timestamp")])) for r in rows})
     return "SELECT * FROM (%s) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (%s)" % (inner, ", ".join(map(str, ms)))
 
