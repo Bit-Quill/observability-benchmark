@@ -346,6 +346,26 @@ def merge_failures_html(doc: dict) -> str:
                 FULL, mergefail.ANCHOR, table(mergefail.HEAD, rws)))
 
 
+def mapping_accepted_html(units: list) -> str:
+    """D-357: the mapping differences G-22 accepted, per load unit (the full report's gates section has the same
+    lines); "" when none."""
+    mu = [u for u in units if u.get("mapping_accepted")]
+    if not mu:
+        return ""
+    from .campaign_tests import NAME as TNAME, fx_anchor
+    out = ['<h3 id="mapping-accepted">Mapping differences accepted (G-22)</h3><p class="mut sm">An index of the '
+           'composite data format sets <code>store: true</code> on every text field by itself; G-22 accepts that one '
+           'difference from the schema file and fails every other (D-357). The <a href="%s#mapping-accepted">full '
+           'report</a> has the same lines next to the gates.</p>' % FULL]
+    for u in sorted(mu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        out.append('<p><b>Round %s, <a href="%s#ma-%s">%s</a>, %s</b>: G-22 %s</p><ul>%s</ul>' % (
+            u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+            TNAME.get(u.get("system"), u.get("system")),
+            "fail" if "G-22" in (u.get("gates_failed") or []) else "pass",
+            "".join("<li>%s</li>" % escape(str(x)) for x in u["mapping_accepted"])))
+    return "".join(out)
+
+
 def test_rows(doc: dict, wa: dict, qs: list) -> list:
     tests = (doc.get("tests") or {}).get("tests_ran") or []
     units, rounds = _units(doc), _round_numbers(doc)
@@ -1102,7 +1122,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
-             + storage_errors_html(doc) + window_errors_html(doc)),
+             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs))]
     from .logslayout import html as layout_html
     lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)
