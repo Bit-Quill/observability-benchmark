@@ -98,6 +98,7 @@ def dist_ddl(db: str, signal: str, cluster: str) -> str:
 # How ClickHouse writes a statement back (SHOW CREATE TABLE) differs from the source in form only; each rule maps the
 # source form to the server's form. Both texts go through the same rules, then are compared clause by clause.
 NORMALIZE = [
+    ("a plain name written in backquotes (D-355)", r"`([A-Za-z_][A-Za-z0-9_]*)`", r"\1"),
     ("IF NOT EXISTS dropped", r"CREATE TABLE IF NOT EXISTS", "CREATE TABLE"),
     ("Delta codec written with its byte width (8 for the 8-byte DateTime64)", r"\bDelta\s*(?=[,)])", "Delta(8)"),
     ("x::T written as CAST(x, 'T')", r"(\w+)::(Array\(Tuple\(String, String\)\))", r"CAST(\1, '\2')"),

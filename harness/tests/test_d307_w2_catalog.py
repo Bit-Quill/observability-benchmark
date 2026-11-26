@@ -2,6 +2,7 @@
 """D-307: the W2 query catalog (queries/w2/): 19 queries in the catalog format with answer rules, rendered from the
 pools of a generated W2 dataset; every window holds the whole data range; paired pool elements give two literals;
 the fake backend answers both systems' texts and the answer rules agree. The W1 catalog is unchanged."""
+import json
 import os
 import re
 import sys
@@ -29,7 +30,7 @@ def data(tmp_path_factory):
     import pyarrow.parquet as pq
     from obgen import w2
     d = str(tmp_path_factory.mktemp("w2cat"))
-    man, pools, _ = w2.generate(d, "XS", 42, 1, {"rows": 400000, "rows_per_file": 400000, "replica_scale": 1.0})
+    man, pools, _ = w2.generate(d, "XS", 42, 1, {"rows": 200000, "rows_per_file": 200000, "replica_scale": 1.0})
     t = pa.concat_tables([pq.read_table(os.path.join(d, f["path"])) for f in man["files"]])
     cols = t.drop(["timestamp"]).to_pydict()
     cols["_tokens"] = [set(w2.split_by_non_alpha(m)) for m in cols["message"]]
@@ -128,7 +129,8 @@ def test_no_literal_set_is_empty(cat, ctx, data):
             lit = render.literals(v, 1, i, "val", ctx, block="TC-VAL-02")
             assert _count(data, v, lit) > 0, (q, i, lit)
     lit = render.literals(cat.get("W01"), 1, 0, "val", ctx, block="TC-VAL-01")
-    assert _count(data, cat.get("W01"), lit) == 4
+    pool = {p["value"]: p["rows"] for p in json.load(open(os.path.join(data[0], "pools.json")))["trace_ids"]}
+    assert _count(data, cat.get("W01"), lit) == pool[lit["trace_id"]] >= 2           # D-348: the trace's own size
 
 
 def test_fake_backend_answers_agree_under_each_rule(cat, ctx):

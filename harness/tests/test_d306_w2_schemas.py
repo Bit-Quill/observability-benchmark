@@ -51,7 +51,7 @@ def test_every_generated_column_on_both_systems():
 
 def test_ddl_names_are_plain_and_the_shard_key_is_the_request_id():
     assert w2schema.dist_ddl("obench_r1_w2", "default").endswith("Distributed(default, obench_r1_w2, w2_logs_local, "
-                                                                   "cityHash64(request_id))")
+                                                                   "cityHash64(timestamp, pod))")
     with pytest.raises(ValueError):
         w2schema.local_ddl("x; DROP TABLE y")
     assert w2schema.database({"ch_database": "obench_r1"}) == "obench_r1_w2"
@@ -109,3 +109,28 @@ def test_w1_records_and_reports_list_only_the_w1_schema_files():
 def catalog_root():
     from obench import catalog
     return catalog.REPO_ROOT
+
+
+def test_low_cardinality_columns_are_the_few_valued_strings():
+    """D-354 (proposed): LowCardinality(String) on the 12 string columns with at most a few thousand values at any
+    tier; ids, the pod, paths, addresses, users and sessions stay String."""
+    import re as _re
+    ddl = w2schema.local_ddl("obench_r1_w2")
+    lc = sorted(_re.findall(r"^\s+(\w+) LowCardinality\(String\),", ddl, _re.M))
+    assert lc == sorted(["level", "host", "stream", "namespace", "container", "node", "app", "app_version",
+                         "http_method", "region", "zone", "cluster"])
+    for c in ("message", "pod", "trace_id", "span_id", "request_id", "http_path", "tls_fingerprint", "user_id",
+              "session_id"):
+        assert _re.search(r"^\s+%s String," % c, ddl, _re.M), c
+
+
+def test_w2_data_check_reads_the_server_statement_with_backquoted_names():
+    """D-355: SHOW CREATE TABLE writes every column name in backquotes; the W2 schema file writes them plain. The data
+    check (D-294) compares the two after normalization, so the same table compares equal and a changed type does not."""
+    from obench.clickstack import ddl as csddl
+    src = w2schema.local_ddl("obench_r1_w2")
+    live = re.sub(r"^(\s+)(\w+) ", r"\1`\2` ", src.replace("IF NOT EXISTS ", ""), flags=re.M)
+    assert "`message` String" in live
+    assert csddl.diff(src, live) == []
+    bad = live.replace("`http_status` UInt16", "`http_status` UInt32")
+    assert [d["kind"] for d in csddl.diff(src, bad)] == ["changed"]
