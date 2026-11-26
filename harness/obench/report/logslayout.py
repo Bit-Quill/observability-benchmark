@@ -73,6 +73,19 @@ def run_record(run_path: str) -> dict | None:
             out["objects"] = oslayout.object_names(out["name"], legacy=True)
         out["day_indices"], out["write_index"] = days, write
         out["loaded_here"] = bool(live)
+    elif lay == "ch-exact" and out["name"]:            # D-367: one index with the ch-exact mapping
+        out["objects"] = {"index": out["name"], "pipeline": oslayout.chexact_pipeline_name(out["name"])}
+        out["fairness"] = " ".join((oslayout.CHX_FAIRNESS, oslayout.CHX_PIPELINE_TEXT, oslayout.CHX_SEARCH_TEXT,
+                                    oslayout.CHX_HELPERS_TEXT))
+        a = _unit(run_path, "TC-ING-01-os")
+        live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
+        d = (live.get("indices") or {}).get(out["name"])
+        if d:
+            srt = ((d.get("settings") or {}).get("sort") or {})
+            out["index"] = {"index": out["name"], "docs": d.get("docs"), "store_bytes": d.get("store_bytes"),
+                            "primaries": d.get("primaries"), "sort": ", ".join(
+                                "%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or []))}
+        out["loaded_here"] = bool(live)
     out["ser"], out["catalog_form"] = _ser(run_path)
     return out
 
@@ -199,6 +212,29 @@ def html(recs: dict, concise: bool = False) -> str:
         if r.get("spans_layout") == "improved":                   # D-320: the spans field table
             from .chexact import spans_html
             head += spans_html(concise)
+        from .chexact import html as field_html
+        if r["layout"] == "ch-exact":                      # D-367
+            n = r.get("objects") or {}
+            out.append(head + '<p class="note">Logs layout: <b>one ch-exact index</b> <code>%s</code> (D-367), '
+                       'created from schemas/opensearch/chexact/obench-logs-chexact-index.json, with the ingest '
+                       'pipeline <code>%s</code> as its default pipeline. %s</p><p class="note"><b>Pre-filter.</b> '
+                       '%s</p>' % (escape(str(n.get("index"))), escape(str(n.get("pipeline"))),
+                                   escape(r.get("fairness") or ""),
+                                   escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
+            ix = r.get("index")
+            if ix:
+                if not concise:
+                    out.append('<p class="note">Read right after the load (os-indices.json); the settled storage '
+                               'is TC-STO-01\'s.</p>')
+                out.append('<div style="overflow-x:auto">%s</div>' % table(
+                    ["index", "docs", "store at the end of the load", "primary shards", "index sort"],
+                    [["<code>%s</code>" % escape(ix["index"]), fmt(ix.get("docs")), _gb(ix.get("store_bytes")),
+                      escape(str(ix.get("primaries"))), escape(ix.get("sort") or "none")]]))
+            elif not r.get("loaded_here"):
+                out.append('<p class="note">No capture of the logs index in this run (os-indices.json is written '
+                           'by the run that loads the logs).</p>')
+            out.append(field_html(concise, "ch-exact"))     # D-313: what each system indexes
+            continue
         if r["layout"] != "daily":
             out.append(head + '<p class="note">Logs layout: <b>single index</b> (one logs index, '
                               'schemas/opensearch/obench-logs-index.json). %s</p>' % escape(r.get("pre_filter_text") or ""))
@@ -230,7 +266,6 @@ def html(recs: dict, concise: bool = False) -> str:
         elif not r.get("loaded_here"):
             out.append('<p class="note">No capture of the day indices in this run (os-indices.json is written by '
                        'the run that loads the logs).</p>')
-        from .chexact import html as field_html
         out.append(field_html(concise))                     # D-313: what each system indexes
         out.append(catalog_form_html(r))
     return "".join(out)

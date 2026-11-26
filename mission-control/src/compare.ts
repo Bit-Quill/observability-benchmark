@@ -93,7 +93,7 @@ export function flavour(doc: Doc): Doc {
 }
 
 export function flavourLabel(f: Doc): string {
-  const lay = f.logs_layout ? `; logs: ${f.logs_layout === "daily" ? "one index per day" : f.logs_layout === "single" ? "single index" : f.logs_layout}` : "";
+  const lay = f.logs_layout ? `; logs: ${f.logs_layout === "daily" ? "one index per day" : f.logs_layout === "single" ? "single index" : f.logs_layout === "ch-exact" ? "one ch-exact index" : f.logs_layout}` : "";
   return `OS ${f.os_version}, ${f.external ? "external domain" : "our domain"}, ${f.dedicated_managers ? "dedicated cluster managers" : "no dedicated cluster managers"}; ${f.region} ${f.az_ids.join("/") || "n/a"}${lay}`;
 }
 
@@ -718,8 +718,8 @@ function buildOf(r: Doc): string | null {
 export function runLabels(runs: Doc[]): [string, string][] {
   const fl = runs.map((r) => r.flavour);
   const att: ((f: Doc) => [string, string])[] = [
-    (f) => [({ daily: "logs one index per day", single: "logs single index" } as Record<string, string>)[f.logs_layout]
-      ?? `logs ${f.logs_layout || "single index"}`, ({ daily: "daily", single: "single" } as Record<string, string>)[f.logs_layout] ?? "single"],   // D-299
+    (f) => [({ daily: "logs one index per day", single: "logs single index", "ch-exact": "logs one ch-exact index" } as Record<string, string>)[f.logs_layout]
+      ?? `logs ${f.logs_layout || "single index"}`, ({ daily: "daily", single: "single", "ch-exact": "ch-exact" } as Record<string, string>)[f.logs_layout] ?? "single"],   // D-299, D-367
     (f) => [f.dedicated_managers ? "dedicated managers" : "no dedicated managers", f.dedicated_managers ? "mgr" : ""],
     (f) => [f.region, f.region],
     (f) => [f.az_ids.join("/") || "n/a", f.az_ids.join("/") || "n/a"],

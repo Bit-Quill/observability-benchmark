@@ -259,8 +259,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-346 the Q2, Q4, Q6, Q27 and Q28 ClickHouse texts (their order), source and text-change notes and the D-346 entry
 # (before it: 27aa8706611a... and ef7f20051a17..., D-319); then the D-346 entry's daily-layout sentence and the D-314
 # and D-315 entries it links (before it: f9b79875f80c... and a7e3089c8fc5...)
-PRE_D179 = {"clean": "30bd20e8a97715388b8624f31039d61ad5afb9ecf73195395bb1a94ecfed9192",   # D-346
-            "invalid-without-records": "942061443f1556d5ad7d4f3cdcd702e73062849eb52b61bfa07d394563769e4e"}
+# D-367 the two ch-exact single-index schema files (their rows, the file count) and the D-367 entry with the D-347
+# entry it links (before it: 30bd20e8a977... and 942061443f15..., D-346)
+PRE_D179 = {"clean": "718d9c045f52a141d7ad30249e3dd7e4726800c852bcf392b98a7073e3622ed1",   # D-367
+            "invalid-without-records": "ba4cb22582962fdb7ed210249a09d2cf3cfec9751620b9f3f1dab5154640e1d9"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

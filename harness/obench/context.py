@@ -27,10 +27,10 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
                "clickhouse_database": "obench_" + tag.replace("-", "_")}
     out["clickstack_database"] = out["clickhouse_database"] + "_cs"
     from . import oslayout
-    lg = oslayout.logs_name(env)
-    if lg:                       # D-299: the daily layout's logs name (an alias over the day indices)
+    lg = oslayout.name_of(env)
+    if lg:                       # D-299, D-367: the daily alias over the day indices, or the ch-exact index
         out["os_logs"] = lg
-        out["os_logs_layout"] = "daily"          # D-303: render gives the logs texts the day indices' sort
+        out["os_logs_layout"] = oslayout.of(env)   # D-303, D-367: render gives the logs texts the layout's form
     from .osspans import spans_name
     sp = spans_name(env)
     if sp:                       # D-320: the Improved spans index's own name (loaded beside the current spans index)
