@@ -922,6 +922,75 @@ def _w2_schema() -> dict:
             "fields": (len(props), "the W2 schema file's fields"), "loaded": None}
 
 
+# D-370: the OS-OPT schema file each W1 layout creates its indices from, relative to schemas/opensearch
+DEFAULT_OS_FILES = {"logs": "obench-logs-index.json", "spans": "obench-spans-index.json"}
+LOGS_LAYOUT_FILES = {"single": "obench-logs-index.json", "daily": "daily/obench-logs-ch-exact-template.json",
+                     "ch-exact": "chexact/obench-logs-chexact-index.json"}
+SPANS_LAYOUT_FILES = {"current": "obench-spans-index.json", "improved": "improved/obench-spans-improved-index.json"}
+
+
+def os_schema_files(run_paths=()) -> dict:
+    """D-370: {signal: schema file} of the OS-OPT logs and spans layouts the report's runs used (their env's
+    `os_logs_layout` and `os_spans_layout`; the first run that names a layout decides). A run that names none, and
+    every run before D-299 and D-320, had the single logs index and the current spans index."""
+    from .. import oslayout, osspans
+    from ..rundir import read_json
+    logs = spans = None
+    for p in run_paths or []:
+        if not p or not os.path.isdir(p):
+            continue
+        env = read_json(os.path.join(p, "env.redacted.json"), {}) or read_json(os.path.join(p, "env.json"), {}) or {}
+        if logs is None and env.get("os_logs_layout"):
+            logs = (env["os_logs_layout"] or {}).get("layout") or oslayout.DEFAULT
+        if spans is None and env.get("os_spans_layout"):
+            spans = (env["os_spans_layout"] or {}).get("layout") or osspans.DEFAULT
+    return {"logs": LOGS_LAYOUT_FILES.get(logs or "single", DEFAULT_OS_FILES["logs"]),
+            "spans": SPANS_LAYOUT_FILES.get(spans or "current", DEFAULT_OS_FILES["spans"])}
+
+
+def _index_part(b: dict) -> dict:
+    """The settings and mappings of an index body, or of an index template's `template` part."""
+    return b["template"] if isinstance(b.get("template"), dict) else b
+
+
+def _os_name(osn: str) -> str:
+    """The index name a schema file stands for in the table header: obench-logs, obench-logs-chexact, ..."""
+    return re.sub(r"(-index|-template)?\.json$", "", os.path.basename(osn))
+
+
+def _no_index_paths(props: dict, pre: str = "") -> set:
+    out = set()
+    for k, v in (props or {}).items():
+        if v.get("properties"):
+            out |= _no_index_paths(v["properties"], pre + k + ".")
+        elif v.get("index") is False:
+            out.add(pre + k)
+    return out
+
+
+def _pairs_of_layout(pairs: list, body: dict) -> list:
+    """D-370: the field map of the default file (targetmap.pairs) for another layout's file: its fields with
+    `index: false` marked, the default file's listed fields it does not have left out, and its own extra fields
+    (the attribute key and item arrays, the 5-minute bucket) added with no ClickHouse column. Dynamic-template rows
+    and ClickHouse-only rows are kept."""
+    from .. import osmapping
+    props = (body.get("mappings") or {}).get("properties") or {}
+    mine = osmapping.leaves(props)
+    off = _no_index_paths(props)
+    out, seen = [], set()
+    for f, ft, c, ct, n in pairs:
+        is_template_row = "*" in f or "dynamic template" in ft
+        if f != "(none)" and not is_template_row and f not in mine:
+            continue
+        seen.add(f)
+        out.append((f, ft + (" (index: false)" if f in off else ""), c, ct, n))
+    for f, t in mine.items():
+        if f not in seen:
+            out.append((f, t + (" (index: false)" if f in off else ""), "(none)", "",
+                        "OS-OPT field of this layout; no ClickHouse column"))
+    return out
+
+
 def _schemas(root: str, run_paths=(), workload: str = "w1") -> list:
     """The tables of the current comparison (model.ch_system): the OS-OPT index beside the ClickHouse table; a W2
     report has the one W2 table (D-369)."""
@@ -932,18 +1001,27 @@ def _schemas(root: str, run_paths=(), workload: str = "w1") -> list:
         return [_w2_schema()]
     cs = ch_system()
     counts = field_counts(run_paths)
+    files = os_schema_files(run_paths)
     out = []
-    for sig, osn, label in (("logs", "obench-logs-index.json", "Logs"), ("spans", "obench-spans-index.json", "Spans")):
+    for sig, label in (("logs", "Logs"), ("spans", "Spans")):
+        osn = files[sig]
         try:
             ddl = chschema.local_ddl(cs, "<db>", sig)
             osj = open(os.path.join(root, "schemas", "opensearch", osn), encoding="utf-8").read()
             pairs = targetmap.pairs(sig, cs)
         except (OSError, ValueError):
             continue
+        body = _index_part(json.loads(osj))
+        fields = counts[sig]
+        if osn != DEFAULT_OS_FILES[sig]:
+            pairs = _pairs_of_layout(pairs, body)
+            if fields[1] != "the live mapping the load recorded":     # the layout's own file, not the default's
+                from .. import osmapping
+                fields = (len(osmapping.leaves((body.get("mappings") or {}).get("properties") or {})), fields[1])
         cols, idx, keys = envinfo._ch_table(ddl)
-        flat = envinfo._os_props(json.loads(osj))
-        out.append({"label": label, "ch": chschema.table(cs, sig), "os": osn[:-11], "cols": cols, "idx": idx,
-                    "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj, "fields": counts[sig],
+        flat = envinfo._os_props(body)
+        out.append({"label": label, "ch": chschema.table(cs, sig), "os": _os_name(osn), "cols": cols, "idx": idx,
+                    "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj, "fields": fields,
                     "nos": sum(1 for k, _ in flat if "." not in k),
                     "loaded": loaded_from_other_file(run_paths, sig, osn, osj)})
     return out
@@ -971,7 +1049,7 @@ def loaded_from_other_file(run_paths, sig: str, osn: str, osj: str) -> dict | No
         if not isinstance(st, dict):
             return {"run": os.path.basename(p.rstrip("/")), "recorded": rec, "diff": None}
         return {"run": os.path.basename(p.rstrip("/")), "recorded": rec,
-                "diff": settings_diff(json.loads(osj).get("settings") or {}, st)}
+                "diff": settings_diff(_index_part(json.loads(osj)).get("settings") or {}, st)}
     return None
 
 
