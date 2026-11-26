@@ -147,6 +147,9 @@ def test_pools_hold_values_present_in_the_data(ds):
     for p in pools["common_request"][:10]:
         a, b = p["value"].split("|")
         assert a in w2.COMMON_TOKENS and sum(1 for x in tok if {a, b} <= x) == p["rows"] >= 1
+    import re
+    for k in ("trace_ids", "span_ids", "request_ids", "container_trace", "container_request", "common_request"):
+        assert not [p for p in pools[k] if re.search(r"[0-9]{12}", p["value"])], k     # nothing account-id-like
     for p in pools["common_tokens"]:
         assert sum(1 for x in tok if p["value"] in x) > 0.3 * len(tok), p
 

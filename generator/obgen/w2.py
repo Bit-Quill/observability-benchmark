@@ -875,6 +875,9 @@ def _sample_bursts(plan, n, salt):
             for k in range(n)]
 
 
+ACCT_LIKE = re.compile(r"[0-9]{12}")
+
+
 def build_pools(plan, acc) -> dict:
     """pools.json: every literal list the W2 catalog draws from, with each element's row count, counted exactly on
     the generated rows of the sampled bursts (a trace, a hop and its request id never leave their burst), so a
@@ -888,8 +891,14 @@ def build_pools(plan, acc) -> dict:
         for x in tr:
             if x:
                 sizes[x] = sizes.get(x, 0) + 1
-        # the k-th sample takes a trace of the burst by a seeded rank among the traces of 2 lines or more
-        cand = sorted(t for t, v in sizes.items() if v >= 2) or sorted(sizes)
+        # the k-th sample takes a trace of the burst by a seeded rank among the traces of 2 lines or more whose
+        # ids hold no run of 12 digits (a pooled literal never looks like an account id: reports print literals)
+        ids = {}
+        for i, t in enumerate(tr):
+            if t:
+                ids.setdefault(t, set()).update((t, sp[i], rq[i]))
+        clean = {t for t, v in ids.items() if not any(ACCT_LIKE.search(x) for x in v)}
+        cand = sorted(t for t, v in sizes.items() if v >= 2 and t in clean) or sorted(clean) or sorted(sizes)
         t = cand[int(khash(derive_key(plan.seed, "w2:s:pick"), np.array([k], np.uint64))[0] % np.uint64(len(cand)))]
         rows = [i for i, x in enumerate(tr) if x == t]
         trace_ids.append({"value": t, "rows": len(rows)})
