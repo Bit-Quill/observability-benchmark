@@ -506,7 +506,7 @@ def _bulk_file(job):
         st["retry_s"] = round(st["retry_s"], 3)
         return st
     lay = opts.get("layout")
-    if not lay:
+    if not lay and shape != "w2":          # D-360: the W2 documents (w2docs) have no W1 index layout
         raise RuntimeError("%s: the load names no index layout (opts layout, D-164)" % path)
     pf = pq.ParquetFile(path)
     from collections import Counter
