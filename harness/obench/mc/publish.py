@@ -1215,6 +1215,70 @@ class Publisher:
         camp["merged_report"] = live[0] if live else None
         return errs
 
+    # D-366: the one-page summaries (obench.report.summary). A campaign's own summary, built by the engine beside its
+    # merged reports (www/reports/<campaign>-summary/), and the summaries of several campaigns built on the controller
+    # with `obench report --summary ... --publish NAME` (www/summaries/NAME/ in the controller's home).
+    SUMMARY_DIR = "-summary"
+    SUMMARY_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+    summaries_listing: list | None = None      # the campaign's multi-campaign summaries, for the campaign list row
+
+    def publish_summary_file(self, camp, src: Path, f: str) -> str | None:
+        """One summary page published as reports/<campaign>/<f>, redacted like every report; None when it is missing
+        or refused."""
+        try:
+            txt = self.redact_report(src.read_text())
+        except OSError:
+            return None
+        hits = denied(txt)
+        if hits and not all(h == "64-hex id" for h in hits):
+            return None
+        h = hashlib.sha256(txt.encode()).hexdigest()
+        if self._hash.get("report:" + f) != h:
+            (self.out / "reports").mkdir(parents=True, exist_ok=True)
+            self.write_atomic("reports/" + f[:-5], txt, "html")
+            if self.bucket:
+                self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f), Body=txt.encode(),
+                                          ContentType="text/html; charset=utf-8", CacheControl="no-store",
+                                          ServerSideEncryption="AES256")
+            self._hash["report:" + f] = h
+        return "reports/%s/%s" % (self.url_id(camp), f)
+
+    def publish_summaries(self, camp) -> list:
+        """D-366: camp["summary"] {html, built, title, check} for the campaign's own summary page, camp["summaries"]
+        [{name, html, title, campaigns, built, check}] for every multi-campaign summary that covers this campaign.
+        Each page is published under this campaign's report folder (reports/<campaign>/summary.html,
+        reports/<campaign>/summary-<name>.html), the path the dashboard already serves; nothing new is served."""
+        errs = []
+        cid = str(camp.get("campaign") or "")
+        camp["summary"], camp["summaries"], self.summaries_listing = None, None, None
+        own = Path(self.home) / "www" / "reports" / (cid + self.SUMMARY_DIR)
+        if cid and (own / "summary.html").is_file():
+            man = read_json(own / "summary.json") or {}
+            u = self.publish_summary_file(camp, own / "summary.html", "summary.html")
+            if u:
+                camp["summary"] = {"html": u, "built": man.get("built"), "title": man.get("title"),
+                                   "check": man.get("check")}
+            else:
+                errs.append("summary of %s refused by the denylist" % cid)
+        rows = []
+        root = Path(self.root_home) / "www" / "summaries"
+        for d in sorted(root.iterdir()) if root.is_dir() else []:
+            man = read_json(d / "summary.json") or {}
+            if not (self.SUMMARY_NAME.match(d.name) and cid in (man.get("campaigns") or []) and
+                    (d / "summary.html").is_file()):
+                continue
+            f = "summary-%s.html" % d.name
+            u = self.publish_summary_file(camp, d / "summary.html", f)
+            if not u:
+                errs.append("summary %s refused by the denylist" % d.name)
+                continue
+            rows.append({"name": d.name, "html": u, "title": man.get("title"), "campaigns": man.get("campaigns"),
+                         "built": man.get("built"), "check": man.get("check")})
+        camp["summaries"] = rows or None
+        self.summaries_listing = [{k: r[k] for k in ("name", "html", "title", "campaigns", "built")} for r in rows] \
+            or None
+        return errs
+
     PARTIAL = "-partial"
 
     @classmethod
@@ -3179,6 +3243,7 @@ class Publisher:
             errors.append("failures: %s: %s" % (type(e).__name__, str(e)[:200]))
         errors += self.publish_reports(camp)
         errors += self.publish_merged_reports(camp, st)
+        errors += self.publish_summaries(camp)       # D-366
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:],
                              "stale_inputs": dict(getattr(self, "stale_inputs", {}) or {}) or None}
@@ -3445,6 +3510,8 @@ class MultiPublisher:
                    "started_at": c.get("started_at"), "last_poll_at": c.get("last_poll_at") or st.get("checked"),
                    "engine_checked": st.get("checked") or st.get("generated_at"), "jobs": len(jobs),
                    "running": sum(1 for j in jobs if j.get("phase") in ("running", "trials"))}
+            if p.summaries_listing:        # D-366: the multi-campaign summaries this campaign is in
+                row["summaries"] = p.summaries_listing
             # the run controls are open while the campaign's engine reads commands/<key>/ of this bucket
             open_ = bool(self.bucket) and not self.final and \
                 self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)

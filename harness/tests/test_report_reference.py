@@ -41,6 +41,8 @@ the explainer entries of the decision they link; concise.html is unchanged. Noth
 D-346 rebuilt all six: the Q2, Q4, Q6, Q27 and Q28 ClickHouse texts (template and rendered, their order), their source
 notes and new text-change notes (full and concise) and the D-346 entry; campaign-report.json gains `ch_text_decisions`.
 Nothing else differs.
+D-366 rebuilt the two campaign-report.json: they gain `summary` (each run's A/A drift and per-query comparison, the
+example requests, for the one-page summary). Nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

@@ -748,6 +748,27 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   categories or plan: it is compared without its CI and categories, with a warning; rebuild its merged report for
   the full comparison. Mission Control has the same comparison under **Compare** (tick the campaigns; the selection is
   kept in the URL; **Download** saves the page).
+- One-page summary of one or more campaigns (D-366): from merged report directories (or their
+  `campaign-report.json`), any mix of W1 and W2 and of tiers:
+
+  ```bash
+  python -m obench.cli report --summary www/reports/<campaign>-XS/ www/reports/<campaign>-M/ ... --out summary/ \
+      [--notes notes.md] [--publish <name> --home <campaign home>]
+  ```
+
+  It writes `summary.html` (self-contained: the answer, every run at a glance, every query in every run, where each
+  system is faster, the category scores, repeat runs when the inputs hold any, load, storage and answer checks,
+  setup, all numbers, and one panel per query with the texts sent, the literal values and the raw responses of one
+  example request) and `summary.json` (the inputs with their SHA-256 and the check result). The build runs an
+  independent check of every number on the page against the inputs (`obench.report.summarycheck`) and writes
+  nothing, exit status 2, on any difference. Repeat runs are inputs of the same workload and tier whose rounds ran
+  the same plan (name and hash) on the same code tree. `--notes` adds a curated paragraph (keep the file outside the
+  repository); it is shown as curated. The engine builds the summary of a campaign by itself once its merged reports
+  are built (`www/reports/<campaign>-summary/`, state `campaign_summary`; a failure is logged and never stops the
+  campaign), and Mission Control links it as **Summary** beside the campaign's reports. With `--publish <name>` on
+  the controller (`--home` the controller's campaign home, or `--bindings` its bindings file) the page is installed
+  as `www/summaries/<name>/`; the publisher publishes it under every campaign it covers and Mission Control lists it
+  under **Summaries**. To check a page again by hand: `python -m obench.report.summarycheck summary.html <inputs>...`.
 - Quick mode: the engine merges one report per tier itself.
 - Schemas (D-125): each report has a section "Schemas" built from the repository's `schemas/` files and two
   captures the load units take after G-03: `ch-tables.json` in the CH load unit's attempt folder (every node's

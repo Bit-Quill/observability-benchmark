@@ -9,6 +9,7 @@
     obench report <run-id> [--runs DIR] [--out DIR]             final report + summary.md
     obench report --campaign RUN_DIR.. --out DIR [--post ..] [--val ..] [--secondary ..] [--rehearsal DIR] [--repro DIR] [--repro-post DIR] [--name N] [--rerender-rounds]   merged report
     obench report --compare REPORT.. --out DIR   comparison of campaigns (their campaign-report.json, D-189)
+    obench report --summary REPORT.. --out DIR   one-page summary of one or more campaigns (D-366)
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
@@ -124,6 +125,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "report" and "--compare" in argv:      # D-189: a comparison of campaigns
         from .report.compare import main as compare_main
         return int(compare_main(argv[1:]) or 0)
+    if argv and argv[0] == "report" and "--summary" in argv:      # D-366: a one-page summary of campaigns
+        from .report.summary import main as summary_main
+        return int(summary_main(argv[1:]) or 0)
     if argv and argv[0] == "report" and "--campaign" in argv:
         cp = argparse.ArgumentParser(prog="obench report --campaign")
         cp.add_argument("--campaign", nargs="+", required=True, help="scored run directories")
