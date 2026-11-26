@@ -2,7 +2,7 @@
 // npm test: node --experimental-strip-types --test (no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind, systemLabel, unitOnSide, unitSide } from "./campaigns.ts";
+import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind, summariesOf, summaryHref, systemLabel, unitOnSide, unitSide } from "./campaigns.ts";
 
 const rows = [
   { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
@@ -61,4 +61,21 @@ test("a ClickStack unit is on the ClickHouse side; a joint unit on both", () => 
   assert.ok(unitOnSide("r1-TC-VAL-01-both", "ch") && unitOnSide("r1-TC-VAL-01-both", "os"));
   assert.ok(unitOnSide("r1-TC-SER-01-ch", "ch") && !unitOnSide("r1-TC-SER-01-ch", "os"));
   assert.equal(systemLabel("cs"), "ClickHouse (ClickStack)");
+});
+
+test("D-366: the Summary link of a campaign takes only a published summary path", () => {
+  assert.equal(summaryHref({ html: "reports/d1-p1-os39-imp1/summary.html" }), "reports/d1-p1-os39-imp1/summary.html");
+  assert.equal(summaryHref({ html: "https://example.com/summary.html" }), null);
+  assert.equal(summaryHref({ html: "reports/d1-x/../summary.html" }), null);
+  assert.equal(summaryHref(null), null);
+});
+
+test("D-366: the Summaries list names each multi-campaign summary once, newest first", () => {
+  const s1 = { name: "imp1-w2n", html: "reports/d1-a/summary-imp1-w2n.html", built: "2026-11-26T10:00:00Z", campaigns: ["a", "b"] };
+  const s1b = { ...s1, html: "reports/d1-b/summary-imp1-w2n.html" };
+  const s2 = { name: "all-m", html: "reports/d1-b/summary-all-m.html", built: "2026-11-27T10:00:00Z", campaigns: ["b"] };
+  const bad = { name: "x", html: "javascript:alert(1)" };
+  const got = summariesOf([{ id: "d1-a", summaries: [s1] }, { id: "d1-b", summaries: [s1b, s2, bad] }, { id: "d1-c" }]);
+  assert.deepEqual(got.map((x) => [x.name, x.html]), [["all-m", s2.html], ["imp1-w2n", s1.html]]);
+  assert.deepEqual(summariesOf([]), []);
 });
