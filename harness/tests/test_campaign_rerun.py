@@ -178,3 +178,29 @@ def test_a_rerun_keeps_the_clients_code_when_it_is_current_or_refresh_is_off(eng
     eng.step(j)
     sh = (eng.home / "stacks" / js["run"] / "rerun-t0-r1-2.sh").read_text()
     assert "code-rerun" not in sh and copied == ["camp/rerun-2.sh"]
+
+
+def test_a_done_job_with_a_failed_unit_is_rerun_and_resumed(eng, monkeypatch):
+    """D-362: a job that ended done with one failed unit (under the halt threshold) is recovered like a halted one:
+    the rerun starts, and when it passes the conductor is resumed and the job runs on to its end; a done job with no
+    failed unit is refused."""
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    js["phase"] = "done"
+    js["conductor"] = dict(js.get("conductor") or {}, fault_count=0, failed_units=[])
+    _signal(eng, "t0-r1", UNITS[:1], tag="none")
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE]))
+    eng.step(j)
+    assert js["phase"] == "done" and "no failed unit" in js["reruns_refused"][-1]["why"]
+    js["conductor"] = dict(js["conductor"], fault_count=1, failed_units=[UNITS[0]])
+    _signal(eng, "t0-r1", UNITS[:1], tag="one")
+    passed = {"done": "%s rc=0\nEND\n" % UNITS[0],
+              "units": {UNITS[0]: {"attempt": 2, "status": "done", "started": "2026-01-01T00:01:00Z",
+                                   "ended": "2026-01-01T00:03:00Z"}}}
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE, passed]))
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    assert js["phase"] == "rerunning" and js["rerun"]["from_phase"] == "done"
+    eng.step(j)
+    assert js["phase"] == "running" and js["rerun"]["resume"]["result"] == "yes"
+    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0 + 1

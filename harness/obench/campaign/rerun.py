@@ -3,7 +3,7 @@
 
 Operator signal `rerun-<job>@<tag>` (written by `obench campaign rerun <job> <unit,...> --reason TEXT`, its body a
 JSON object {units, reason}): for a job that is `halted`, or `running` with no conductor process alive (between
-steps), whose clients are idle (CPU under IDLE_CPU_PCT on both, no obench run or rerun process), the engine
+steps), or (D-362) `done` with failed units, whose clients are idle (CPU under IDLE_CPU_PCT on both, no obench run or rerun process), the engine
 
 1. writes a rerun script to client A that runs `obench rerun <run> <unit> --reason ...` for every unit and records
    each unit's exit code in a done file. Units of different engines run at the same time (each on its own client, as
@@ -166,8 +166,16 @@ def request(eng, job, js, sig) -> bool:
         return refuse("job kind %s has no conductor run to recover" % job.kind)
     if not units or not reason:
         return refuse("the signal names no units or no reason")
-    if js.get("phase") not in ("halted", "running") or not js.get("conductor_run"):
+    if js.get("phase") == "done":
+        # D-362: a job that ended done with failed units (fewer than the halt threshold) is recovered the same way;
+        # its report is then built again from the job set the rerun changes
+        from .campreport import failed_units
+        if not failed_units(js):
+            return refuse("phase done with no failed unit (nothing to recover)")
+    elif js.get("phase") not in ("halted", "running") or not js.get("conductor_run"):
         return refuse("phase %s (a halted job, or one between steps)" % js.get("phase"))
+    if not js.get("conductor_run"):
+        return refuse("phase %s with no conductor run" % js.get("phase"))
     env = eng.stack_env(js["run"])
     if env is None:
         return refuse("no env for stack %s" % js.get("run"))
