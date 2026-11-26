@@ -109,3 +109,15 @@ def test_w1_records_and_reports_list_only_the_w1_schema_files():
 def catalog_root():
     from obench import catalog
     return catalog.REPO_ROOT
+
+
+def test_w2_data_check_reads_the_server_statement_with_backquoted_names():
+    """D-355: SHOW CREATE TABLE writes every column name in backquotes; the W2 schema file writes them plain. The data
+    check (D-294) compares the two after normalization, so the same table compares equal and a changed type does not."""
+    from obench.clickstack import ddl as csddl
+    src = w2schema.local_ddl("obench_r1_w2")
+    live = re.sub(r"^(\s+)(\w+) ", r"\1`\2` ", src.replace("IF NOT EXISTS ", ""), flags=re.M)
+    assert "`message` String" in live
+    assert csddl.diff(src, live) == []
+    bad = live.replace("`http_status` UInt16", "`http_status` UInt32")
+    assert [d["kind"] for d in csddl.diff(src, bad)] == ["changed"]
