@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-307: the W2 query catalog (queries/w2/): 19 queries in the catalog format with answer rules, rendered from the
-pools of a generated W2 dataset; every window holds the whole data range; paired pool elements give two literals;
-the fake backend answers both systems' texts and the answer rules agree. The W1 catalog is unchanged."""
+"""D-307: the W2 query catalog (queries/w2/): 19 scored queries in the catalog format with answer rules, rendered from
+the pools of a generated W2 dataset; D-365: W01-W19 have no time predicate and their unscored companions W01R-W19R
+carry today's whole-range window, which holds the whole data range and never repeats a text; paired pool elements
+give two literals; the fake backend answers both systems' texts and the answer rules agree. The W1 catalog is
+unchanged."""
 import json
 import os
 import re
@@ -43,19 +45,25 @@ def ctx(cat, data):
     return render.RenderContext(params=cat.params, pools=pools, targets=TARGETS, ranks=query_ranks(cat))
 
 
+SCORED = ["W%02d" % i for i in range(1, 20)]
+COMPANIONS = [q + "R" for q in SCORED]
+
+
 def test_nineteen_queries_with_rules_and_categories(cat):
-    assert cat.ids() == ["W%02d" % i for i in range(1, 20)]
-    rules_ = [cat.get(q).equivalence["rule"] for q in cat.ids()]
+    assert cat.ids() == SCORED + COMPANIONS
+    rules_ = [cat.get(q).equivalence["rule"] for q in SCORED]
     assert rules_ == ["exact"] * 8 + ["exact_set_keys", "topn_ties", "exact_set_keys"] + ["sorted_prefix"] * 8
     for q in cat.ids():
         v = cat.get(q)
         assert v.data == "w2" and v.window == "all" and v.level and v.use_cases
-        assert v.text("os", "ppl") and v.text("ch", "chsql") and v.scored
+        assert v.text("os", "ppl") and v.text("ch", "chsql") and v.scored is (q in SCORED)
         assert "${os_w2}" in v.text("os", "ppl") and "FROM w2_logs" in v.text("ch", "chsql")
     for a, b in zip(range(1, 9), range(12, 20)):       # each row fetch has the predicate of its count
         pa_, pb = cat.get("W%02d" % a), cat.get("W%02d" % b)
         assert pa_.params == pb.params
-        assert pa_.text("ch", "chsql").split(" AND ", 2)[2].strip() in pb.text("ch", "chsql")
+        assert pa_.text("ch", "chsql").split(" WHERE ", 1)[1].strip() in pb.text("ch", "chsql")
+        ra, rb = cat.get("W%02dR" % a), cat.get("W%02dR" % b)
+        assert ra.text("ch", "chsql").split(" AND ", 2)[2].strip() in rb.text("ch", "chsql")
 
 
 def test_w1_catalog_unchanged():
@@ -74,12 +82,26 @@ def _render_all(cat, ctx, block="TC-VAL-01", n=8):
     return out
 
 
-def test_every_text_renders_and_every_window_holds_the_whole_range(cat, ctx, data):
+TS_CMP = re.compile(r"timestamp\s*[<>]=?|'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d'")
+
+
+def test_scored_texts_have_no_time_predicate(cat, ctx):
+    """D-365: no text of W01-W19 compares the timestamp or carries a time literal, on either system."""
+    for v, i, lit, texts in _render_all(cat, ctx):
+        if v.id not in SCORED:
+            continue
+        for k, t in list(texts.items()) + [(k, v.texts[k]) for k in v.texts]:
+            assert not TS_CMP.search(t) and "${t0}" not in t and "${t1}" not in t, (v.id, k, t)
+
+
+def test_every_companion_window_holds_the_whole_range(cat, ctx, data):
     man = data[1]
     lo, hi = man["window"]["start_ns"] // 10**9, man["window"]["end_ns"] // 10**9
     seen = set()
     for v, i, lit, texts in _render_all(cat, ctx):
         assert all("${" not in t for t in texts.values()), v.id
+        if v.id in SCORED:
+            continue
         t0, t1 = render.parse_ts(lit["t0"]), render.parse_ts(lit["t1"])
         assert t0 <= lo and t1 > hi, (v.id, lit["t0"], lit["t1"])
         for t in texts.values():

@@ -2,11 +2,16 @@
 # Parameters of the W2 query catalog (queries/w2/queries.yaml; data: generator/obgen/w2.py, D-305). The harness renders
 # ${name} placeholders from these rules (obench.render), as for the W1 catalog.
 schema: obench-catalog-params/1
-# D-348 (data shape) supersedes the pool notes of D-307; the query texts are unchanged.
-# The query window, not the data: the W2 data covers 2026-01-01T00:00:00Z .. 2026-01-08T00:00:00Z, and the window of
-# every W2 query, [dataset_end - 9d, dataset_end - s) with s the D-94 shift of the execution (1 .. 43,200 s), always
-# contains all of it, so each query reads the whole data range (W2 measures index structures, not time pruning) and
-# still never repeats a text on a load.
+# D-348 (data shape) supersedes the pool notes of D-307.
+# The W2 data covers 2026-01-01T00:00:00Z .. 2026-01-08T00:00:00Z.
+# D-365: W01-W19 carry no time predicate: W2 measures index structures (D-307). Their texts repeat across executions,
+# which is safe because both result and filter caches are off in every W2 timing (OS-OPT W2 index:
+# index.requests.cache.enable and index.queries.cache.enabled false; ClickHouse: use_query_condition_cache = 0 per
+# D-323; use_query_cache 0 by default). The unscored W01R-W19R keep the window [dataset_end - 9d, dataset_end - s)
+# with the D-94 shift, so their texts stay unique. A W2 round checks those cache settings before its first timed unit
+# and halts if one is on (obench.caches.w2_problems).
+# `windows.all` and `unique_texts.blocks` stay as they are: the render computes a window for every query, and the
+# W01R-W19R windows use them.
 dataset_end: "2026-01-09T00:00:00Z"
 dataset_days: 9d
 timestamp_format: "YYYY-MM-DD hh:mm:ss"

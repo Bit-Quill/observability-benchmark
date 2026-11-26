@@ -129,7 +129,7 @@ def test_g19_w2_passes_on_direct_reads_and_explains_the_local_table(w2cat, w2rc)
     be = Stub(lambda text: W2_USED)
     doc = textidx.check(be, w2cat, list(w2cat.ids()), w2rc)
     assert doc["status"] == "pass", doc["detail"]
-    assert {r["query"] for r in doc["checked"]} == set(w2cat.ids()) - {"W09", "W10"}
+    assert {r["query"] for r in doc["checked"]} == set(w2cat.ids()) - {"W09", "W10", "W09R", "W10R"}
     assert doc["index"] == "idx_trace_id, idx_span_id, idx_lower_message, idx_pod"
     assert all(o == "indexes = 1" and "w2_logs_local" in t and "FROM w2_logs " not in t for o, t in be.seen)
     pods = {r["literals"]["pod"] for r in doc["checked"] if r["query"] == "W08"}

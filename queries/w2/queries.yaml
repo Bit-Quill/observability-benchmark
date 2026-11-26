@@ -4,10 +4,15 @@
 #            id, a container and a request id, a common AND a rare token, one pod
 #   W09-W11  aggregations over the whole range: rows per hour, the top 10 namespaces, rows per hour with a token
 #   W12-W19  the newest 100 whole rows for each predicate of W01-W08
+#   W01R-W19R  unscored companions (D-365, D-180 `scored: false`): the texts of W01-W19 with the time window a log UI
+#            sends, set to the whole data range (params.yaml `windows.all`, the D-94 shift); they report what the
+#            range costs on each engine and never enter the W2 headline
 # The query shapes follow the public description of a one-billion-log container-logs benchmark; the texts, ids,
-# literals and answer rules are our own. Every query reads the whole data range (params.yaml `windows.all`).
+# literals and answer rules are our own. Every query reads the whole table: W01-W19 have no time predicate (D-365),
+# W01R-W19R a window that holds all of the data. W01-W19 keep `window: all` and the `window` param only because the
+# render computes a window for every query; their texts do not use ${t0} and ${t1}.
 # Placeholders: ${os_w2} = the OS-OPT W2 index of the load; ClickHouse table w2_logs (Distributed over w2_logs_local)
-# in the load's W2 database; ${t0}, ${t1} the window; the rest from params.yaml pools.
+# in the load's W2 database; ${t0}, ${t1} the window (W01R-W19R); the rest from params.yaml pools.
 # Token predicates: PPL match() analyses the literal with the index analyzer w2_split, which gives exactly the
 # ClickHouse tokens(lower(x), 'splitByNonAlpha') (D-306); ClickHouse hasToken() on lower(message), the expression of
 # its text index. Pool tokens are runs of lower-case ASCII letters and digits, one token each.
@@ -33,18 +38,18 @@ queries:
   - search
   - sre
   data: w2
-  intent: Count the rows that match one trace id over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match one trace id over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - trace_id
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}' | stats count() as n
+    source = ${os_w2} | where trace_id = '${trace_id}' | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE trace_id = '${trace_id}'
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
+    SELECT count() AS n FROM w2_logs WHERE trace_id = '${trace_id}'
   equivalence:
     rule: exact
 - id: W02
@@ -54,18 +59,18 @@ queries:
   - search
   - sre
   data: w2
-  intent: Count the rows that match one span id over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match one span id over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - span_id
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and span_id = '${span_id}' | stats count() as n
+    source = ${os_w2} | where span_id = '${span_id}' | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND span_id = '${span_id}'
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE span_id = '${span_id}'
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND span_id = '${span_id}'
+    SELECT count() AS n FROM w2_logs WHERE span_id = '${span_id}'
   equivalence:
     rule: exact
 - id: W03
@@ -74,18 +79,18 @@ queries:
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a request id (a rare message token) over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a request id (a rare message token) over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - rare
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${rare}') | stats count() as n
+    source = ${os_w2} | where match(message, '${rare}') | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${rare}')
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE match(message, '${rare}')
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${rare}')
+    SELECT count() AS n FROM w2_logs WHERE hasToken(lower(message), '${rare}')
   equivalence:
     rule: exact
 - id: W04
@@ -94,18 +99,18 @@ queries:
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a common message token over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a common message token over the whole table, with no time predicate (answered from the index on both systems).
   window: all
   selectivity: high
   params:
   - window
   - common
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${common}') | stats count() as n
+    source = ${os_w2} | where match(message, '${common}') | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${common}')
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE match(message, '${common}')
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${common}')
+    SELECT count() AS n FROM w2_logs WHERE hasToken(lower(message), '${common}')
   equivalence:
     rule: exact
 - id: W05
@@ -115,18 +120,18 @@ queries:
   - search
   - sre
   data: w2
-  intent: Count the rows that match a container and a trace id over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a container and a trace id over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - container_trace
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and container = '${ct_container}' and trace_id = '${ct_trace}' | stats count() as n
+    source = ${os_w2} | where container = '${ct_container}' and trace_id = '${ct_trace}' | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${ct_container}' AND trace_id = '${ct_trace}'
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE container = '${ct_container}' AND trace_id = '${ct_trace}'
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${ct_container}' AND trace_id = '${ct_trace}'
+    SELECT count() AS n FROM w2_logs WHERE container = '${ct_container}' AND trace_id = '${ct_trace}'
   equivalence:
     rule: exact
 - id: W06
@@ -135,18 +140,18 @@ queries:
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a container and a request id over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a container and a request id over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - container_rare
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and container = '${cr_container}' and match(message, '${cr_rare}') | stats count() as n
+    source = ${os_w2} | where container = '${cr_container}' and match(message, '${cr_rare}') | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${cr_container}' AND match(message, '${cr_rare}')
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE container = '${cr_container}' AND match(message, '${cr_rare}')
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${cr_container}' AND hasToken(lower(message), '${cr_rare}')
+    SELECT count() AS n FROM w2_logs WHERE container = '${cr_container}' AND hasToken(lower(message), '${cr_rare}')
   equivalence:
     rule: exact
 - id: W07
@@ -155,18 +160,18 @@ queries:
   use_cases:
   - search
   data: w2
-  intent: Count the rows that match a common token and a request id over the whole data range (an index lookup on both systems).
+  intent: Count the rows that match a common token and a request id over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: point
   params:
   - window
   - common_rare
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${pair_common}') and match(message, '${pair_rare}') | stats count() as n
+    source = ${os_w2} | where match(message, '${pair_common}') and match(message, '${pair_rare}') | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${pair_common}') AND match(message, '${pair_rare}')
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE match(message, '${pair_common}') AND match(message, '${pair_rare}')
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${pair_common}') AND hasToken(lower(message), '${pair_rare}')
+    SELECT count() AS n FROM w2_logs WHERE hasToken(lower(message), '${pair_common}') AND hasToken(lower(message), '${pair_rare}')
   equivalence:
     rule: exact
 - id: W08
@@ -176,18 +181,18 @@ queries:
   - sre
   - search
   data: w2
-  intent: Count the rows of one pod over the whole data range (an index lookup on both systems).
+  intent: Count the rows of one pod over the whole table, with no time predicate (an index lookup on both systems).
   window: all
   selectivity: medium
   params:
   - window
   - pod
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and pod = '${pod}' | stats count() as n
+    source = ${os_w2} | where pod = '${pod}' | stats count() as n
   opensearch_sql: |
-    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND pod = '${pod}'
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE pod = '${pod}'
   clickhouse_sql: |
-    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND pod = '${pod}'
+    SELECT count() AS n FROM w2_logs WHERE pod = '${pod}'
   equivalence:
     rule: exact
 - id: W09
@@ -197,15 +202,15 @@ queries:
   - analyst
   - dash
   data: w2
-  intent: An aggregation over every row of the data range (a full scan, or a token filter then a scan).
+  intent: An aggregation over every row of the table, with no time predicate (a full scan, or a token filter then a scan).
   window: all
   selectivity: all
   params:
   - window
   ppl: |
-    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' | stats count() as n by span(timestamp, 1h) as hour
+    source = ${os_w2} | stats count() as n by span(timestamp, 1h) as hour
   clickhouse_sql: |
-    SELECT toStartOfHour(timestamp) AS hour, count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY hour ORDER BY hour
+    SELECT toStartOfHour(timestamp) AS hour, count() AS n FROM w2_logs GROUP BY hour ORDER BY hour
   equivalence:
     rule: exact_set_keys
     keys:
@@ -219,8 +224,449 @@ queries:
   - analyst
   - dash
   data: w2
-  intent: An aggregation over every row of the data range (a full scan, or a token filter then a scan).
+  intent: An aggregation over every row of the table, with no time predicate (a full scan, or a token filter then a scan).
   window: all
+  selectivity: all
+  params:
+  - window
+  ppl: |
+    source = ${os_w2} | stats count() as n by namespace | sort - n, namespace | head 10
+  clickhouse_sql: |
+    SELECT namespace, count() AS n FROM w2_logs GROUP BY namespace ORDER BY n DESC, namespace LIMIT 10
+  equivalence:
+    rule: topn_ties
+    key: n
+    compare:
+    - namespace
+    - n
+    note: 16 namespaces; ties at the cut-off are compared as a set
+- id: W11
+  title: Rows per hour with a common token, whole range
+  level: 6
+  use_cases:
+  - analyst
+  - dash
+  - search
+  data: w2
+  intent: An aggregation over every row of the table, with no time predicate (a full scan, or a token filter then a scan).
+  window: all
+  selectivity: high
+  params:
+  - window
+  - common
+  ppl: |
+    source = ${os_w2} | where match(message, '${common}') | stats count() as n by span(timestamp, 1h) as hour
+  clickhouse_sql: |
+    SELECT toStartOfHour(timestamp) AS hour, count() AS n FROM w2_logs WHERE hasToken(lower(message), '${common}') GROUP BY hour ORDER BY hour
+  equivalence:
+    rule: exact_set_keys
+    keys:
+    - hour
+    metrics:
+      n: exact
+- id: W12
+  title: Newest 100 rows with one trace id, whole range
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: Fetch the 100 newest whole rows that match one trace id (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - trace_id
+  ppl: |
+    source = ${os_w2} | where trace_id = '${trace_id}' | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE trace_id = '${trace_id}' ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE trace_id = '${trace_id}' ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W13
+  title: Newest 100 rows with one span id, whole range
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: Fetch the 100 newest whole rows that match one span id (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - span_id
+  ppl: |
+    source = ${os_w2} | where span_id = '${span_id}' | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE span_id = '${span_id}' ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE span_id = '${span_id}' ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W14
+  title: Newest 100 rows with a request id (a rare message token), whole range
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: Fetch the 100 newest whole rows that match a request id (a rare message token) (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - rare
+  ppl: |
+    source = ${os_w2} | where match(message, '${rare}') | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE match(message, '${rare}') ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE hasToken(lower(message), '${rare}') ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W15
+  title: Newest 100 rows with a common message token, whole range
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: Fetch the 100 newest whole rows that match a common message token (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: high
+  params:
+  - window
+  - common
+  ppl: |
+    source = ${os_w2} | where match(message, '${common}') | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE match(message, '${common}') ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE hasToken(lower(message), '${common}') ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W16
+  title: Newest 100 rows with a container and a trace id, whole range
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: Fetch the 100 newest whole rows that match a container and a trace id (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - container_trace
+  ppl: |
+    source = ${os_w2} | where container = '${ct_container}' and trace_id = '${ct_trace}' | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE container = '${ct_container}' AND trace_id = '${ct_trace}' ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE container = '${ct_container}' AND trace_id = '${ct_trace}' ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W17
+  title: Newest 100 rows with a container and a request id, whole range
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: Fetch the 100 newest whole rows that match a container and a request id (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - container_rare
+  ppl: |
+    source = ${os_w2} | where container = '${cr_container}' and match(message, '${cr_rare}') | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE container = '${cr_container}' AND match(message, '${cr_rare}') ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE container = '${cr_container}' AND hasToken(lower(message), '${cr_rare}') ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W18
+  title: Newest 100 rows with a common token and a request id, whole range
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: Fetch the 100 newest whole rows that match a common token and a request id (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: point
+  params:
+  - window
+  - common_rare
+  ppl: |
+    source = ${os_w2} | where match(message, '${pair_common}') and match(message, '${pair_rare}') | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE match(message, '${pair_common}') AND match(message, '${pair_rare}') ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE hasToken(lower(message), '${pair_common}') AND hasToken(lower(message), '${pair_rare}') ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W19
+  title: Newest 100 rows of one pod, whole range
+  level: 1
+  use_cases:
+  - sre
+  - search
+  data: w2
+  intent: Fetch the 100 newest whole rows of one pod (all 27 columns, newest first), with no time predicate.
+  window: all
+  selectivity: medium
+  params:
+  - window
+  - pod
+  ppl: |
+    source = ${os_w2} | where pod = '${pod}' | sort - timestamp | head 100
+  opensearch_sql: |
+    SELECT * FROM ${os_w2} WHERE pod = '${pod}' ORDER BY timestamp DESC LIMIT 100
+  clickhouse_sql: |
+    SELECT * FROM w2_logs WHERE pod = '${pod}' ORDER BY timestamp DESC LIMIT 100
+  equivalence:
+    rule: sorted_prefix
+    key: timestamp
+    n: 100
+    note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
+- id: W01R
+  title: Rows with one trace id, whole-range time window
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: W01 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match one trace id over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - trace_id
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}' | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
+  equivalence:
+    rule: exact
+- id: W02R
+  title: Rows with one span id, whole-range time window
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: W02 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match one span id over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - span_id
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and span_id = '${span_id}' | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND span_id = '${span_id}'
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND span_id = '${span_id}'
+  equivalence:
+    rule: exact
+- id: W03R
+  title: Rows with a request id (a rare message token), whole-range time window
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: W03 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match a request id (a rare message token) over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - rare
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${rare}') | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${rare}')
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${rare}')
+  equivalence:
+    rule: exact
+- id: W04R
+  title: Rows with a common message token, whole-range time window
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: W04 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match a common message token over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: high
+  params:
+  - window
+  - common
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${common}') | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${common}')
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${common}')
+  equivalence:
+    rule: exact
+- id: W05R
+  title: Rows with a container and a trace id, whole-range time window
+  level: 1
+  use_cases:
+  - search
+  - sre
+  data: w2
+  intent: W05 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match a container and a trace id over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - container_trace
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and container = '${ct_container}' and trace_id = '${ct_trace}' | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${ct_container}' AND trace_id = '${ct_trace}'
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${ct_container}' AND trace_id = '${ct_trace}'
+  equivalence:
+    rule: exact
+- id: W06R
+  title: Rows with a container and a request id, whole-range time window
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: W06 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match a container and a request id over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - container_rare
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and container = '${cr_container}' and match(message, '${cr_rare}') | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${cr_container}' AND match(message, '${cr_rare}')
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND container = '${cr_container}' AND hasToken(lower(message), '${cr_rare}')
+  equivalence:
+    rule: exact
+- id: W07R
+  title: Rows with a common token and a request id, whole-range time window
+  level: 6
+  use_cases:
+  - search
+  data: w2
+  intent: W07 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows that match a common token and a request id over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: point
+  params:
+  - window
+  - common_rare
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and match(message, '${pair_common}') and match(message, '${pair_rare}') | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND match(message, '${pair_common}') AND match(message, '${pair_rare}')
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND hasToken(lower(message), '${pair_common}') AND hasToken(lower(message), '${pair_rare}')
+  equivalence:
+    rule: exact
+- id: W08R
+  title: Rows of one pod, whole-range time window
+  level: 1
+  use_cases:
+  - sre
+  - search
+  data: w2
+  intent: W08 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; count the rows of one pod over the whole data range (an index lookup on both systems).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: medium
+  params:
+  - window
+  - pod
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' and pod = '${pod}' | stats count() as n
+  opensearch_sql: |
+    SELECT COUNT(*) AS n FROM ${os_w2} WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND pod = '${pod}'
+  clickhouse_sql: |
+    SELECT count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND pod = '${pod}'
+  equivalence:
+    rule: exact
+- id: W09R
+  title: Rows per hour, whole-range time window
+  level: 3
+  use_cases:
+  - analyst
+  - dash
+  data: w2
+  intent: W09 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; an aggregation over every row of the data range (a full scan, or a token filter then a scan).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
+  selectivity: all
+  params:
+  - window
+  ppl: |
+    source = ${os_w2} | where timestamp >= '${t0}' and timestamp < '${t1}' | stats count() as n by span(timestamp, 1h) as hour
+  clickhouse_sql: |
+    SELECT toStartOfHour(timestamp) AS hour, count() AS n FROM w2_logs WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY hour ORDER BY hour
+  equivalence:
+    rule: exact_set_keys
+    keys:
+    - hour
+    metrics:
+      n: exact
+- id: W10R
+  title: Top 10 namespaces by rows, whole-range time window
+  level: 2
+  use_cases:
+  - analyst
+  - dash
+  data: w2
+  intent: W10 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; an aggregation over every row of the data range (a full scan, or a token filter then a scan).
+  window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: all
   params:
   - window
@@ -234,17 +680,19 @@ queries:
     compare:
     - namespace
     - n
-    note: 40 namespaces; ties at the cut-off are compared as a set
-- id: W11
-  title: Rows per hour with a common token, whole range
+    note: 16 namespaces; ties at the cut-off are compared as a set
+- id: W11R
+  title: Rows per hour with a common token, whole-range time window
   level: 6
   use_cases:
   - analyst
   - dash
   - search
   data: w2
-  intent: An aggregation over every row of the data range (a full scan, or a token filter then a scan).
+  intent: W11 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; an aggregation over every row of the data range (a full scan, or a token filter then a scan).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: high
   params:
   - window
@@ -259,15 +707,17 @@ queries:
     - hour
     metrics:
       n: exact
-- id: W12
-  title: Newest 100 rows with one trace id, whole range
+- id: W12R
+  title: Newest 100 rows with one trace id, whole-range time window
   level: 1
   use_cases:
   - search
   - sre
   data: w2
-  intent: Fetch the 100 newest whole rows that match one trace id (all 27 columns, newest first).
+  intent: W12 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match one trace id (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -283,15 +733,17 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W13
-  title: Newest 100 rows with one span id, whole range
+- id: W13R
+  title: Newest 100 rows with one span id, whole-range time window
   level: 1
   use_cases:
   - search
   - sre
   data: w2
-  intent: Fetch the 100 newest whole rows that match one span id (all 27 columns, newest first).
+  intent: W13 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match one span id (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -307,14 +759,16 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W14
-  title: Newest 100 rows with a request id (a rare message token), whole range
+- id: W14R
+  title: Newest 100 rows with a request id (a rare message token), whole-range time window
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a request id (a rare message token) (all 27 columns, newest first).
+  intent: W14 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match a request id (a rare message token) (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -330,14 +784,16 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W15
-  title: Newest 100 rows with a common message token, whole range
+- id: W15R
+  title: Newest 100 rows with a common message token, whole-range time window
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a common message token (all 27 columns, newest first).
+  intent: W15 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match a common message token (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: high
   params:
   - window
@@ -353,15 +809,17 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W16
-  title: Newest 100 rows with a container and a trace id, whole range
+- id: W16R
+  title: Newest 100 rows with a container and a trace id, whole-range time window
   level: 1
   use_cases:
   - search
   - sre
   data: w2
-  intent: Fetch the 100 newest whole rows that match a container and a trace id (all 27 columns, newest first).
+  intent: W16 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match a container and a trace id (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -377,14 +835,16 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W17
-  title: Newest 100 rows with a container and a request id, whole range
+- id: W17R
+  title: Newest 100 rows with a container and a request id, whole-range time window
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a container and a request id (all 27 columns, newest first).
+  intent: W17 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match a container and a request id (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -400,14 +860,16 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W18
-  title: Newest 100 rows with a common token and a request id, whole range
+- id: W18R
+  title: Newest 100 rows with a common token and a request id, whole-range time window
   level: 6
   use_cases:
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows that match a common token and a request id (all 27 columns, newest first).
+  intent: W18 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows that match a common token and a request id (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: point
   params:
   - window
@@ -423,15 +885,17 @@ queries:
     key: timestamp
     n: 100
     note: the 100 newest rows on both systems; rows of the last tied timestamp are not compared row by row
-- id: W19
-  title: Newest 100 rows of one pod, whole range
+- id: W19R
+  title: Newest 100 rows of one pod, whole-range time window
   level: 1
   use_cases:
   - sre
   - search
   data: w2
-  intent: Fetch the 100 newest whole rows of one pod (all 27 columns, newest first).
+  intent: W19 with the whole-range time window a log UI sends, [dataset_end - 9d, dataset_end - s) with the D-94 shift s; fetch the 100 newest whole rows of one pod (all 27 columns, newest first).
   window: all
+  scored: false
+  unscored_reason: W01-W19 with the whole-range time window a log UI sends; reports the cost of the range on each engine, not in the W2 headline
   selectivity: medium
   params:
   - window
