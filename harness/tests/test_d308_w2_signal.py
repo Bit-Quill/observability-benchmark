@@ -192,3 +192,26 @@ def test_the_concurrent_clickhouse_load_writes_into_the_w2_database():
     from obench.loaders import multi
     src = inspect.getsource(multi._ch_worker)
     assert "insert_sql(database(env, system, t), t," in src
+
+
+def test_w2_files_are_read_in_small_batches_and_every_row_is_sent(ds, monkeypatch, tmp_path):
+    """D-352: a W2 file is read 2,000 rows at a time (W1 files 20,000), and every row still reaches a bulk."""
+    d, man = ds
+    sizes, sent = [], []
+    real = pq.ParquetFile.iter_batches
+
+    def spy(self, *a, **kw):
+        sizes.append(kw.get("batch_size"))
+        return real(self, *a, **kw)
+
+    class Os:
+        def json(self, method, path, body=None, **k):
+            sent.append(body.count(b"\n") // 2)
+            return 200, {"errors": False}
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", spy)
+    monkeypatch.setattr(os_bulk, "OsHttp", lambda ep, region: Os())
+    f = os.path.join(d, man["files"][0]["path"])
+    st = os_bulk._bulk_file((f, "w2", "obench-w2-r1", "https://x", "us-west-2",
+                             {"progress": str(tmp_path), "layout": "single"}))
+    assert sizes == [os_bulk.W2_BATCH_ROWS] == [2000]
+    assert st["docs"] == sum(sent) == man["files"][0]["rows"] and not st["item_errors"]

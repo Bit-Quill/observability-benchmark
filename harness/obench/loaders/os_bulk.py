@@ -45,6 +45,13 @@ SCHEMA_DIR = REPO / "schemas" / "opensearch"
 W2_TARGET = ("os_w2", "w2", "w2/obench-w2-index.json")
 
 
+# D-352: W2 rows (about 1 KB of message text each) are read 2,000 at a time: with 20,000-row batches one loader
+# process grew to about 1.5 GB on a stack client (pyarrow 18), so the 48 loader processes a client runs at the frozen
+# setting did not fit its 61 GiB; with 2,000-row batches and the Arrow pool released after each file, 0.47 GB.
+# W1 files keep 20,000-row batches (their documents and bulks do not change either way).
+W2_BATCH_ROWS = 2000
+
+
 def spec(target: str) -> tuple:
     return W2_TARGET if target == "w2" else TARGETS[target]
 
@@ -504,7 +511,7 @@ def _bulk_file(job):
     pf = pq.ParquetFile(path)
     from collections import Counter
     unmapped = Counter()
-    for batch in pf.iter_batches(batch_size=20000):
+    for batch in pf.iter_batches(batch_size=W2_BATCH_ROWS if shape == "w2" else 20000):
         if deadline and time.time() >= deadline:
             st["partial"] = True
             break
@@ -525,6 +532,9 @@ def _bulk_file(job):
         st["docs"] -= len(buf) // 2          # the unsent tail of a stopped file is not loaded
         buf, nbytes = [], 0
     flush()
+    if shape == "w2":                         # D-352: hand the file's Arrow buffers back before the next file
+        import pyarrow as pa
+        pa.default_memory_pool().release_unused()
     st["wall_s"] = round(time.monotonic() - t0, 3)
     st["index"] = index
     st["unmapped"] = dict(unmapped)
