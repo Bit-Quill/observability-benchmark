@@ -701,11 +701,15 @@ def kpis(doc: dict, qs: list, units: list) -> str:
         ch_all, os_all = sum(1 for q in sc if (q["ratio"] or 0) > 1), sum(1 for q in sc if (q["ratio"] or 2) < 1)
     ok = sum(1 for u in units if u.get("status") == "done" and not u.get("gates_failed"))
     per = [x for x in o.get("per_stack") or [] if x]
-    lead = "CH" if (g or 1) >= 1 else "OS-OPT"
+    # D-369: the tile shows the leader's advantage (a value of at least 1), so when OS-OPT leads it shows CH / OS-OPT
+    # and must say so; the per-round tile and the test table keep OS-OPT / CH
+    os_leads = g is not None and 0 < g < 1
+    lead = "OS-OPT" if os_leads else "CH"
+    ratio_label = "CH latency / OS-OPT latency" if os_leads else "OS-OPT latency / CH latency"
     tiles = [
-        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: OS-OPT latency / CH '
-         'latency, geometric mean over the %d queries every round scored%s</div></div>' % (
-             _x(g if (g or 1) >= 1 else (1 / g if g else None)), lead, o.get("n") or len(sc), mf_mark(doc))),
+        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: %s, geometric mean '
+         'over the %d queries every round scored%s</div></div>' % (
+             _x(1 / g if os_leads else g), lead, ratio_label, o.get("n") or len(sc), mf_mark(doc))),
         ('<div class="k"><div class="v">%d / %d</div><div class="l">queries lower on CH in every round%s</div></div>' % (
             ch_all, len(sc), ("; %d lower on OS-OPT" % os_all) if os_all else "")),
         ('<div class="k"><div class="v">%s</div><div class="l">per round (%d rounds, one fresh stack each)</div></div>' % (
@@ -892,11 +896,40 @@ def field_counts(run_paths) -> dict:
     return out
 
 
-def _schemas(root: str, run_paths=()) -> list:
-    """The two tables of the current comparison (model.ch_system): the OS-OPT index beside the ClickHouse table."""
+def _w2_schema() -> dict:
+    """D-369: the one W2 table: the OS-OPT index body as TC-ING-01 sends it (w2schema.os_body) beside the ClickHouse
+    w2_logs table. Both systems name every W2 field alike (D-306), so each field pairs with the column of its name."""
+    from .. import chschema, w2schema
+    from .model import ch_system
+    cs = ch_system()
+    # the W2 DDL takes a plain identifier as its database; the appendix shows the placeholder the W1 tables show
+    ddl = chschema.local_ddl(cs, "db", chschema.W2).replace(" db.", " <db>.", 1)
+    body = w2schema.os_body()
+    cols, idx, keys = envinfo._ch_table(ddl)
+    keys = dict(keys, **{"PARTITION BY": keys.get("PARTITION BY") or "(none)"})     # W2 is not partitioned
+    ch_types = dict(cols)
+    props = (body.get("mappings") or {}).get("properties") or {}
+    pairs = []
+    for f, v in props.items():
+        ft = str(v.get("type", "object")) + (" (index: false)" if v.get("index") is False else "")
+        if f in ch_types:
+            pairs.append((f, ft, f, ch_types[f], ""))
+        else:
+            pairs.append((f, ft, "(none)", "", "no ClickHouse column"))
+    pairs += [("(none)", "", c, t, "no OS-OPT field") for c, t in cols if c not in props]
+    return {"label": "W2 logs", "ch": chschema.table(cs, chschema.W2), "os": "obench-w2", "cols": cols, "idx": idx,
+            "keys": keys, "pairs": pairs, "ddl": ddl, "osj": json.dumps(body, indent=2), "nos": len(props),
+            "fields": (len(props), "the W2 schema file's fields"), "loaded": None}
+
+
+def _schemas(root: str, run_paths=(), workload: str = "w1") -> list:
+    """The tables of the current comparison (model.ch_system): the OS-OPT index beside the ClickHouse table; a W2
+    report has the one W2 table (D-369)."""
     from .. import chschema
     from . import targetmap
     from .model import ch_system
+    if workload == "w2":
+        return [_w2_schema()]
     cs = ch_system()
     counts = field_counts(run_paths)
     out = []
@@ -958,13 +991,13 @@ def _loaded_html(t) -> str:
             "not set" if x["want"] is None else escape(json.dumps(x["want"]))) for x in ld["diff"]))
 
 
-def tables_html(root: str, run_paths=()) -> str:
+def tables_html(root: str, run_paths=(), workload: str = "w1") -> str:
     from ..systems import NAME as SYS_NAME
     from .model import ch_system
     out = ['<p class="mut sm">Each OS-OPT field beside the ClickHouse column or map key that holds the same value, from '
            'the schema files of this code tree. Both systems load the same rows (gate G-03 checks counts per group '
            'and totals after each load).</p>']
-    for t in _schemas(root, run_paths):
+    for t in _schemas(root, run_paths, workload):
         k = t["keys"]
         rows = "".join('<tr><td><code>%s</code></td><td class="mut">%s</td><td><code>%s</code></td><td class="mut">%s'
                        '</td></tr>' % (escape(f), escape(ft), escape(c if c != "(none)" else "-"), escape(n or ct))
@@ -1142,7 +1175,8 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     if window_html(doc):
         secs.append(("window", "Time-range scaling (TC-WIN-01)", window_html(doc)))
     secs += [("tables", "Appendix 1. Table definitions",
-             tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),
+             tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)],
+                         str((doc.get("workload") or {}).get("id") or "w1"))),
             ("queries", "Appendix 2. Query set", queries_html(qs, full_ids))]
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
