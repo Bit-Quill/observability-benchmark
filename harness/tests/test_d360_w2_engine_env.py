@@ -39,3 +39,12 @@ def test_the_w2_database_name_holds_in_a_worker_env():
     from obench.env import names
     env = multi.worker_env({"load": "r1", "clickhouse_database": "obench_r1"}, {"workload": "w2", "jobs": []})
     assert chschema.database_for(names(env), "ch", "w2") == names(env)["w2_database"] == "obench_r1_w2"
+
+
+def test_the_driver_floor_cross_check_reads_the_w2_database_in_a_w2_run():
+    """D-361: TC-CAL-01's ClickHouse cross-check ran the W2 queries in the ClickStack database (UNKNOWN_DATABASE)."""
+    from obench.qualify.cal import cross_database
+    env = {"load": "r1", "clickhouse_database": "obench_r1"}
+    assert cross_database(env, "cs") == "obench_r1_cs" and cross_database(env, "ch") == "obench_r1"
+    env["workload"] = "w2"
+    assert cross_database(env, "cs") == cross_database(env, "ch") == "obench_r1_w2"
