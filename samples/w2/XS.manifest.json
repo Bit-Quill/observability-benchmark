@@ -38,45 +38,45 @@
  ],
  "files": [
   {
-   "bytes": 50642628,
+   "bytes": 50982898,
    "path": "w2/part-000000.parquet",
    "row_id_first": 0,
    "row_id_last": 249999,
    "rows": 250000,
-   "sha256": "0403afab3a0fa45ef137da2b88209d02d17e14a3cec29d834ae1e8f773c82d16",
+   "sha256": "111c048d435030bb24911ed809847e4eee55a02aabc6a9053683f4eedfaec85d",
    "signal": "w2",
    "ts_first_ns": 1767225600434164145,
    "ts_last_ns": 1767375320582405145
   },
   {
-   "bytes": 51114717,
+   "bytes": 51441207,
    "path": "w2/part-000001.parquet",
    "row_id_first": 250000,
    "row_id_last": 499999,
    "rows": 250000,
-   "sha256": "23ebfc74cfaff6c57dc1ed5c33e03d74ca42a2d77ea6e8d532fd8e2a35c53c44",
+   "sha256": "cd706549e72d033e70c85b67487a9ee148bd5548650052b393448c1d7761ba12",
    "signal": "w2",
    "ts_first_ns": 1767375321083755672,
    "ts_last_ns": 1767531638684730430
   },
   {
-   "bytes": 50989584,
+   "bytes": 51327001,
    "path": "w2/part-000002.parquet",
    "row_id_first": 500000,
    "row_id_last": 749999,
    "rows": 250000,
-   "sha256": "176e5de3b253a5ef5594e1c4341d1d9eb8df4dbb7914fe7e20f60e678318d104",
+   "sha256": "8909038fc08b9557f7109df20e563f5f9fda55c413043c9bea585a8f8423f3b4",
    "signal": "w2",
    "ts_first_ns": 1767531639136657151,
    "ts_last_ns": 1767686418939902807
   },
   {
-   "bytes": 51102472,
+   "bytes": 51438648,
    "path": "w2/part-000003.parquet",
    "row_id_first": 750000,
    "row_id_last": 999999,
    "rows": 250000,
-   "sha256": "ca880115864e782d80d804df392c6285fabbc23f8a90924b4ae408a1ef9624dc",
+   "sha256": "7102eb4ec645b9b5cfb9ae86b289e160b11b51e27bce83898660cb9bf4597755",
    "signal": "w2",
    "ts_first_ns": 1767686419544241346,
    "ts_last_ns": 1767830399566311303
@@ -86,8 +86,8 @@
  "not_loaded": {
   "row_id": "the generator's row position; no table or index has it"
  },
- "numpy": "2.5.4",
- "pyarrow": "26.0.1",
+ "numpy": "2.1.3",
+ "pyarrow": "18.1.0",
  "row_order": "ascending timestamp within each file and across the files",
  "rows": {
   "w2": 1000000

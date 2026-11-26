@@ -25,7 +25,7 @@ import time
 from html import escape
 
 from . import viz
-from .. import conndiag, failedexec, loaderrors, mergefail
+from .. import conndiag, failedexec, loaderrors, mergefail, oscomposite
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -150,6 +150,24 @@ def rc_html(units) -> str:
         out.append('<h4 id="rc-%s">Round %s, %s, %s, run %s (gates failed: %s)</h4>%s' % (
             escape(fx_anchor(u)), u["round"], escape(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
             escape(", ".join(u["gates_failed"]) or "-"), table(failedexec.ROWCHECK_HEAD, rc_rows(u["row_checks_unread"]))))
+    return "".join(out)
+
+
+MA_NOTE = ('G-22 passes these load units with the differences below accepted (D-357): an index of the composite '
+           'data format (Parquet primary, Lucene secondary) sets <code>store: true</code> on every text field by '
+           'itself, while the schema file does not set it. Every other mapping difference still fails G-22.')
+
+
+def ma_html(units) -> str:
+    """D-357: per load unit, the mapping differences G-22 accepted (oscomposite.accepted_of)."""
+    if not units:
+        return ""
+    out = ['<h3 id="mapping-accepted">Mapping differences accepted (G-22)</h3><p class="note">%s</p>' % MA_NOTE]
+    for u in sorted(units, key=lambda x: (x["round"], x["test"], x["system"])):
+        out.append('<h4 id="ma-%s">Round %s, %s, %s, run %s: G-22 %s</h4><ul>%s</ul>' % (
+            escape(fx_anchor(u)), u["round"], escape(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
+            "fail" if "G-22" in (u.get("gates_failed") or []) else "pass",
+            "".join("<li>%s</li>" % escape(x) for x in u["mapping_accepted"])))
     return "".join(out)
 
 
@@ -1335,8 +1353,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             continue
         nr.append({"test": tid, "title": t.get("title") or tid, "reason": not_run_reason(tid, t, name, keep)})
     # gates per unit; an invalid or failed unit lists the executions the client recorded as failed (D-173)
-    fx_units, fl_units, rc_units = [], [], []
+    fx_units, fl_units, rc_units, ma_units = [], [], [], []
     for u in current:
+        ma = oscomposite.accepted_of(u["dir"]) if u.get("dir") else []
+        if ma:                                  # D-357: what G-22 accepted, shown for a unit of any status
+            u["mapping_accepted"] = ma
+            ma_units.append(u)
         if u["status"] in FX_STATUSES and u.get("dir"):
             fx = failedexec.for_unit(u["dir"])
             if fx:
@@ -1356,14 +1378,17 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         fx = u.get("failed_executions")
         grows.append([u["round"], _tlink(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
                       "a%s of %d" % (u["current"], len(u["attempts"])), _ust(u),
-                      ('<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) + (
+                      (('<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) + (
                           ' (<a href="#fx-%s">%d failed execution%s</a>)' % (
                               escape(fx_anchor(u)), fx["failed_total"], "" if fx["failed_total"] == 1 else "s")
                           if fx else "") + (
                           ' (<a href="#fl-%s">%d failed load request%s</a>)' % (
                               escape(fx_anchor(u)), u["failed_loads"]["failed_total"],
                               "" if u["failed_loads"]["failed_total"] == 1 else "s")
-                          if u.get("failed_loads") else "")) if u["gates_failed"] else "-"])
+                          if u.get("failed_loads") else "")) if u["gates_failed"] else "-") + (
+                          ' (<a href="#ma-%s">G-22: %d mapping difference%s accepted</a>)' % (
+                              escape(fx_anchor(u)), len(u["mapping_accepted"]),
+                              "" if len(u["mapping_accepted"]) == 1 else "s") if u.get("mapping_accepted") else "")])
     counts = {}
     for u in current:
         counts[u["status"]] = counts.get(u["status"], 0) + 1
@@ -1467,7 +1492,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
            're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
          + viz.validity(current, ran, _tlink)
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
-         + fx_html(fx_units) + fl_html(fl_units) + rc_html(rc_units)
+         + fx_html(fx_units) + fl_html(fl_units) + rc_html(rc_units) + ma_html(ma_units)
          + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">List-price estimates (D-200): on-demand list prices '
          'from each stack\'s environment file (the repository\'s constants in infra/deploy/topologies.yaml, copied '
@@ -1507,6 +1532,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                                                if u.get("failed_loads") else {}),
                                                             **({"row_checks_unread": u["row_checks_unread"]}
                                                                if u.get("row_checks_unread") else {}),
+                                                            **({"mapping_accepted": u["mapping_accepted"]}
+                                                               if u.get("mapping_accepted") else {}),
                                                             **({"engine_status": u["engine_status"],
                                                                 "rederived": ", ".join(u["rederived"].get("rules") or
                                                                                        ["H-30"])}

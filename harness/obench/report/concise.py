@@ -183,7 +183,9 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
     mq = mg.get("queries") or {}
     common = set((mg.get("common") or {}).get("ids") or [])
     excl = {e["qid"]: e.get("per_run") or [] for e in doc.get("exclusions") or []}
-    wq = {} if doc.get("workload") else (wa.get("queries") or {})   # D-309: the W1 appendix lists W1 queries only
+    # D-309: the W1 appendix lists W1 queries only; D-363: a W2 report lists the W2 records (explain.workload_appendix)
+    wl = str((doc.get("workload") or {}).get("id") or "w1")
+    wq = {q: v for q, v in (wa.get("queries") or {}).items() if str((v or {}).get("workload") or "w1") == wl}
     notes = doc.get("validation_notes") or {}       # the catalog's explanation of each outcome other than match
     out = []
     for qid in list(wq) + [q for q in mq if q not in wq]:
@@ -201,6 +203,7 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
                 why = "; ".join("%s cannot run it as written: %s" % (NAME.get(s, s), t) for s, t in sorted(uns.items()))
             why = why or ("Not timed in this campaign." if st == "untimed" else "Not kept by every round's answer gate.")
         out.append({"id": qid, "title": w.get("title") or qid, "level": w.get("level") or 0,
+                    "level_label": w.get("level_label") or "",
                     "uc": facts.get("Use cases", ""), "data": w.get("data") or "", "what": facts.get("What it measures", ""),
                     "window": (facts.get("Window") or "").split(" (")[0], "status": st, "why": why,
                     "ratio": v.get("geomean"), "spread": v.get("spread"), "per": v.get("per_stack") or [],
@@ -344,6 +347,26 @@ def merge_failures_html(doc: dict) -> str:
                 mergefail.ANCHOR, escape(mergefail.TITLE), "".join("<p>%s</p>" % escape(mergefail.explanation(r, mf[r]))
                                                                     for r in sorted(mf, key=int)),
                 FULL, mergefail.ANCHOR, table(mergefail.HEAD, rws)))
+
+
+def mapping_accepted_html(units: list) -> str:
+    """D-357: the mapping differences G-22 accepted, per load unit (the full report's gates section has the same
+    lines); "" when none."""
+    mu = [u for u in units if u.get("mapping_accepted")]
+    if not mu:
+        return ""
+    from .campaign_tests import NAME as TNAME, fx_anchor
+    out = ['<h3 id="mapping-accepted">Mapping differences accepted (G-22)</h3><p class="mut sm">An index of the '
+           'composite data format sets <code>store: true</code> on every text field by itself; G-22 accepts that one '
+           'difference from the schema file and fails every other (D-357). The <a href="%s#mapping-accepted">full '
+           'report</a> has the same lines next to the gates.</p>' % FULL]
+    for u in sorted(mu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        out.append('<p><b>Round %s, <a href="%s#ma-%s">%s</a>, %s</b>: G-22 %s</p><ul>%s</ul>' % (
+            u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+            TNAME.get(u.get("system"), u.get("system")),
+            "fail" if "G-22" in (u.get("gates_failed") or []) else "pass",
+            "".join("<li>%s</li>" % escape(str(x)) for x in u["mapping_accepted"])))
+    return "".join(out)
 
 
 def test_rows(doc: dict, wa: dict, qs: list) -> list:
@@ -972,6 +995,11 @@ def _pair(rd: dict) -> str:
                 (" (database %s)" % escape(db)) if db else "", escape(sql or "(not sent)")))
 
 
+def _level_label(q: dict) -> str:
+    """'Level 2: Group-by count': the W1 catalog's label, or the label of the query's own workload catalog (D-363)."""
+    return ("Level %d: %s" % (q["level"], q["level_label"])) if q.get("level_label") else CATS.label("lvl%d" % q["level"])
+
+
 def query_entry(q: dict, full_ids: set) -> str:
     qid = escape(q["id"])
     per = " / ".join(("%.2f" % x) if x else "-" for x in q["per"])
@@ -993,7 +1021,7 @@ def query_entry(q: dict, full_ids: set) -> str:
     return ('<section class="xe cq" id="q-%s" data-kind="Query" data-key="%s" data-home="lat-%s"><h3><code>%s</code> %s'
             '%s</h3><p class="xk">%s%s%s%s</p>%s%s%s%s%s%s</section>' % (
                 qid, qid, qid, qid, escape(q["title"]), _badge(q),
-                escape(CATS.label("lvl%d" % q["level"])) if q["level"] else "query outside the catalog",
+                escape(_level_label(q)) if q["level"] else "query outside the catalog",
                 (" &middot; " + escape(q["uc"])) if q["uc"] else "",
                 (" &middot; reads <code>%s</code> on CH, <code>%s</code> on OS-OPT" % tbl) if tbl else "",
                 (" &middot; window " + escape(q["window"])) if q["window"] else "",
@@ -1008,7 +1036,8 @@ def queries_html(qs: list, full_ids: set) -> str:
     out = ['<p class="mut sm">Every query of the catalog, by level, with the texts sent to each system. A query id in '
            'the latency table opens its entry here in the side panel.</p>']
     for lv in sorted({q["level"] for q in qs}):
-        out.append("<h3>%s</h3>" % escape(CATS.label("lvl%d" % lv) if lv else "Other queries"))
+        out.append("<h3>%s</h3>" % escape(_level_label(next(q for q in qs if q["level"] == lv)) if lv else
+                                          "Other queries"))
         out += [query_entry(q, full_ids) for q in qs if q["level"] == lv]
     return "".join(out)
 
@@ -1102,7 +1131,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
-             + storage_errors_html(doc) + window_errors_html(doc)),
+             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs))]
     from .logslayout import html as layout_html
     lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)
