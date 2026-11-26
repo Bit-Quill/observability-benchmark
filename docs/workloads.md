@@ -312,7 +312,7 @@ The throughput post-plan (D-71) uses the same mixes and arrival rule. TC-CON-05 
 | PPL `lookup`, `timechart`, SQL `MINUS`, `FILTER (WHERE ...)` | fail on OS-OPT as tested (pilot E4); listed in TC-CAP-01 |
 | Source queries S7, L5, QB6, QB13 (group, sort or dedup by `body`) and QB5 (a select without `head`) | left out of the unified set, and no query covers them: `body` is a high-cardinality text field whose cost depends on how it is mapped; QB5 with a `head` is Q6. QB13 stays as the TC-LIM-01 probe `LIM-DEDUPBODY` (D-104) |
 
-## 6. W2: the second workload (D-305..D-312, D-348..D-352)
+## 6. W2: the second workload (D-305..D-312, D-348..D-354)
 
 W2 checks that the comparison does not rest on one generator: a second dataset of another shape, its own schemas,
 queries and plans, scored apart. W2 is modelled on the public description of a one-billion-log container-logs
