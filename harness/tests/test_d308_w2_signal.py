@@ -157,18 +157,63 @@ def test_w1_schema_records_and_w2_records():
 def test_prepare_lists_w2_datasets_apart(tmp_path):
     from obench import prepare
     man = json.load(open(os.path.join(ROOT, "samples", "w2", "XS.manifest.json")))
+    pools_src = open(os.path.join(ROOT, "samples", "w2", "XS.pools.json")).read()
+
+    def fetch(env, prefix, dest, workers=8):          # as loaders.dataset.fetch_dataset: the manifest's files only
+        os.makedirs(dest, exist_ok=True)
+        json.dump(man, open(os.path.join(dest, "manifest.json"), "w"))
+        return {"manifest": man, "files": 4}
+
+    def pools_fetch(env, prefix, d):                   # as prepare.fetch_pools: pools.json from the dataset's prefix
+        p = os.path.join(str(d), "pools.json")
+        open(p, "w").write(pools_src)
+        return p
+    env = {"datasets": {"S": {"manifest": "w1"}}}
+    prepare.add_w2(env, str(tmp_path), {"S": "datasets/w2/v1/S/seed-42"}, fetch, pools_fetch)
+    assert env["datasets"] == {"S": {"manifest": "w1"}}
+    assert env["datasets_w2"]["S"]["root"] == str(tmp_path / "w2" / "S")
+    assert env["datasets_w2"]["S"]["pools"] == str(tmp_path / "w2" / "S" / "pools.json")
+    with pytest.raises(RuntimeError, match="not a W2 dataset"):
+        prepare.add_w2({}, str(tmp_path), {"S": "x"}, lambda *a, **k: {"manifest": {"generator": "obgen"}, "files": 1},
+                       pools_fetch)
+
+
+def test_prepare_refuses_a_w2_dataset_without_its_pools(tmp_path):
+    """D-359: the manifest does not list pools.json; without it every W2 query would render placeholder literals."""
+    from obench import prepare
+    man = json.load(open(os.path.join(ROOT, "samples", "w2", "XS.manifest.json")))
 
     def fetch(env, prefix, dest, workers=8):
         os.makedirs(dest, exist_ok=True)
-        json.dump(man, open(os.path.join(dest, "manifest.json"), "w"))
-        open(os.path.join(dest, "pools.json"), "w").write("{}")
         return {"manifest": man, "files": 4}
-    env = {"datasets": {"S": {"manifest": "w1"}}}
-    prepare.add_w2(env, str(tmp_path), {"S": "datasets/w2/v1/S/seed-42"}, fetch)
-    assert env["datasets"] == {"S": {"manifest": "w1"}}
-    assert env["datasets_w2"]["S"]["root"] == str(tmp_path / "w2" / "S") and env["datasets_w2"]["S"]["pools"]
-    with pytest.raises(RuntimeError, match="not a W2 dataset"):
-        prepare.add_w2({}, str(tmp_path), {"S": "x"}, lambda *a, **k: {"manifest": {"generator": "obgen"}, "files": 1})
+    with pytest.raises(RuntimeError, match="has no pools.json"):
+        prepare.add_w2({}, str(tmp_path), {"S": "p"}, fetch, lambda env, prefix, d: None)
+
+    def other(env, prefix, d):
+        p = os.path.join(str(d), "pools.json")
+        open(p, "w").write(json.dumps({"workload": "w1"}))
+        return p
+    with pytest.raises(RuntimeError, match="not w2"):
+        prepare.add_w2({}, str(tmp_path), {"S": "p"}, fetch, other)
+
+
+def test_prepare_fetches_w2_pools_from_the_prefix(tmp_path, monkeypatch):
+    """D-359: add_w2's default pools fetch is fetch_pools (the dataset prefix's pools.json, as for W1)."""
+    from obench import prepare
+    man = json.load(open(os.path.join(ROOT, "samples", "w2", "XS.manifest.json")))
+    seen = []
+
+    def fake_pools(env, prefix, d):
+        seen.append(prefix)
+        p = os.path.join(str(d), "pools.json")
+        os.makedirs(str(d), exist_ok=True)
+        open(p, "w").write(json.dumps({"workload": "w2"}))
+        return p
+    monkeypatch.setattr(prepare, "fetch_pools", fake_pools)
+    env = {}
+    prepare.add_w2(env, str(tmp_path), {"XS": "datasets/w2/v3/XS/42"},
+                   lambda e, prefix, dest, workers=8: {"manifest": man, "files": 4})
+    assert seen == ["datasets/w2/v3/XS/42"] and env["datasets_w2"]["XS"]["pools"].endswith("w2/XS/pools.json")
 
 
 def test_preload_and_mapping_checks_know_the_w2_index():
