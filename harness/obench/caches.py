@@ -27,6 +27,12 @@ D-322: `convert` changes an existing index to the policy without a reload: `inde
 documents, the segment list of every shard (name, documents, size), the sort, every other setting and the mapping
 before and after (the store size and the translog are recorded: a close flushes the translog); any difference, or
 a close or update the domain refuses, makes it refuse with a message that the index must be loaded again.
+
+D-365: W01-W19 of a W2 run have no time window, so their texts repeat on a load. The conductor checks the capture of a
+W2 run (`w2_problems`) and halts the run before that step (`preflight_failed`, each setting and its value in the
+reason) when the OS-OPT W2 index has either cache not false, or the ClickHouse queries are not sent with
+`use_query_condition_cache = 0` or have the query cache on. A capture that halted the run is kept with the problems
+(`w2_refused`) and read again on the next resume.
 """
 from __future__ import annotations
 
@@ -187,6 +193,44 @@ def os_problems(rec: dict) -> list:
             v = (r.get(k) or {}).get("value")
             if r.get("readable") is False or str(v).lower() != want:
                 out.append("%s %s=%s" % (ix, k, v))
+    return out
+
+
+def _off(v) -> bool:
+    return str(v).strip().lower() in ("0", "false")
+
+
+def w2_problems(rec: dict) -> list:
+    """D-365: the cache settings of a capture that let a W2 round repeat its texts unsafely, each named with its value
+    ([] when none). W01-W19 have no time window, so their texts repeat on a load; that is safe only while no result
+    or filter cache can answer them: both index caches of the OS-OPT W2 index false, and ClickHouse queries sent with
+    `use_query_condition_cache = 0` (D-323) and without the query cache (`use_query_cache`, the run's query settings
+    over the live session value)."""
+    rec = rec or {}
+    out = []
+    if "os" in rec or rec.get("os_error"):
+        w2 = {ix: r for ix, r in (rec.get("os") or {}).items() if r.get("kind") == "W2"}
+        if rec.get("os_error") or not w2:
+            out.append("OS-OPT W2 index caches not readable (%s)" % (rec.get("os_error") or "no W2 index in the capture"))
+        for ix, r in sorted(w2.items()):
+            for k in OS_KEYS:
+                v = (r.get(k) or {}).get("value")
+                if r.get("readable") is False or v is None or not _off(v):
+                    out.append("%s %s=%s (%s)" % (ix, k, "not readable" if r.get("readable") is False else v,
+                                                  (r.get(k) or {}).get("source") or "no value"))
+    if "ch_query_settings" in rec:
+        qs = rec.get("ch_query_settings") or {}
+        v = qs.get("use_query_condition_cache")
+        if v is None or not _off(v):
+            out.append("ClickHouse use_query_condition_cache=%s (the run's ch_query_settings must send 0, D-323)"
+                       % ("not set" if v is None else v))
+        if "use_query_cache" in qs:
+            v, src = qs["use_query_cache"], "the run's ch_query_settings"
+        else:
+            v = ((((rec.get("ch") or {}).get("settings") or {}).get("use_query_cache")) or {}).get("value")
+            src = "session value" if v is not None else (rec.get("ch_error") or "not readable")
+        if v is None or not _off(v):
+            out.append("ClickHouse use_query_cache=%s (%s)" % ("not readable" if v is None else v, src))
     return out
 
 

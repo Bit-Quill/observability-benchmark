@@ -651,19 +651,37 @@ class Conductor:
                        source=rec.get("source"))
         return rec
 
-    def caches_before(self, step) -> None:
+    def caches_steps(self, steps):
+        """D-317: the steps the first of which reads both systems' caches, or None: the fake backend, or a run that
+        has its caches.json already. D-365: a capture that halted a W2 run (`w2_refused`) is read again."""
+        if self.env.get("kind") == "fake":
+            return None
+        if os.path.exists(self.run.p(CACHES_FILE)) and not (read_json(self.run.p(CACHES_FILE), {}) or {}).get(
+                "w2_refused"):
+            return None
+        return prefilter_steps(steps)
+
+    def caches_before(self, step) -> str | None:
         """D-317: the caches of both systems (obench.caches), read once, before the first OS-OPT step after the logs
-        load; caches.json."""
+        load; caches.json. D-365: in a W2 run, the reason to halt before the step when a cache that could answer a
+        repeated W01-W19 text is on (caches.w2_problems), else None."""
         at = getattr(self, "_caches_at", None)
         if not at or step.key not in at:
-            return
+            return None
         self._caches_at = None
         from . import caches
         rnd = step.round
         rec = caches.capture(self.lane_env("os", rnd), self.lane_env("cs", rnd))
         rec["before_step"] = step.key
+        bad = caches.w2_problems(rec) if self.env.get("workload") == "w2" else []
+        if bad:
+            rec["w2_refused"] = bad
         write_json(self.run.p(caches.FILE), rec)
-        self.run.event("caches", problems=caches.os_problems(rec)[:5])
+        self.run.event("caches", problems=caches.os_problems(rec)[:5], **({"w2_refused": bad} if bad else {}))
+        if bad:
+            return ("D-365: a W2 round repeats its W01-W19 texts, so no result or filter cache may be on: "
+                    + "; ".join(bad))
+        return None
 
     def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
@@ -688,8 +706,7 @@ class Conductor:
             self.run.event("halt", state="preflight_failed", reason=why)
             return st
         self.prefilter_enter(steps)
-        self._caches_at = None if self.env.get("kind") == "fake" or os.path.exists(self.run.p(CACHES_FILE)) \
-            else prefilter_steps(steps)
+        self._caches_at = self.caches_steps(steps)
         for rec in st["steps"]:
             if rec["status"] in ("done", "skipped", "invalid"):
                 continue
@@ -701,7 +718,12 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
-            self.caches_before(step)               # D-317: both systems' caches, read once at the same point
+            why = self.caches_before(step)         # D-317: both systems' caches, read once at the same point
+            if why:                                # D-365: a W2 round with a cache on stops before its step
+                st.update(state="preflight_failed", halted={"reason": why, "before": rec["key"], "at": now_iso()})
+                self.run.save_state(st)
+                self.run.event("halt", state="preflight_failed", reason=why)
+                return st
             # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
             # other units run again, and a step with every unit done is closed with those results
