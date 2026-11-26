@@ -28,8 +28,8 @@ def test_os_body_is_the_logs_settings_without_the_sort_plus_the_w2_file():
 
 def test_same_index_presence_on_both_systems():
     ddl = w2schema.local_ddl("obench_r1_w2")
-    blooms = re.findall(r"INDEX \w+ (\w+) TYPE bloom_filter\(0\.01\) GRANULARITY 1", ddl)
-    assert sorted(blooms) == ["pod", "span_id", "trace_id"]
+    ids = re.findall(r"INDEX \w+ (\w+) TYPE text\(tokenizer = 'array'\)", ddl)     # D-364 (was bloom_filter)
+    assert sorted(ids) == ["pod", "span_id", "trace_id"]
     assert "lower(message) TYPE text(tokenizer = 'splitByNonAlpha')" in ddl
     assert not re.search(r"INDEX \w+ container", ddl)
     assert "ORDER BY (timestamp)" in ddl and "PARTITION BY" not in ddl
