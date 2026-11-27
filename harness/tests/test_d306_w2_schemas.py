@@ -37,7 +37,8 @@ def test_same_index_presence_on_both_systems():
     indexed = sorted(k for k, v in props.items() if v["type"] in ("keyword", "text") and v.get("index", True))
     assert indexed == sorted(w2schema.INDEXED_OS)
     assert props["container"] == {"type": "keyword", "index": False}
-    assert props["message"] == {"type": "text", "analyzer": "w2_split"}
+    # D-376: documents only (no frequencies or positions) and no norms; no W2 query uses phrases or scores
+    assert props["message"] == {"type": "text", "analyzer": "w2_split", "index_options": "docs", "norms": False}
 
 
 def test_every_generated_column_on_both_systems():
