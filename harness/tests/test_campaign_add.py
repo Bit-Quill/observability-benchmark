@@ -52,8 +52,14 @@ class Sh:
     """systemctl and sudo, faked. `enable --now` runs the engine's first poll: the real engine (fake AWS and SSH)
     on the instance's spec and bindings, one step per job, then its registry upsert."""
 
-    def __init__(self, home, active=(), poll=True, deploy=False):
+    def __init__(self, home, active=(), poll=True, deploy=False, late=False):
         self.home, self.active, self.poll, self.deploy, self.calls = home, set(active), poll, deploy, []
+        self.late, self.pending = late, None      # late: the first poll runs on the add's first sleep (D-374)
+
+    def sleep(self, s):
+        if self.pending:
+            argv, self.pending = self.pending, None
+            self._poll(argv)
 
     def __call__(self, argv):
         self.calls.append(argv)
@@ -65,24 +71,30 @@ class Sh:
         if argv[:2] == ["systemctl", "is-active"]:
             return subprocess.CompletedProcess(argv, 0, "active\n" if argv[2] in self.active else "inactive\n", "")
         if argv[:4] == ["sudo", "systemctl", "enable", "--now"] and self.poll:
-            cid = argv[4][len("obench-campaign@"):-len(".service")]
-            inst = self.home / "instances" / cid
-            env = dict(l.split("=", 1) for l in (inst / "instance.env").read_text().split())
-            e = FakeEngine(env["SPEC"], env["BINDINGS"], log=lambda m: None)
-            for j in e.spec.jobs:
-                if self.deploy:
-                    e.bind["stacks"][j.stack]["existing"] = False      # an engine that would deploy
-                    (e.home / "stacks" / e.bind["stacks"][j.stack]["run_id"] / "env.json").unlink(missing_ok=True)
-                e.step(j)
-            e.save()
-            registry.upsert(e)
+            if self.late:
+                self.pending = argv
+            else:
+                self._poll(argv)
         return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def _poll(self, argv):
+        cid = argv[4][len("obench-campaign@"):-len(".service")]
+        inst = self.home / "instances" / cid
+        env = dict(l.split("=", 1) for l in (inst / "instance.env").read_text().split())
+        e = FakeEngine(env["SPEC"], env["BINDINGS"], log=lambda m: None)
+        for j in e.spec.jobs:
+            if self.deploy:
+                e.bind["stacks"][j.stack]["existing"] = False      # an engine that would deploy
+                (e.home / "stacks" / e.bind["stacks"][j.stack]["run_id"] / "env.json").unlink(missing_ok=True)
+            e.step(j)
+        e.save()
+        registry.upsert(e)
 
 
 def _add(home, sh, **k):
     lines = []
     rc = instance.add(str(home / "bindings.yaml"), k.pop("spec", SPEC), k.pop("stacks", STACKS), sh=sh,
-                      sleep=lambda s: None, out=lines.append, **k)
+                      sleep=sh.sleep, out=lines.append, **k)
     return rc, lines
 
 
@@ -149,6 +161,31 @@ def test_an_existing_instance_or_registered_id_is_refused_and_replace_moves_it_a
         _add(ctl, Sh(ctl))
     with pytest.raises(instance.Refused, match="with another home"):
         _add(ctl, Sh(ctl), replace=True)
+
+
+def test_replace_waits_for_the_new_engines_first_poll_not_the_old_entry(ctl):
+    """D-374: after --replace the registry still lists the old engine (same id and home, a last_poll_at) until the
+    new engine's first poll, which a real unit makes after `enable --now` returns."""
+    assert _add(ctl, Sh(ctl))[0] == 0
+    old = json.loads((ctl / "campaigns.json").read_text())["campaigns"][0]
+    sh = Sh(ctl, late=True)
+    rc, out = _add(ctl, sh, replace=True)
+    assert rc == 0 and out[-1] == "ADD=ok s-dry-run-02", out
+    assert sh.pending is None and not any("no first poll" in x for x in out)
+    st = json.loads((ctl / "instances" / "s-dry-run-02" / "home" / "state" / "campaign-state.json").read_text())
+    reg = json.loads((ctl / "campaigns.json").read_text())["campaigns"]
+    assert [c["id"] for c in reg] == ["s-dry-run-02"] and reg[0]["started_at"] == st["created"]
+    assert old["home"] == reg[0]["home"]
+
+
+def test_replace_reports_no_first_poll_when_the_new_engine_never_polls(ctl):
+    assert _add(ctl, Sh(ctl))[0] == 0
+    t = iter(range(0, 10 ** 6, 400))
+    lines = []
+    rc = instance.add(str(ctl / "bindings.yaml"), SPEC, STACKS, sh=Sh(ctl, poll=False), replace=True,
+                      sleep=lambda s: None, clock=lambda: next(t), out=lines.append)
+    assert rc == 3 and lines[-1] == "ADD=fail s-dry-run-02"
+    assert any(x.startswith("no first poll of obench-campaign@s-dry-run-02.service") for x in lines), lines
 
 
 @pytest.mark.parametrize("stacks,msg", [
