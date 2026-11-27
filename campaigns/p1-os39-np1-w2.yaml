@@ -10,10 +10,10 @@
 # Every job (D-378, D-386): the domain must hold search.concurrent.max_slice_count equal to its data nodes' processor
 # count ("CPU": 16 on or2.4xlarge.search; os_expect_cluster_settings); the run halts before its first unit otherwise.
 # The domain's owner sets it; the benchmark sets no cluster setting (D-270).
-# `deploy/campaign-add.sh --spec campaigns/p1-os39-np1-w2.yaml --stack WX=<WX run> --stack WS=<WS run> --stack WM=<WM
-# run> --tree <commit>` binds the three kept stacks (D-170, D-173). Topology, region, pins, datasets and frozen loader
-# settings are those of campaigns/p1-os39-w2n.yaml. No run signal: adding the campaign is the operator's go. The
-# stacks are kept after the rounds (teardown: false, D-118).
+# `deploy/campaign-add.sh --spec campaigns/p1-os39-np1-w2.yaml --stack WX=<WX run> --stack WS=<WS run> --stack
+# WM=<WM run> --tree <commit>` binds the three kept stacks (D-170, D-173). Topology, region, pins, datasets and
+# frozen loader settings are those of campaigns/p1-os39-w2n.yaml. No run signal: adding the campaign is the
+# operator's go. The stacks are kept after the rounds (teardown: false, D-118).
 schema: obench-campaign/1
 name: p1-os39-np1-w2
 topology: headline-v2-euw1
