@@ -237,6 +237,32 @@ class Conductor:
         write_json(self.run.p("reuse-check.json"), prev)
         return why
 
+    def settings_problem(self, steps) -> str | None:
+        """D-378: before the first unit of an execution (a resume too), every round with an OS-OPT unit reads the
+        domain's cluster settings once and compares the settings the job expects (env `os_expect_cluster_settings`);
+        cluster-settings-check.json. A differing or unreadable setting halts the run before any unit, so a load is not
+        spent on a domain that is configured otherwise. -> the halt reason, or None."""
+        from .qualify import hooks
+        if self.env.get("kind") == "fake" or not hooks.expected_settings(self.env):
+            return None
+        from .backends.ppl import os_http
+        rounds = sorted({s.round for s in steps if {"os", "both"} & set(getattr(s, "systems", None) or ())})
+        checks, problems = [], []
+        for r in rounds:
+            env = self.lane_env("os", r)
+            exp = hooks.expected_settings(env)
+            code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
+            got = hooks.tracked_settings(j)["tracked"] if code == 200 else {}
+            bad = (hooks.expectation_problems(got, exp) if code == 200
+                   else ["cluster settings not readable (http %s)" % code])
+            checks.append({"round": r, "http": code, "expected": exp,
+                           "got": {k: got.get(k) for k in exp}, "problems": bad})
+            problems += ["round %s: %s" % (r, p) for p in bad]
+        write_json(self.run.p("cluster-settings-check.json"), {"at": now_iso(), "rounds": checks,
+                                                                "ok": not problems})
+        self.run.event("cluster_settings", ok=not problems, problems=problems[:5])
+        return "; ".join(problems) or None
+
     def caches_convert(self, st, by_key) -> str | None:
         """D-322: with env `os_cache_convert` and the policy `off`, each OS-OPT index this execution reads without
         loading it is converted to the policy in place (obench.caches.convert: close, set both caches, open, every
@@ -699,7 +725,8 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
-        why = self.caches_convert(st, by_key) or self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
+        why = (self.settings_problem(steps) or self.caches_convert(st, by_key) or self.reuse_problem(st, by_key)
+               or self.data_problem(st, by_key))
         if why:
             st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
             self.run.save_state(st)

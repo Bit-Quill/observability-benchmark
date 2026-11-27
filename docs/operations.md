@@ -485,7 +485,7 @@ What the engine and the harness do differently for an external domain:
 | G-01 | `GET /` version and build hash against `pins.os_version` (no service software, no update state) |
 | TC-CAL-01 | the curl cross-check uses HTTP Basic from the same file, written only into a temporary mode-600 curl config (D-175) |
 | G-04, G-08 | `_cluster/health` and the JVM uptime of `_nodes/stats`, as for every domain |
-| G-14 | the domain's own cluster settings recorded (value and source of every tracked key, D-271); nothing is set (D-270); a reading that changes within a round fails the unit |
+| G-14 | the domain's own cluster settings recorded (value and source of every tracked key, D-271); nothing is set (D-270); a reading that changes within a round fails the unit, and so does a setting the job names in `params.os_expect_cluster_settings` (for example `{search.concurrent.max_slice_count: "16"}`) with another value (D-378); the same check before the first unit halts the run (`preflight_failed`) before any unit runs: the domain's owner sets the value before the run |
 | G-15 | no index template is created or deleted: each G-15 index is created with the template's settings and mappings; the index is deleted in a `finally` (D-175, every target), and `python -m obench.qualify.template_retest leftovers --env ~/run/env-run.json [--drop]` on a client lists or drops G-15 indexes an older run left |
 | engine guards | the EC2 hosts only |
 | CloudWatch domain metrics, cold restart (G-16) | n/a, with the reason |
