@@ -488,9 +488,12 @@ def add(bindings_path: str, spec_rel: str, stack_items, hold=False, replace=Fals
     out("started %s; waiting for its first poll (at most %d s)" % (unit, wait_s))
     t_end, entry = clock() + wait_s, None
     while True:
+        # D-374: the entry must be this engine's (its started_at is the new state's created). After --replace the
+        # registry still holds the old engine's entry, with the same id and home, until the new engine's first poll.
+        created = (_json(inst / "home" / "state" / "campaign-state.json") or {}).get("created")
         entry = next((x for x in _registry(root).get("campaigns") or []
-                      if x.get("id") == cid and x.get("last_poll_at") and Path(x.get("home") or "") == inst / "home"),
-                     None)
+                      if x.get("id") == cid and x.get("last_poll_at") and Path(x.get("home") or "") == inst / "home"
+                      and created and x.get("started_at") == created), None)
         if entry or clock() > t_end:
             break
         sleep(5)
