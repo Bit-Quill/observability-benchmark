@@ -85,15 +85,43 @@ def with_defaults(b: dict, live: dict) -> tuple:
     return out, paths
 
 
+# D-380: parameters whose default is true on every field type that has them. The live mapping repeats only the
+# parameters an index was created with, so a field whose rule leaves one out must not show it live with another value.
+# (Kept here, not in obench.osmapping, whose code is in the pre-built bodies' code hash.)
+DEFAULT_TRUE = ("index", "doc_values")
+
+
+def default_problems(b: dict, live: dict) -> list:
+    """D-380: one text per live field with `index` or `doc_values` other than true where its rule (the file's field or
+    the dynamic template that maps it) leaves the parameter out."""
+    listed = osmapping.leaves(b["mappings"]["properties"])
+    fnodes = osmapping.node_map(b["mappings"]["properties"])
+    lnodes = osmapping.node_map((live or {}).get("properties") or {})
+    out = []
+    for path in sorted(osmapping.leaves((live or {}).get("properties") or {})):
+        rule = osmapping._params(fnodes[path]) if path in listed else osmapping._template_params(path, b)
+        live_node = lnodes.get(path) or {}
+        for k in DEFAULT_TRUE:
+            if k not in (rule or {}) and k in live_node and osmapping._norm(live_node[k]) != "true":
+                out.append("%s: %s is %s live, its rule leaves the default (true)" % (path, k, live_node[k]))
+    return out
+
+
 def check(b: dict, live: dict, limit: int | None = None, composite: bool = False) -> dict:
     """G-22 over one index (obench.osmapping.check), with the composite format's `store: true` on text fields
     accepted when `composite`. Adds `composite` and `composite_store` (the accepted paths) to the result, and
     `defaults` (D-371: the paths whose `index: true` the live mapping leaves out as OpenSearch's default)."""
     live, dflt = with_defaults(b, live)
+    changed = default_problems(b, live)                  # D-380
     if not composite:
-        return dict(osmapping.check(b, live, limit), composite=False, composite_store=[], defaults=dflt)
-    cmp_live, acc = prepare(b, live)
-    return dict(osmapping.check(b, cmp_live, limit), composite=True, composite_store=acc, defaults=dflt)
+        r = dict(osmapping.check(b, live, limit), composite=False, composite_store=[], defaults=dflt)
+    else:
+        cmp_live, acc = prepare(b, live)
+        r = dict(osmapping.check(b, cmp_live, limit), composite=True, composite_store=acc, defaults=dflt)
+    if changed:
+        r["problems"] = r["problems"] + changed
+        r["ok"] = False
+    return r
 
 
 def line(idx: str, paths: list) -> str:
