@@ -191,7 +191,8 @@ class Conductor:
         """D-249: the rounds whose OS-OPT indexes a step of this execution reads before the execution loads them
         (a `--reuse-load` run, a resumed run past its load, a run without a load step, D-299: a load step that loads
         only some of the indexes)."""
-        from .loaders.os_bulk import TARGETS
+        from .loaders.os_bulk import run_targets
+        wanted = set(run_targets(self.env))          # D-379: the W2 index on a W2 run
         loaded, need = set(), []
         for rec in st.get("steps") or []:
             step = by_key.get(rec["key"])
@@ -201,7 +202,7 @@ class Conductor:
             ph, typ = getattr(step.test, "phase", None), getattr(step.test, "type", None)
             if ph == "load" and typ == "ingest":
                 tg = ((getattr(step.test, "params", None) or {}).get("targets") or {}).get("os")
-                if tg is None or set(TARGETS) <= set(tg):
+                if tg is None or wanted <= set(tg):
                     loaded.add(step.round)
                 elif step.round not in need:
                     need.append(step.round)
@@ -211,27 +212,37 @@ class Conductor:
 
     def reuse_problem(self, st, by_key, rounds=None) -> str | None:
         """D-249: an OS-OPT index this execution reads without loading it must have been created with the current
-        schema file's settings (loaders.os_bulk.settings_check); the check of each such round is written to
-        reuse-check.json. -> the halt reason, or None."""
+        schema file's settings (loaders.os_bulk.settings_check) and, D-379, have its mapping (G-22's comparison,
+        loaders.os_bulk.mapping_check); on a W2 run the W2 index is the one checked. The check of each such round is
+        written to reuse-check.json. -> the halt reason, or None."""
         if self.env.get("kind") == "fake":
             return None
         rounds = self.reused_os_rounds(st, by_key) if rounds is None else rounds
         if not rounds:
             return None
         from .env import names
-        from .loaders.os_bulk import TARGETS, settings_check, settings_problem
+        from .loaders.os_bulk import mapping_check, run_targets, settings_check, settings_problem
         recs, why = {}, None
         for r in rounds:
             env = self.lane_env("os", r)
             nm = names(env)
             try:
                 skip = (self.loaded_targets(st, by_key).get(r) or {}).get("os") or set()
-                rec = settings_check(env, {t: nm[k] for t, (k, _, _) in TARGETS.items() if t not in skip})
+                indices = {t: nm[k] for t, k in run_targets(env).items() if t not in skip}
+                rec = settings_check(env, indices)
+                # D-379: then the mapping of every index that exists (an absent one fails the tests that read it);
+                # an index whose settings differ already halts the run
+                present = {t: ix for t, ix in indices.items()
+                           if (rec["indices"].get(ix) or {}).get("status") != "absent"}
+                rec["mapping"] = mapping_check(env, present) if (rec["ok"] and present) else None
             except Exception as e:  # noqa: BLE001  an unreadable index is not reused
                 rec = {"ok": False, "indices": {}, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
             recs[str(r)] = rec
+            mapping_fail = (rec.get("mapping") or {}).get("status") == "fail"
             why = why or settings_problem(rec) or (rec.get("error") and "reused OS-OPT indexes not readable: %s"
-                                                   % rec["error"])
+                                                   % rec["error"]) or (mapping_fail and (
+                "a reused OS-OPT index's mapping does not follow its schema file (D-379, G-22): %s"
+                % rec["mapping"]["detail"])[:1500]) or None
         prev = read_json(self.run.p("reuse-check.json"), {}) or {}
         prev.setdefault("checks", []).append({"at": now_iso(), "rounds": recs, "ok": not why})
         write_json(self.run.p("reuse-check.json"), prev)
