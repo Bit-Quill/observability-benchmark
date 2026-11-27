@@ -117,10 +117,12 @@ def test_reports_name_the_layout_and_the_empty_arrays(tmp_path):
     r = logslayout.run_record(str(tmp_path))
     assert r["layout"] == "ch-exact-np" and r["objects"] == {"index": "obench-logs-r1", "pipeline": None}
     assert oslayout.NP_FAIRNESS in r["fairness"] and oslayout.CHX_PIPELINE_TEXT not in r["fairness"]
+    assert oslayout.CHX_LAYOUT_TEXT in r["fairness"] and oslayout.CHX_PIPELINE_COST not in r["fairness"]
     for c in (False, True):
         h = logslayout.html({"run": r}, concise=c)
         assert "one ch-exact-np index" in h and "with no ingest pipeline (D-375)" in h
         assert "obench-logs-chexact-np-index.json" in h and "-attrs" not in h
+        assert "the arrays are in OS-OPT's storage" not in h and "pipeline that fills" not in h
     assert concise.os_schema_files([str(tmp_path)])["logs"] == "chexact/obench-logs-chexact-np-index.json"
 
 
