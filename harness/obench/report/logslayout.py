@@ -76,8 +76,10 @@ def run_record(run_path: str) -> dict | None:
     elif lay in oslayout.CHEXACT and out["name"]:     # D-367, D-375: one index with the ch-exact mapping
         np_ = lay == "ch-exact-np"
         out["objects"] = {"index": out["name"], "pipeline": None if np_ else oslayout.chexact_pipeline_name(out["name"])}
-        out["fairness"] = " ".join((oslayout.CHX_FAIRNESS, oslayout.NP_FAIRNESS if np_ else oslayout.CHX_PIPELINE_TEXT,
-                                    oslayout.CHX_SEARCH_TEXT, oslayout.CHX_HELPERS_TEXT))
+        # D-375: ch-exact-np states its own storage and load difference instead of the pipeline's cost
+        layout_texts = (oslayout.CHX_LAYOUT_TEXT, oslayout.NP_FAIRNESS) if np_ else \
+            (oslayout.CHX_FAIRNESS, oslayout.CHX_PIPELINE_TEXT)
+        out["fairness"] = " ".join(layout_texts + (oslayout.CHX_SEARCH_TEXT, oslayout.CHX_HELPERS_TEXT))
         a = _unit(run_path, "TC-ING-01-os")
         live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
         d = (live.get("indices") or {}).get(out["name"])

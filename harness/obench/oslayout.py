@@ -279,14 +279,19 @@ def chexact_pipeline_status(o, logs: str) -> str:
         else "differs"
 
 
-CHX_FAIRNESS = (
+# the layout's sort, partition and mapping text, shared by ch-exact and ch-exact-np (D-375)
+CHX_LAYOUT_TEXT = (
     "The ch-exact layout keeps the OS-OPT logs in one index sorted by time, then service (@timestamp, service_name, "
     "both ascending), with the ch-exact mapping: the fields ClickStack's otel_logs table indexes are indexed, every "
     "other field is a Parquet column only, and severity.text is also indexed, as OpenSearch indexes a keyword by "
     "default; ClickStack's table has no index on SeverityText. ClickStack partitions its logs by day and orders them by "
-    "5-minute bucket, service and time; this index has no per-day split and no bucket field. The ingest pipeline that "
-    "fills the six attribute key and item arrays runs on the OpenSearch data nodes during the load, so its cost is in "
-    "OS-OPT's load time, and the arrays are in OS-OPT's storage, as ClickHouse's attribute indexes are in its own.")
+    "5-minute bucket, service and time; this index has no per-day split and no bucket field.")
+# the pipeline's load and storage cost: ch-exact only (ch-exact-np runs no pipeline, NP_FAIRNESS)
+CHX_PIPELINE_COST = (
+    "The ingest pipeline that fills the six attribute key and item arrays runs on the OpenSearch data nodes during the "
+    "load, so its cost is in OS-OPT's load time, and the arrays are in OS-OPT's storage, as ClickHouse's attribute "
+    "indexes are in its own.")
+CHX_FAIRNESS = CHX_LAYOUT_TEXT + " " + CHX_PIPELINE_COST
 CHX_PIPELINE_TEXT = (
     "The index runs the ingest pipeline on every row (its index.default_pipeline). The pipeline writes each attribute "
     "value as text (Painless toString: a long 200 gives http.response.status_code=200, a boolean gives =true), which "
