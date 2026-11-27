@@ -75,14 +75,33 @@ def run_probe(ctx) -> dict:
 # ------------------------------------------------------------------------------------------------ TC-CON-05
 def _scratch_env(env, level):
     from ..env import names
+    from ..oslayout import name_of
     nm = names(env)
     e = dict(env)
     tg = dict(env.get("targets") or {})
-    tg.update(os_logs="%s-tp%d" % (nm["os_logs"], level), os_spans=nm["os_spans"],
+    scratch = "%s-tp%d" % (nm["os_logs"], level)
+    tg.update(os_logs=scratch, os_spans=nm["os_spans"],
               clickhouse_database="%s_tp%d" % (nm["ch_database"], level))
     e["targets"] = tg
+    # D-381: a logs layout with its own name (daily, ch-exact, ch-exact-np) gives that name over `targets`, so the
+    # scratch name goes into the layout too: the scratch logs keep the layout but never the measured index's name
+    if name_of(env):
+        e["os_logs_layout"] = dict(env["os_logs_layout"], name=scratch)
     e["stream_load_settings"] = True        # its stream writes the TC-ING-01 request forms (loaders.stream)
+    measured, written = nm["os_logs"], names(e)["os_logs"]
+    if written == measured:
+        raise RuntimeError("D-381: the scratch logs index resolves to the measured index %s" % measured)
     return e
+
+
+def _drop_scratch(env_scratch, env_measured, system):
+    """D-381: drop the scratch logs of a throughput unit, never the measured logs index (refused when the names
+    resolve to the same index)."""
+    from ..env import names
+    measured, scratch = names(env_measured)["os_logs"], names(env_scratch)["os_logs"]
+    if scratch == measured:
+        raise RuntimeError("D-381: refusing to drop %s, the measured logs index" % measured)
+    return backends.make_loader(env_scratch, system).drop(env_scratch, "logs")
 
 
 def _ingest_in(log, t0, t1):
@@ -225,7 +244,7 @@ def run_sweep_ingest(ctx) -> dict:
             dropped = None
             if drop and env2.get("kind") != "fake":
                 try:
-                    dropped = drop(env2, "logs")
+                    dropped = _drop_scratch(env2, ctx.env, ctx.system)
                 except Exception as e:  # noqa: BLE001
                     dropped = {"error": str(e)[:200]}
         log = ist.get("log")
@@ -346,7 +365,7 @@ def run_hold(ctx) -> dict:
             ist = stream.stop() if stream else None
             if stream and ctx.env.get("kind") != "fake":
                 try:
-                    backends.make_loader(stream.env, ctx.system).drop(stream.env, "logs")
+                    _drop_scratch(stream.env, ctx.env, ctx.system)
                 except Exception:  # noqa: BLE001
                     pass
         if ist and ist.get("log"):
