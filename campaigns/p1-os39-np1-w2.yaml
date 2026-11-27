@@ -7,12 +7,13 @@
 # latency tests over W01-W19. Every job reports under its own tier.
 # Every job (D-321, D-323): both OpenSearch index caches off on the W2 index, ClickHouse with
 # use_query_condition_cache = 0 and enable_filesystem_cache = 0 on every query of the timed units.
-# Every job (D-378): the domain must hold search.concurrent.max_slice_count 16 (os_expect_cluster_settings); the run
-# halts before its first unit otherwise. The domain's owner sets it; the benchmark sets no cluster setting (D-270).
-# `deploy/campaign-add.sh --spec campaigns/p1-os39-np1-w2.yaml --stack WX=<WX run> --stack WS=<WS run>
-# --stack WM=<WM run> --tree <commit>` binds the three kept stacks (D-170, D-173). Topology, region, pins, datasets
-# and frozen loader settings are those of campaigns/p1-os39-w2n.yaml. No run signal: adding the campaign is the operator's go.
-# The stacks are kept after the rounds (teardown: false, D-118).
+# Every job (D-378, D-386): the domain must hold search.concurrent.max_slice_count equal to its data nodes' processor
+# count ("CPU": 16 on or2.4xlarge.search; os_expect_cluster_settings); the run halts before its first unit otherwise.
+# The domain's owner sets it; the benchmark sets no cluster setting (D-270).
+# `deploy/campaign-add.sh --spec campaigns/p1-os39-np1-w2.yaml --stack WX=<WX run> --stack WS=<WS run> --stack WM=<WM
+# run> --tree <commit>` binds the three kept stacks (D-170, D-173). Topology, region, pins, datasets and frozen loader
+# settings are those of campaigns/p1-os39-w2n.yaml. No run signal: adding the campaign is the operator's go. The
+# stacks are kept after the rounds (teardown: false, D-118).
 schema: obench-campaign/1
 name: p1-os39-np1-w2
 topology: headline-v2-euw1
@@ -66,12 +67,12 @@ jobs:
   - {id: p1-np1-w2-xs, kind: round, stack: WX, plan: plans/w2-XS.yaml, round: 1, loader_from: [sweep],
      estimate_h: 0.5, teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   - {id: p1-np1-w2-s, kind: round, stack: WS, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep],
      estimate_h: 1.5, teardown: false, params: {tiers: [S], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   - {id: p1-np1-w2-m, kind: round, stack: WM, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep],
      estimate_h: 6.5, teardown: false, params: {tiers: [M], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}

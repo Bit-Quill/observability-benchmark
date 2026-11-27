@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 W1, W1_REF = ROOT / "campaigns" / "p1-os39-np1.yaml", ROOT / "campaigns" / "p1-os39-chx1.yaml"
 W2, W2_REF = ROOT / "campaigns" / "p1-os39-np1-w2.yaml", ROOT / "campaigns" / "p1-os39-w2n.yaml"
 POL = {"use_query_condition_cache": 0, "enable_filesystem_cache": 0}
-SLICES = {"search.concurrent.max_slice_count": "16"}
+SLICES = {"search.concurrent.max_slice_count": "CPU"}      # D-386: 16 on the 16-vCPU data nodes
 W1_JOBS = {"p1-np1-xs": ("XA", "XS", "XS"), "p1-np1-s-a": ("SA", "S", "S-A"), "p1-np1-s-b": ("SB", "S", "S-B"),
            "p1-np1-m-a": ("MA", "M", "M-A"), "p1-np1-m-b": ("MB", "M", "M-B")}
 W2_JOBS = {"p1-np1-w2-xs": ("WX", "XS"), "p1-np1-w2-s": ("WS", "S"), "p1-np1-w2-m": ("WM", "M")}
