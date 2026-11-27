@@ -707,8 +707,9 @@ def storage_settle(env: dict, system: str, targets: list, p: dict, read=None) ->
 def run_storage(ctx) -> dict:
     """TC-STO-01 (obench.loaders.sizes): settle first, then one read-only reading of every target's sizes and rows
     (and the domain or cluster), the dataset's Parquet sizes, the derived ratios and the cross-checks. The unit
-    fails when a size cannot be read or a row count differs from the manifest; any failed cross-check is listed
-    with both values (`check_failures`)."""
+    fails when a size cannot be read, a row count differs from the manifest or, D-384, a target had not settled when
+    it was read (the sizes are kept; the unit is measured again once the merges end); any failed cross-check is
+    listed with both values (`check_failures`)."""
     from ..loaders import sizes
     p = ctx.params
     targets = (p.get("targets") or DEFAULT_TARGETS).get(ctx.system, DEFAULT_TARGETS[ctx.system])
@@ -741,6 +742,9 @@ def run_storage(ctx) -> dict:
             s["secondary_share_of_disk"] = sizes.ratio(s.get("secondary_indices_compressed_bytes"), s.get("bytes"))
         if s.get("bytes") is None:
             errors.append("%s: size not readable" % t)
+        if s.get("settled") is False:          # D-384: a reported size is a settled one
+            errors.append("%s: %s; measure again once the merges end (obench campaign rerun)" % (
+                t, s.get("settle_note") or "not settled"))
         errors += ["%s: %s" % (t, e) for e in s.get("errors") or []]
         out[t] = s
     chk = sizes.checks("os" if ctx.system == "os" else "ch", {"targets": out, "domain": rec.get("domain")}, dsz,
