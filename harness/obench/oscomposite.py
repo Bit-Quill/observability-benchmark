@@ -13,6 +13,11 @@ only when the field's multi-fields are then equal to the file's (a field with an
 multi-fields, so the problem G-22 reports shows them as they are). It returns the paths it accepted, the
 top-level text fields with that `store` among them. Everything else is left to osmapping.check, unchanged; this
 module is not read by obench.loaders.prebuilt.code_hash(), so the pre-built bodies stay valid.
+
+D-371 (every index, composite or not): `GET /<index>/_mapping` leaves out a field parameter set to its default, so
+a schema file that writes `"index": true` (the ch-exact layout's `severity.text`, D-367) reads `index` as absent live.
+`with_defaults` gives obench.osmapping.check a live mapping with `index: true` filled in on each such field, and names
+the paths; any other value (`index: false` live, or a file's `index: false`) is compared as before.
 """
 from __future__ import annotations
 
@@ -65,13 +70,30 @@ def prepare(b: dict, live: dict) -> tuple:
     return out, sorted(acc)
 
 
+def with_defaults(b: dict, live: dict) -> tuple:
+    """D-371: -> (a copy of the live mappings with `index: true` on each field whose schema file rule sets `index` true
+    and whose live mapping leaves `index` out, [those paths]). `live` is not changed."""
+    fnodes = osmapping.node_map(b["mappings"]["properties"])
+    out = copy.deepcopy(live or {})
+    lnodes = osmapping.node_map(out.get("properties") or {})
+    paths = []
+    for path, node in sorted(fnodes.items()):
+        ln = lnodes.get(path)
+        if isinstance(ln, dict) and str(node.get("index")).lower() == "true" and "index" not in ln:
+            ln["index"] = node["index"]
+            paths.append(path)
+    return out, paths
+
+
 def check(b: dict, live: dict, limit: int | None = None, composite: bool = False) -> dict:
     """G-22 over one index (obench.osmapping.check), with the composite format's `store: true` on text fields
-    accepted when `composite`. Adds `composite` and `composite_store` (the accepted paths) to the result."""
+    accepted when `composite`. Adds `composite` and `composite_store` (the accepted paths) to the result, and
+    `defaults` (D-371: the paths whose `index: true` the live mapping leaves out as OpenSearch's default)."""
+    live, dflt = with_defaults(b, live)
     if not composite:
-        return dict(osmapping.check(b, live, limit), composite=False, composite_store=[])
+        return dict(osmapping.check(b, live, limit), composite=False, composite_store=[], defaults=dflt)
     cmp_live, acc = prepare(b, live)
-    return dict(osmapping.check(b, cmp_live, limit), composite=True, composite_store=acc)
+    return dict(osmapping.check(b, cmp_live, limit), composite=True, composite_store=acc, defaults=dflt)
 
 
 def line(idx: str, paths: list) -> str:
