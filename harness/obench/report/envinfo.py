@@ -547,7 +547,7 @@ def os_live(run_path) -> dict:
     if rec:
         rec["layout"] = run_layout(run_path)
         env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
-        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact"):
+        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact", "ch-exact-svc"):
             rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367
         st = settled_store(run_path)
         if st:
@@ -656,14 +656,14 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict
         return {"template": None, "layout": layout}
     fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
     d = _rj(fp)
-    if daily and daily.get("layout") == "ch-exact":
-        # D-367: the ch-exact logs index against its own file
+    if daily and daily.get("layout") in ("ch-exact", "ch-exact-svc"):
+        # D-367: the ch-exact (or ch-exact-svc) logs index against its own file
         from .. import oslayout
         if index == daily.get("name"):
-            d = oslayout.chexact_body(index)
+            d = oslayout.chexact_body(index, daily["layout"])
             ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
             changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
-            return _diff_rest(d, live, layout, "chexact/obench-logs-chexact-index.json", changed,
+            return _diff_rest(d, live, layout, "chexact/" + oslayout.CHX_INDEX[daily["layout"]], changed,
                               sorted(k for k in ls if k not in ts), None)
     elif daily and daily.get("name"):
         # D-299: a day index against the template's body, the write index against its own (oslayout)

@@ -78,8 +78,8 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
         body = w2schema.os_body()
     elif target == "spans" and osspans.of(env) == "improved":       # D-320: the Improved spans index file
         body = osspans.body(names(env)["os_spans"])
-    elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367: the ch-exact logs index file
-        body = oslayout.chexact_body(names(env)["os_logs"])
+    elif target == "logs" and oslayout.is_chexact(env):             # D-367: the ch-exact (or ch-exact-svc) file
+        body = oslayout.chexact_body(names(env)["os_logs"], oslayout.of(env))
     else:
         body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
@@ -642,8 +642,8 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             want = w2schema.os_body()
         elif target == "spans" and osspans.of(env) == "improved":       # D-320
             want = osspans.body(idx)
-        elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367
-            want = oslayout.chexact_body(idx)
+        elif target == "logs" and oslayout.is_chexact(env):             # D-367
+            want = oslayout.chexact_body(idx, oslayout.of(env))
         else:
             want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
         r = oscomposite.check(want, live, int(lim) if lim else None, composite=oscomposite.is_composite(st))
@@ -729,7 +729,7 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             if ps != "same":
                 d.append({"setting": "pipeline " + osspans.pipeline_name(idx), "want": "as in schemas/opensearch/"
                           "improved/", "live": ps})
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: its pipeline as the file gives it
+        if target == "logs" and oslayout.is_chexact(env):              # D-367: its pipeline as the file gives it
             ps = oslayout.chexact_pipeline_status(o, idx)
             if ps != "same":
                 d.append({"setting": "pipeline " + oslayout.chexact_pipeline_name(idx), "want": "as in "
@@ -775,7 +775,7 @@ class OsLoader:
         from .. import osspans
         if target == "spans" and osspans.of(env) == "improved":        # D-320: the pipeline before its index
             osspans.ensure_pipeline(o, idx)
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: the pipeline before its index
+        if target == "logs" and oslayout.is_chexact(env):              # D-367: the pipeline before its index
             oslayout.ensure_chexact_pipeline(o, idx)
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
@@ -865,6 +865,6 @@ class OsLoader:
         from .. import osspans
         if target == "spans" and osspans.of(env) == "improved":        # D-320
             return {"index": idx, "status": code, "pipeline": osspans.drop_pipeline(os_http(env), idx)}
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367
+        if target == "logs" and oslayout.is_chexact(env):              # D-367
             return {"index": idx, "status": code, "pipeline": oslayout.drop_chexact_pipeline(os_http(env), idx)}
         return {"index": idx, "status": code}

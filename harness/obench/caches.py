@@ -100,7 +100,8 @@ def os_indices(env: dict, http=None) -> list:
             for ix in oslayout.members(o, lg):
                 out.append((ix, "daily logs, write index" if ix == w else "daily logs, day index"))
         else:
-            out.append((nm["os_logs"], "ch-exact logs, one index" if oslayout.of(env) == "ch-exact" else "single logs"))
+            lab = {"ch-exact": "ch-exact logs, one index", "ch-exact-svc": "ch-exact-svc logs, one index"}
+            out.append((nm["os_logs"], lab.get(oslayout.of(env), "single logs")))
         from . import osspans
         lay = osspans.of(env)
         out.append((nm["os_spans"], "spans (both logs layouts)" if lay == "current" else "spans, %s" % lay))

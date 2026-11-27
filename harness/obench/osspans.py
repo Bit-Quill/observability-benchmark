@@ -79,7 +79,8 @@ def pipeline_body(spans: str) -> dict:
 def label(env: dict) -> str:
     """Both views' layout label, e.g. `logs: ch-exact daily, spans: improved` (D-320)."""
     from . import oslayout
-    lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single"}.get(oslayout.of(env), "logs: single")
+    lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single",
+          "ch-exact-svc": "logs: ch-exact single, service_name indexed"}.get(oslayout.of(env), "logs: single")
     return "%s, %s" % (lg, LABELS[of(env)])
 
 

@@ -66,17 +66,26 @@ SINGLE_ROWS = {
 }
 
 
+# ch-exact-svc: the ch-exact rows, with `service_name` indexed (obench-logs-chexact-svc-index.json)
+SVC_ROWS = dict(SINGLE_ROWS, ServiceName=(
+    "ServiceName", "ORDER BY key 2; no skip index", "service_name",
+    "index sort key 2 (after the nanosecond time, so it orders only rows of the same time); keyword, indexed",
+    "differs: rows are not grouped by service inside a time bucket; service_name is indexed on OpenSearch only"))
+
+
 def rows(layout: str = "daily") -> tuple:
-    if layout != "ch-exact":
+    if layout not in ("ch-exact", "ch-exact-svc"):
         return ROWS
-    return tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+    over = SVC_ROWS if layout == "ch-exact-svc" else SINGLE_ROWS
+    return tuple(over.get(r[0], r) for r in ROWS)
 
 
 def html(concise: bool = False, layout: str = "daily") -> str:
     rows_ = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
               escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in rows(layout)]
-    what = ("the ch-exact mapping in one logs index (D-367)" if layout == "ch-exact"
-            else "the daily layout's ch-exact mapping")
+    what = {"ch-exact": "the ch-exact mapping in one logs index (D-367)",
+            "ch-exact-svc": "the ch-exact mapping in one logs index with service_name indexed (ch-exact-svc)"}.get(
+        layout, "the daily layout's ch-exact mapping")
     note = ('<p class="note"><b>What each system indexes (D-313).</b> ClickHouse: the ClickStack logs table '
             '(otel_logs_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: %s. Rows marked differs '
             'are where the two do not index the same thing.</p>' % what)

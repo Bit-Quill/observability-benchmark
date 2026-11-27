@@ -406,6 +406,17 @@ GET _ingest/pipeline/<name>-attrs
 
 Removing it by hand (a scratch load, never a campaign's): `DELETE <name>`, then `DELETE _ingest/pipeline/<name>-attrs`.
 
+### The ch-exact-svc logs index
+
+`params.os_logs_layout: {layout: ch-exact-svc, name: <logs name>}` on a job of an existing campaign (in place of
+`layout: ch-exact` in `campaigns/p1-os39-chx1.yaml`) is the ch-exact logs index with one mapping change and one query
+change: the index is created from `schemas/opensearch/chexact/obench-logs-chexact-svc-index.json` (the ch-exact file
+with `service_name` `"index": true`), and the PPL texts of Q2, Q7, Q10, Q11, Q12, Q15, Q22, Q29, Q30, Q37, Q38 and Q43
+filter and group on the top-level `service_name` instead of `resource.attributes.service.name`
+(`obench.oslayout.service_name_text`, at render time; the catalog is unchanged). The texts return the same columns as
+on the ch-exact layout; the pipeline, the spans index and ClickHouse are the ch-exact layout's, and so are the commands
+above to read or remove it. G-22 reads the file's `"index": true` against a live mapping that leaves it out (D-371).
+
 ### The Improved spans index and the cache policy (D-320..D-323)
 
 `params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index

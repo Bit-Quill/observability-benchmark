@@ -49,6 +49,14 @@ index; the loader writes to the index, whose default pipeline fills the six attr
 two query forms stay (D-314's attribute filter, D-347's `| fields -` of the six arrays); the newest-N sort of D-303
 does not apply (the index sort starts with @timestamp), nor does D-315's catalog-form reading (one layout).
 
+`ch-exact-svc` is the ch-exact layout with `service_name` indexed (obench-logs-chexact-svc-index.json differs from the
+ch-exact file only in `service_name`: `"index": true`) and the PPL logs texts that filter or group on the service name
+reading the top-level `service_name`, the index sort's second key, instead of `resource.attributes.service.name`
+(`service_name_text`, at render time: the catalog texts are unchanged). The loader fills `service_name` from the
+resource attribute `service.name` (obench.loaders.osdocs), so both select the same rows; the returned columns keep
+their names, so the answer rules are those of the ch-exact layout. Everything else is the ch-exact layout's: the
+pipeline, the two query forms, the spans index, ClickHouse.
+
 The shard pre-filter (`analytics.query.pre_filter_shard_size`, default 128) runs only for a query over at least that
 many shards. On Amazon OpenSearch Service a domain owner cannot change it (`PUT _cluster/settings` answers that the
 payload is not allowed) and the PPL endpoint takes no per-request value (HTTP 400 "contains unrecognized parameter"),
@@ -64,15 +72,18 @@ import re
 import time
 from pathlib import Path
 
-LAYOUTS = ("single", "daily", "ch-exact")
+LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-svc")
 DEFAULT = "single"
 # D-367: the layouts whose PPL logs texts render in the layout's own form (layout_text)
-RENDERED = ("daily", "ch-exact")
+RENDERED = ("daily", "ch-exact", "ch-exact-svc")
+# the layouts of one logs index with the ch-exact mapping and its attribute pipeline
+CHEXACT = ("ch-exact", "ch-exact-svc")
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
 CHX_DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "chexact"
 CHX_FILES = {"index": "obench-logs-chexact-index.json", "pipeline": "obench-logs-chexact-pipeline.json"}
+CHX_INDEX = {"ch-exact": "obench-logs-chexact-index.json", "ch-exact-svc": "obench-logs-chexact-svc-index.json"}
 # D-313: the settings the template file contributes; every other setting of a day index is the single layout's
 # D-319: plus the Parquet compression of the 17:25 template (ZSTD level 3, and the per-field ZSTD list)
 TEMPLATE_SETTINGS = ("index.sort.field", "index.sort.order", "analysis", "index.parquet.compression_type",
@@ -146,11 +157,16 @@ def _name(env: dict, lay: str) -> str:
     return str(n)
 
 
+def is_chexact(env: dict) -> bool:
+    """One logs index with the ch-exact mapping and its attribute pipeline (`ch-exact` or `ch-exact-svc`)."""
+    return of(env) in CHEXACT
+
+
 def index_name(env: dict) -> str | None:
     """D-367: the logs index name of a ch-exact run (one index, not an alias), None in the other layouts."""
-    if of(env) != "ch-exact":
+    if not is_chexact(env):
         return None
-    return _name(env, "ch-exact")
+    return _name(env, of(env))
 
 
 def name_of(env: dict) -> str | None:
@@ -217,17 +233,19 @@ def write_index_settings(env: dict, logs: str) -> dict:
 
 
 # ------------------------------------------------------------------ D-367: the ch-exact mapping in one index
-def _chx_file(kind: str, logs: str) -> dict:
-    return json.loads((CHX_DIR / CHX_FILES[kind]).read_text().replace("{logs}", logs))
+def _chx_file(kind: str, logs: str, layout: str = "ch-exact") -> dict:
+    f = CHX_INDEX[layout] if kind == "index" else CHX_FILES[kind]
+    return json.loads((CHX_DIR / f).read_text().replace("{logs}", logs))
 
 
 def chexact_pipeline_name(logs: str) -> str:
     return logs + "-attrs"
 
 
-def chexact_body(logs: str) -> dict:
-    """The ch-exact index body as its file gives it (settings and mapping), with the logs name in its pipeline."""
-    return _chx_file("index", logs)
+def chexact_body(logs: str, layout: str = "ch-exact") -> dict:
+    """The index body of a ch-exact layout as its file gives it (settings and mapping), with the logs name in its
+    pipeline."""
+    return _chx_file("index", logs, layout)
 
 
 def chexact_pipeline_body(logs: str) -> dict:
@@ -255,6 +273,12 @@ def chexact_pipeline_status(o, logs: str) -> str:
     live = (j or {}).get(n) if isinstance(j, dict) else None
     return "same" if code == 200 and (live or {}).get("processors") == chexact_pipeline_body(logs)["processors"] \
         else "differs"
+
+
+SVC_TEXT = ("ch-exact-svc: service_name is indexed (OpenSearch only; ClickStack's otel_logs has no skip index on "
+            "ServiceName), and the PPL texts that filter or group on the service name read the top-level "
+            "service_name, the index sort's second key, instead of resource.attributes.service.name; the texts "
+            "return the same columns as on the ch-exact layout.")
 
 
 CHX_FAIRNESS = (
@@ -603,10 +627,31 @@ def whole_row_fields(text: str, logs: str, fields: tuple = HELPER_FIELDS) -> str
     return text.rstrip() + " | fields - " + ", ".join(fields)
 
 
+# ch-exact-svc: the service-name filter and the group key's source read the top-level `service_name`; a field list
+# that returns `resource.attributes.service.name` is left as it is, so every text returns its catalog columns
+_SVC = "resource.attributes.`service.name`"
+_SVC_SUBS = ((re.compile(r"\bwhere %s = " % re.escape(_SVC)), "where service_name = "),
+             (re.compile(r"(eval `resource\.attributes\.service\.name` = )%s(?= \|)" % re.escape(_SVC)),
+              r"\1service_name"),
+             (re.compile(r"(eval `l\.resource\.attributes\.service\.name` = )l\.%s(?= \|)" % re.escape(_SVC)),
+              r"\1l.service_name"))
+
+
+def service_name_text(text: str) -> str:
+    """A PPL logs text with its service-name filter and group-key source on the top-level `service_name`
+    (ch-exact-svc). A text without them is returned unchanged."""
+    for rx, rpl in _SVC_SUBS:
+        text = rx.sub(rpl, text)
+    return text
+
+
 def layout_text(text: str, logs: str, layout: str = "daily") -> str:
     """Every rewrite of the layout on one PPL text over `logs`: on the daily layout the D-303 newest-N sort, the D-314
     attribute filter and D-347's helper fields of a whole-row text; on the ch-exact layout (D-367) the D-314 filter
-    and the six attribute arrays of a whole-row text (no newest-N sort: the index sort starts with @timestamp)."""
+    and the six attribute arrays of a whole-row text (no newest-N sort: the index sort starts with @timestamp); on
+    the ch-exact-svc layout those two and `service_name_text`."""
+    if layout == "ch-exact-svc":
+        return service_name_text(whole_row_fields(search_like(text, logs), logs, ATTR_FIELDS))
     if layout == "ch-exact":
         return whole_row_fields(search_like(text, logs), logs, ATTR_FIELDS)
     return whole_row_fields(search_like(newest_sort(text, logs), logs), logs)
