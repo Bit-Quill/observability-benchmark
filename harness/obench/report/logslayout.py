@@ -210,9 +210,10 @@ def html(recs: dict, concise: bool = False) -> str:
         head = "<h4>%s</h4>" % escape(rid) if len(recs) > 1 else ""
         if r.get("label"):
             head += '<p class="note"><b>Layout: %s.</b></p>' % escape(r["label"])
-        if r.get("spans_layout") == "improved":                   # D-320: the spans field table
+        from .. import osspans
+        if r.get("spans_layout") in osspans.IMPROVED:              # D-320, D-377: the spans field table
             from .chexact import spans_html
-            head += spans_html(concise)
+            head += spans_html(concise, r["spans_layout"])
         from .chexact import html as field_html
         if r["layout"] in oslayout.CHEXACT:                # D-367, D-375
             n = r.get("objects") or {}

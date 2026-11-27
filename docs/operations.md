@@ -415,7 +415,9 @@ indexed and `attributes.session.id` is not. Removing it by hand: `DELETE <name>`
 
 `params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index
 (`schemas/opensearch/improved/`) under its own name, through the ingest pipeline `<spans name>-improved`, which
-TC-ING-01 creates before the index. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
+TC-ING-01 creates before the index. `{layout: improved-np, name: <spans name>}` (D-377) creates it from
+`obench-spans-improved-np-index.json` instead: no pipeline, the four attribute arrays empty, `span_attributes.http.route`
+indexed, no `span_name.text`, `resource_attributes.rum.sessionId` not indexed. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
 both OpenSearch index caches false on every index the job creates; `params.os_cache_convert: true` converts every
 OpenSearch index the job reuses before D-249 checks it: `POST <index>/_close`, `PUT <index>/_settings` with both caches
 false, `POST <index>/_open`, wait for green, then the documents, store size, segment count, sort, every other setting
