@@ -20,14 +20,21 @@ steps), or (D-362) `done` with failed units, whose clients are idle (CPU under I
    test such as a D-77 failure or a knee search without a knee are counted apart) and moves the job to `running`;
    when a rerun unit did not end `done`, the job goes back to `halted` with the reason, and nothing is resumed.
 
+D-373: a signal whose body has `remeasure: true` (`obench campaign rerun --remeasure`) and names TC-STO-01 units only
+is also accepted for a job that ended `done` with no failed unit: storage is measured again on the loaded data (for
+example once OpenSearch's merges after the load are over), the conductor is resumed and the job ends again, and its
+report is built again; the earlier attempt is kept as superseded with the reason.
+
 A request that does not meet these conditions is refused with the reason (event `rerun_refused`) and changes nothing.
 Every unit's attempts are kept in `js["attempt_history"]` (attempt, status, start, end, reason)."""
 from __future__ import annotations
 
 import json
+import re
 import shlex
 
 IDLE_CPU_PCT = 10.0
+REMEASURE = re.compile(r"^r\d+-TC-STO-01-(os|ch|cs)$")     # D-373: the units a --remeasure rerun may name
 RERUN_PHASE = "rerunning"
 
 PROBE = r'''
@@ -170,8 +177,9 @@ def request(eng, job, js, sig) -> bool:
         # D-362: a job that ended done with failed units (fewer than the halt threshold) is recovered the same way;
         # its report is then built again from the job set the rerun changes
         from .campreport import failed_units
-        if not failed_units(js):
-            return refuse("phase done with no failed unit (nothing to recover)")
+        if not failed_units(js) and not (body.get("remeasure") is True and all(REMEASURE.match(u) for u in units)):
+            return refuse("phase done with no failed unit (nothing to recover; --remeasure reruns TC-STO-01 units "
+                          "only)")
     elif js.get("phase") not in ("halted", "running") or not js.get("conductor_run"):
         return refuse("phase %s (a halted job, or one between steps)" % js.get("phase"))
     if not js.get("conductor_run"):

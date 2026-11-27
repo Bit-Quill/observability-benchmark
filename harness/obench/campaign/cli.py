@@ -30,6 +30,9 @@ def main(argv=None) -> int:
                     "e.g. r2-TC-DSH-01-os,r2-TC-DSH-01-cs")
     rr.add_argument("--reason", required=True, help="why (kept with the replaced attempts)")
     rr.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
+    rr.add_argument("--remeasure", action="store_true",
+                    help="D-373: measure storage again on a job that ended done with no failed unit (TC-STO-01 "
+                         "units only), e.g. once OpenSearch's merges after the load have finished")
     rp = sub.add_parser("report", help="build the merged report of an ended campaign again (D-113)")
     rp.add_argument("--bindings", required=True)
     rp.add_argument("--force", action="store_true", help="also while some job has not ended (a partial report)")
@@ -96,6 +99,7 @@ def main(argv=None) -> int:
     if a.cmd == "rerun":
         import re
         import time
+        from .rerun import REMEASURE
         from .status import UNIT_SYSTEMS
         units = [u.strip() for u in a.units.split(",") if u.strip()]
         # a unit id ends in its system (status.UNIT_SYSTEMS): a ClickStack unit (-cs) is rerun like a -ch unit
@@ -109,7 +113,13 @@ def main(argv=None) -> int:
         d.mkdir(parents=True, exist_ok=True)
         name = "rerun-%s@%s" % (a.job, tag)
         tmp = d / (".%s.tmp" % name)
-        tmp.write_text(json.dumps({"units": units, "reason": a.reason[:300]}))
+        if a.remeasure and not all(REMEASURE.match(u) for u in units):
+            sys.stderr.write("obench campaign rerun --remeasure: only TC-STO-01 units (e.g. r1-TC-STO-01-os)\n")
+            return 2
+        body = {"units": units, "reason": a.reason[:300]}
+        if a.remeasure:
+            body["remeasure"] = True
+        tmp.write_text(json.dumps(body))
         tmp.replace(d / name)
         print(json.dumps({"signal": name, "path": str(d / name), "units": units}))
         return 0

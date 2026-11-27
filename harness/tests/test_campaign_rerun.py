@@ -204,3 +204,49 @@ def test_a_done_job_with_a_failed_unit_is_rerun_and_resumed(eng, monkeypatch):
     eng.step(j)
     assert js["phase"] == "running" and js["rerun"]["resume"]["result"] == "yes"
     assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0 + 1
+
+
+def test_remeasure_reruns_storage_on_a_done_job_with_no_failed_unit(eng, monkeypatch):
+    """D-373: `--remeasure` (signal body `remeasure: true`) reruns TC-STO-01 units of a job that ended done with no
+    failed unit, then resumes it; any other unit, or no remeasure flag, is refused as before (D-362)."""
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    js["phase"] = "done"
+    js["conductor"] = dict(js.get("conductor") or {}, fault_count=0, failed_units=[])
+    sto = ["r1-TC-STO-01-os"]
+    d = eng.home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+
+    def sig(tag, body):
+        (d / ("rerun-t0-r1@%s" % tag)).write_text(json.dumps(body))
+        eng.state["signals"]["rerun-t0-r1@%s" % tag] = "2026-01-01T00:00:00Z"
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE]))
+    sig("plain", {"units": sto, "reason": "merges finished"})
+    eng.step(j)
+    assert js["phase"] == "done" and "--remeasure" in js["reruns_refused"][-1]["why"]
+    sig("other", {"units": UNITS[:1], "reason": "x", "remeasure": True})
+    eng.step(j)
+    assert js["phase"] == "done" and "no failed unit" in js["reruns_refused"][-1]["why"]
+    passed = {"done": "%s rc=0\nEND\n" % sto[0],
+              "units": {sto[0]: {"attempt": 2, "status": "done", "started": "2026-01-01T00:01:00Z",
+                                 "ended": "2026-01-01T00:03:00Z"}}}
+    idle = dict(IDLE, units={sto[0]: {"attempt": 1, "status": "done"}})
+    monkeypatch.setattr(rr, "_probe", _probe([idle, passed]))
+    sig("sto", {"units": sto, "reason": "measured before the merges finished", "remeasure": True})
+    eng.step(j)
+    assert js["phase"] == "rerunning" and js["rerun"]["from_phase"] == "done"
+    eng.step(j)
+    assert js["phase"] == "running" and js["rerun"]["resume"]["result"] == "yes"
+
+
+def test_remeasure_cli_takes_storage_units_only(tmp_path):
+    import yaml
+    from obench.campaign import cli as ccli
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(tmp_path / "home"), "accounts": {}, "stacks": {}, "ssh_cidrs": [],
+                                 "key_dir": str(tmp_path / "keys")}))
+    assert ccli.main(["rerun", "--bindings", str(b), "j1", "r1-TC-AA-01-os", "--reason", "x", "--remeasure"]) == 2
+    assert ccli.main(["rerun", "--bindings", str(b), "j1", "r1-TC-STO-01-os", "--reason", "x", "--remeasure",
+                      "--tag", "t"]) == 0
+    body = json.loads((tmp_path / "home" / "signals" / "rerun-j1@t").read_text())
+    assert body == {"units": ["r1-TC-STO-01-os"], "reason": "x", "remeasure": True}
