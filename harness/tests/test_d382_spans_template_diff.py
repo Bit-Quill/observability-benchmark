@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-382: the environment report compares a captured Improved or improved-np spans index with its own file, under the
+layout's name or the run's spans name."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from obench import osspans
+from obench.report import envinfo
+from obench.report.envinfo import template_diff
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("layout", ["improved", "improved-np"])
+@pytest.mark.parametrize("name,conf", [("obench-spans-i1", "obench-spans-i1"), ("obench-spans-r1", None)])
+def test_a_correct_capture_shows_its_file_and_no_difference(layout, name, conf):
+    b = osspans.body(name, layout)
+    live = {"settings": copy.deepcopy(b["settings"]), "mapping": copy.deepcopy(b["mappings"])}
+    spans = {"layout": layout, **({"name": conf} if conf else {})}
+    td = template_diff(name, live, str(REPO), "typed", None, None, spans)
+    assert td["template"] == "improved/" + osspans.INDEX_FILES[layout]
+    assert not td["settings_changed"] and not td["mapping_diff"]
+
+
+def test_an_improved_capture_differs_from_the_np_file():
+    b = osspans.body("obench-spans-i1", "improved")
+    live = {"settings": copy.deepcopy(b["settings"]), "mapping": copy.deepcopy(b["mappings"])}
+    td = template_diff("obench-spans-i1", live, str(REPO), "typed", None, None,
+                       {"layout": "improved-np", "name": "obench-spans-i1"})
+    assert td["mapping_diff"] or td["settings_added"]
+
+
+def test_the_logs_index_and_a_current_spans_run_are_unchanged():
+    td = template_diff("obench-spans-r1", {"settings": {}, "mapping": {}}, str(REPO), "typed")
+    assert td["template"] == "obench-spans-index.json"
+
+
+def test_os_live_records_the_spans_layout(tmp_path):
+    a = tmp_path / "r1-TC-ING-01-os" / "a1"
+    a.mkdir(parents=True)
+    (a / "os-indices.json").write_text(json.dumps({"indices": {}}))
+    (tmp_path / "env.json").write_text(json.dumps({"os_spans_layout": {"layout": "improved-np", "name": "s1"}}))
+    rec = envinfo.os_live(str(tmp_path))
+    assert rec.get("spans_layout") == {"layout": "improved-np", "name": "s1"}

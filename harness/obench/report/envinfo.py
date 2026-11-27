@@ -549,6 +549,8 @@ def os_live(run_path) -> dict:
         env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
         if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact", "ch-exact-np"):
             rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367, D-375
+        if (env.get("os_spans_layout") or {}).get("layout") in ("improved", "improved-np"):
+            rec["spans_layout"] = env["os_spans_layout"]                                     # D-382
         st = settled_store(run_path)
         if st:
             rec["settled_store"] = st
@@ -645,7 +647,14 @@ def _same(a, b) -> bool:
         json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
 
 
-def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict:
+def _is_spans_index(index, spans) -> bool:
+    """D-382: the index is the run's Improved spans index: the layout's name, else the run's spans name."""
+    if spans.get("name"):
+        return index == spans["name"]
+    return re.sub(r"-r\d+$", "", index) == "obench-spans"
+
+
+def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=None) -> dict:
     """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
     `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
     file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
@@ -654,6 +663,14 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict
     differences are against this tree's file, not the one the index was created from."""
     if layout not in ("typed", "legacy"):
         return {"template": None, "layout": layout}
+    if spans and _is_spans_index(index, spans):
+        # D-382: the Improved (or improved-np) spans index against its own file
+        from .. import osspans
+        d = osspans.body(index, spans["layout"])
+        ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+        changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+        return _diff_rest(d, live, layout, "improved/" + osspans.INDEX_FILES[spans["layout"]], changed,
+                          sorted(k for k in ls if k not in ts), None)
     fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
     d = _rj(fp)
     if daily and daily.get("layout") in ("ch-exact", "ch-exact-np"):
@@ -757,7 +774,8 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
     for ix, d in sorted((rec.get("indices") or {}).items()):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
-        td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"))   # the run's layouts
+        td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"),
+                           rec.get("spans_layout"))                                     # the run's layouts
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
         if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed
