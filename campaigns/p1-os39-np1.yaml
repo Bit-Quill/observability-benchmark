@@ -11,8 +11,9 @@
 # S-B, M-A, M-B).
 # Every job (D-321, D-323): both OpenSearch index caches off on every index (os_index_caches "off"), ClickHouse with
 # use_query_condition_cache = 0 and enable_filesystem_cache = 0 on every query of the timed units.
-# Every job (D-378): the domain must hold search.concurrent.max_slice_count 16 (os_expect_cluster_settings); the run
-# halts before its first unit otherwise. The domain's owner sets it; the benchmark sets no cluster setting (D-270).
+# Every job (D-378, D-386): the domain must hold search.concurrent.max_slice_count equal to its data nodes' processor
+# count ("CPU": 16 on or2.4xlarge.search; os_expect_cluster_settings); the run halts before its first unit otherwise.
+# The domain's owner sets it; the benchmark sets no cluster setting (D-270).
 # `deploy/campaign-add.sh --spec campaigns/p1-os39-np1.yaml --stack XA=<XA run> --stack SA=<SA run> --stack
 # SB=<SB run> --stack MA=<MA run> --stack MB=<MB run> --tree <commit>` binds the five kept stacks (D-170, D-173).
 # Topology, region, pins (the service-software pin of D-343 included), dataset, pre-built bodies and frozen loader
@@ -76,7 +77,7 @@ jobs:
               os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1},
               os_spans_layout: {layout: improved-np, name: obench-spans-i1}, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   # ---------------- tier S: SA and SB ----------------
   - {id: p1-np1-s-a, kind: round, stack: SA, plan: plans/p1-np1-full-S.yaml, round: 1,
      loader_from: [sweep], estimate_h: 2.5, teardown: false,
@@ -84,14 +85,14 @@ jobs:
               os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1},
               os_spans_layout: {layout: improved-np, name: obench-spans-i1}, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   - {id: p1-np1-s-b, kind: round, stack: SB, plan: plans/p1-np1-full-S.yaml, round: 1,
      loader_from: [sweep], estimate_h: 2.5, teardown: false,
      params: {tiers: [S], report_group: S-B, os_label: OS 3.9 ch-exact single no pipeline,
               os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1},
               os_spans_layout: {layout: improved-np, name: obench-spans-i1}, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   # ---------------- tier M: MA and MB ----------------
   - {id: p1-np1-m-a, kind: round, stack: MA, plan: plans/p1-np1-full-M.yaml, round: 1,
      loader_from: [sweep, sweep-pb], estimate_h: 9.0, teardown: false,
@@ -99,11 +100,11 @@ jobs:
               os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1},
               os_spans_layout: {layout: improved-np, name: obench-spans-i1}, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   - {id: p1-np1-m-b, kind: round, stack: MB, plan: plans/p1-np1-full-M.yaml, round: 1,
      loader_from: [sweep, sweep-pb], estimate_h: 9.0, teardown: false,
      params: {tiers: [M], report_group: M-B, os_label: OS 3.9 ch-exact single no pipeline,
               os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1},
               os_spans_layout: {layout: improved-np, name: obench-spans-i1}, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
-              os_expect_cluster_settings: {search.concurrent.max_slice_count: "16"}}}
+              os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
