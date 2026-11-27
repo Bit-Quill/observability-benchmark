@@ -14,6 +14,10 @@ texts on its own database (system ch or cs).
 W2 (D-364): a W2 text is checked when it filters on an indexed W2 column, lower(message) (`idx_lower_message`) or
 trace_id, span_id or pod (`idx_trace_id`, `idx_span_id`, `idx_pod`, text indexes with the array tokenizer); the plan
 must read the virtual column of every index the text filters on, explained against the node's `w2_logs_local`.
+
+D-372: an index also answers a text when the plan is a trivial count read from it alone (`ReadFromTextIndexCount
+(Trivial count from text index (<index>, ...))`): ClickHouse 26.10 plans the W2 counts without a time predicate
+(D-365) that way, reading no column at all, so the plan has no virtual column to read.
 """
 from __future__ import annotations
 
@@ -55,7 +59,10 @@ def is_fulltext(ch_text: str | None, workload: str = "w1") -> bool:
 
 
 def uses_index(plan: str, index: str = INDEX) -> bool:
-    return ("__text_index_%s_" % index) in (plan or "")
+    """The plan reads the index: its virtual column (a direct read or a hint), or a trivial count from it (D-372)."""
+    p = plan or ""
+    return ("__text_index_%s_" % index) in p or bool(
+        re.search(r"ReadFromTextIndexCount \(.*\btext index \(%s\b" % re.escape(index), p))
 
 
 def literal_sets(q, rc) -> list:
