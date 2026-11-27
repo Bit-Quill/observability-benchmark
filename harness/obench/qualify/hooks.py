@@ -87,6 +87,49 @@ def expected_settings(env: dict) -> dict:
     return out
 
 
+# D-386: an expected value may be the data nodes' processor count, whole or divided: CPU, CPU/2, ...
+CPU_RX = re.compile(r"^CPU(?:/([1-9][0-9]*))?$")
+
+
+def data_node_processors(http) -> int | None:
+    """D-386: the fewest processors a data node of the domain has (`GET _nodes/os`: allocated_processors, else
+    available_processors), or None when the answer has no data node with a count."""
+    code, j = http.json("GET", "/_nodes/os", timeout_s=120)
+    if code != 200 or not isinstance(j, dict):
+        return None
+    counts = []
+    for n in (j.get("nodes") or {}).values():
+        roles = n.get("roles") or []
+        if roles and not any(str(r).startswith("data") for r in roles):
+            continue
+        os_ = n.get("os") or {}
+        c = os_.get("allocated_processors") or os_.get("available_processors")
+        if isinstance(c, int) and c > 0:
+            counts.append(c)
+    return min(counts) if counts else None
+
+
+def resolve_expected(expected: dict, http) -> tuple:
+    """D-386: the expected values with every CPU or CPU/<n> replaced by the data nodes' processor count (divided, at
+    least 1), read once. -> ({key: value}, {key: how it was resolved}, [problems])."""
+    if not any(CPU_RX.match(v) for v in expected.values()):
+        return dict(expected), {}, []
+    procs = data_node_processors(http)
+    out, how, problems = {}, {}, []
+    for k, v in expected.items():
+        m = CPU_RX.match(v)
+        if not m:
+            out[k] = v
+        elif procs is None:
+            problems.append("%s: the job expects %s, but the data nodes' processor count is not readable (GET "
+                            "_nodes/os, D-386)" % (k, v))
+        else:
+            div = int(m.group(1) or 1)
+            out[k] = str(max(1, procs // div))
+            how[k] = "%s with %d processors per data node" % (v, procs)
+    return out, how, problems
+
+
 def expectation_problems(got: dict, expected: dict) -> list:
     """D-378: one text per expected setting whose effective value differs (or that the domain does not report)."""
     out = []
@@ -214,7 +257,8 @@ def g14(env: dict, out_dir: str) -> dict:
     problems = []
     if code != 200 or not got:
         problems.append(f"cluster settings not readable (http {code})")
-    expected = expected_settings(env)
+    expected, how, cpu_problems = resolve_expected(expected_settings(env), os_http(env))     # D-386
+    problems.extend(cpu_problems)
     if got:
         problems.extend(expectation_problems(got, expected))
     if base_p.exists():
@@ -234,6 +278,7 @@ def g14(env: dict, out_dir: str) -> dict:
            for k in G14_SETTINGS if k in got}
     return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": old,
             "tracked": got, "absent": rec["absent"], "tracked_entries": list(G14_TRACKED), "expected": expected,
+            **({"expected_from": how} if how else {}),
             "detail": "; ".join(problems) or "recorded %d tracked settings (%d entries absent)" % (
                 len(got), len(rec["absent"])),
             "note": "record gate (D-270, D-271): the benchmark sets no cluster setting; the domain's own values and "

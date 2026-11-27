@@ -261,12 +261,13 @@ class Conductor:
         checks, problems = [], []
         for r in rounds:
             env = self.lane_env("os", r)
-            exp = hooks.expected_settings(env)
-            code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
+            o = os_http(env)
+            exp, how, bad = hooks.resolve_expected(hooks.expected_settings(env), o)      # D-386: CPU/2 and the like
+            code, j = o.json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
             got = hooks.tracked_settings(j)["tracked"] if code == 200 else {}
-            bad = (hooks.expectation_problems(got, exp) if code == 200
-                   else ["cluster settings not readable (http %s)" % code])
-            checks.append({"round": r, "http": code, "expected": exp,
+            bad = bad + (hooks.expectation_problems(got, exp) if code == 200
+                         else ["cluster settings not readable (http %s)" % code])
+            checks.append({"round": r, "http": code, "expected": exp, **({"expected_from": how} if how else {}),
                            "got": {k: got.get(k) for k in exp}, "problems": bad})
             problems += ["round %s: %s" % (r, p) for p in bad]
         write_json(self.run.p("cluster-settings-check.json"), {"at": now_iso(), "rounds": checks,
