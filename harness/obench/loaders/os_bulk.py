@@ -56,6 +56,25 @@ def spec(target: str) -> tuple:
     return W2_TARGET if target == "w2" else TARGETS[target]
 
 
+def run_targets(env: dict) -> dict:
+    """D-379: {target: name key} of the OS-OPT indexes a run of the env's workload reads: the W2 index on W2, the
+    logs and spans indexes otherwise."""
+    if (env or {}).get("workload") == "w2":
+        return {"w2": W2_TARGET[0]}
+    return {t: k for t, (k, _, _) in TARGETS.items()}
+
+
+def runs_no_pipeline(env: dict, target: str) -> bool:
+    """D-379: the target's layout has no ingest pipeline (ch-exact-np logs, D-375; improved-np spans, D-377), so a live
+    index.default_pipeline on it means the index was created from another layout."""
+    from .. import oslayout, osspans
+    if target == "logs":
+        return oslayout.of(env) == "ch-exact-np"
+    if target == "spans":
+        return osspans.of(env) == "improved-np"
+    return False
+
+
 def layout(env: dict, manifest: dict | None = None) -> str:
     """The index layout a load uses (D-164, obench.osmapping): the dataset manifest's when given, which must agree
     with the run's (env); else the run's, and a run that names none raises (osmapping.run_layout)."""
@@ -734,6 +753,9 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             if ps != "same":
                 d.append({"setting": "pipeline " + oslayout.chexact_pipeline_name(idx), "want": "as in "
                           "schemas/opensearch/chexact/", "live": ps})
+        live_pipeline = live.get("index.default_pipeline")
+        if runs_no_pipeline(env, target) and live_pipeline not in (None, "_none"):    # D-379
+            d.append({"setting": "index.default_pipeline", "want": None, "live": live_pipeline})
         out[idx] = {"target": target, "status": "differs" if d else "same", "diff": d}
         ok = ok and not d
     return {"ok": ok, "indices": out}
