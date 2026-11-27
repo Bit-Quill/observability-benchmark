@@ -66,17 +66,40 @@ SINGLE_ROWS = {
 }
 
 
+# D-375: on ch-exact-np the six attribute arrays are mapped but no pipeline fills them, the service name attribute is
+# indexed and the session id is not (schemas/opensearch/chexact/obench-logs-chexact-np-index.json)
+NP_ATTR = "keyword, multi_value, indexed, but empty: the layout runs no ingest pipeline (D-375)"
+NP_DIFFERS = "differs: ClickHouse keeps this index; OpenSearch stores and indexes nothing here"
+NP_ROWS = {
+    "LogAttributes['session.id']": ("LogAttributes['session.id']", "idx_session_id: text(tokenizer = 'array') on the "
+                                    "materialized column", "attributes.session.id", "keyword, index: false",
+                                    "differs: ClickHouse keeps this index; no query reads it"),
+}
+NP_SERVICE_ROW = ("ResourceAttributes['service.name']", "no index (the same value is ServiceName, ORDER BY key 2)",
+                  "resource.attributes.service.name", "keyword, indexed",
+                  "differs: indexed on OpenSearch only; the OpenSearch texts filter this field where ClickHouse "
+                  "filters ServiceName")
+
+
 def rows(layout: str = "daily") -> tuple:
-    if layout != "ch-exact":
+    if layout not in ("ch-exact", "ch-exact-np"):
         return ROWS
-    return tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+    out = tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+    if layout == "ch-exact-np":
+        out = tuple((a, b, c, NP_ATTR, NP_DIFFERS) if c.endswith(("_attr_keys", "_attr_items")) else (a, b, c, d, e)
+                    for a, b, c, d, e in out)
+        out = tuple(NP_ROWS.get(r[0], r) for r in out)
+        i = [r[0] for r in out].index("ServiceName") + 1
+        out = out[:i] + (NP_SERVICE_ROW,) + out[i:]
+    return out
 
 
 def html(concise: bool = False, layout: str = "daily") -> str:
     rows_ = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
               escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in rows(layout)]
-    what = ("the ch-exact mapping in one logs index (D-367)" if layout == "ch-exact"
-            else "the daily layout's ch-exact mapping")
+    what = {"ch-exact": "the ch-exact mapping in one logs index (D-367)",
+            "ch-exact-np": "the ch-exact mapping in one logs index with no ingest pipeline (D-375)"}.get(
+        layout, "the daily layout's ch-exact mapping")
     note = ('<p class="note"><b>What each system indexes (D-313).</b> ClickHouse: the ClickStack logs table '
             '(otel_logs_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: %s. Rows marked differs '
             'are where the two do not index the same thing.</p>' % what)

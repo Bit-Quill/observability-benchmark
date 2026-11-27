@@ -406,6 +406,11 @@ GET _ingest/pipeline/<name>-attrs
 
 Removing it by hand (a scratch load, never a campaign's): `DELETE <name>`, then `DELETE _ingest/pipeline/<name>-attrs`.
 
+`params.os_logs_layout: {layout: ch-exact-np, name: <logs name>}` (D-375) is the same index created from
+`schemas/opensearch/chexact/obench-logs-chexact-np-index.json`, which has no `index.default_pipeline`: TC-ING-01
+creates no pipeline, and the six attribute key and item arrays stay empty; `resource.attributes.service.name` is
+indexed and `attributes.session.id` is not. Removing it by hand: `DELETE <name>`.
+
 ### The Improved spans index and the cache policy (D-320..D-323)
 
 `params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index
