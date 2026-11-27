@@ -1,8 +1,13 @@
 {
- "_comment": "W2 (generator/obgen/w2.py): the index body is the current logs index's settings (schemas/opensearch/obench-logs-index.json: shards, replicas, codec, composite Parquet + Lucene format) without its sort, plus `settings` below and these mappings (obench.w2schema.os_body builds it at create time, so the two cannot drift). Sorted by the timestamp alone. message: text with analyzer w2_split, whose tokens equal ClickHouse tokens(lower(message), 'splitByNonAlpha'): the char filter lowers the 26 ASCII letters only (ClickHouse lower() changes ASCII letters only), the pattern tokenizer splits on every ASCII character that is not a letter or digit (splitByNonAlpha keeps ASCII letters, digits and every byte of a non-ASCII character). trace_id, span_id, pod: keyword, indexed. Every other string: keyword with index false (doc values only), as ClickHouse has no index on them; numbers, dates and addresses are columnar by default on the Optimized engine.",
+ "_comment": "W2 (generator/obgen/w2.py): the index body is the current logs index's settings (schemas/opensearch/obench-logs-index.json: shards, replicas, codec, composite Parquet + Lucene format) without its sort, plus `settings` below and these mappings (obench.w2schema.os_body builds it at create time, so the two cannot drift). Sorted by the timestamp alone; index.composite.sorted_set_doc_values.enabled false and Parquet ZSTD level 3 for the index and per field on the 21 string fields (D-376). message: text with analyzer w2_split, indexing documents only (index_options docs: no frequencies or positions, no W2 query uses phrases or scores) and no norms (D-376), whose tokens equal ClickHouse tokens(lower(message), 'splitByNonAlpha'): the char filter lowers the 26 ASCII letters only (ClickHouse lower() changes ASCII letters only), the pattern tokenizer splits on every ASCII character that is not a letter or digit (splitByNonAlpha keeps ASCII letters, digits and every byte of a non-ASCII character). trace_id, span_id, pod: keyword, indexed. Every other string: keyword with index false (doc values only), as ClickHouse has no index on them; numbers, dates and addresses are columnar by default on the Optimized engine.",
  "settings": {
   "index.sort.field": ["timestamp"],
   "index.sort.order": ["asc"],
+  "index.composite.sorted_set_doc_values.enabled": false,
+  "index.parquet.compression_type": "ZSTD",
+  "index.parquet.compression_level": 3,
+  "index.parquet.compression.field": ["app", "app_version", "cluster", "container", "host", "http_method", "http_path", "level", "message", "namespace", "node", "pod", "region", "request_id", "session_id", "span_id", "stream", "tls_fingerprint", "trace_id", "user_id", "zone"],
+  "index.parquet.compression.value": ["ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD", "ZSTD"],
   "analysis": {
    "char_filter": {
     "w2_ascii_lower": {
@@ -25,7 +30,7 @@
   "properties": {
    "timestamp": {"type": "date_nanos"},
    "level": {"type": "keyword", "index": false},
-   "message": {"type": "text", "analyzer": "w2_split"},
+   "message": {"type": "text", "analyzer": "w2_split", "index_options": "docs", "norms": false},
    "host": {"type": "keyword", "index": false},
    "stream": {"type": "keyword", "index": false},
    "namespace": {"type": "keyword", "index": false},

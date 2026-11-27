@@ -16,7 +16,14 @@ The Improved index, used as its file gives it except for names:
     the logs pipeline's attribute script (obench.oslayout) with the maps resource_attributes and span_attributes;
   - both index caches false in the file.
 
-A run selects it with env `os_spans_layout` {layout: improved, name: <index> | absent}; the campaign engine writes it
+D-377: `improved-np` is the Improved layout with no ingest pipeline, indexing only the fields the queries filter on:
+the index is created from schemas/opensearch/improved/obench-spans-improved-np-index.json (the Improved file without
+`index.default_pipeline`, with `span_attributes.http.route` listed as an indexed keyword, no `span_name.text` and
+`resource_attributes.rum.sessionId` not indexed),
+and no pipeline is created. The four attribute key and item arrays stay in the
+mapping and stay empty. The query texts are the Improved layout's.
+
+A run selects it with env `os_spans_layout` {layout: improved | improved-np, name: <index> | absent}; the campaign engine writes it
 from the job's `params.os_spans_layout`. The spans index name is `name` when given (obench.env.names; a job that loads
 the Improved spans beside the current spans index), else the run's; the pipeline is created before the index and
 removed after it. obench.loaders.prebuilt.code_hash() reads neither file.
@@ -27,13 +34,16 @@ import copy
 import json
 from pathlib import Path
 
-LAYOUTS = ("current", "improved")
+LAYOUTS = ("current", "improved", "improved-np")
 DEFAULT = "current"
+# D-377: the layouts created from an Improved spans index file, and the file of each
+IMPROVED = ("improved", "improved-np")
+INDEX_FILES = {"improved": "obench-spans-improved-index.json", "improved-np": "obench-spans-improved-np-index.json"}
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "improved"
 FILES = {"index": "obench-spans-improved-index.json", "pipeline": "obench-spans-improved-pipeline.json"}
 ATTR_MAPS = (("resource_attributes", "resource_attr_keys", "resource_attr_items"),
              ("span_attributes", "span_attr_keys", "span_attr_items"))
-LABELS = {"current": "spans: current", "improved": "spans: improved"}
+LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline"}
 
 
 def of(env: dict) -> str:
@@ -46,11 +56,21 @@ def of(env: dict) -> str:
     return lay
 
 
+def is_improved(env: dict) -> bool:
+    """The spans index comes from an Improved index file (`improved` or `improved-np`, D-377)."""
+    return of(env) in IMPROVED
+
+
+def has_pipeline(env: dict) -> bool:
+    """D-377: the Improved layout runs the attribute pipeline; improved-np runs none."""
+    return of(env) == "improved"
+
+
 def spans_name(env: dict) -> str | None:
     """The spans index name a run with the Improved layout gives in `os_spans_layout.name` (a job that loads the
     Improved spans beside the current spans index), or None (the run's own spans name)."""
     import re
-    if of(env) != "improved":
+    if not is_improved(env):
         return None
     n = ((env or {}).get("os_spans_layout") or {}).get("name")
     if n is None:
@@ -64,12 +84,13 @@ def pipeline_name(spans: str) -> str:
     return spans + "-improved"
 
 
-def _file(kind: str, spans: str) -> dict:
-    return json.loads((DIR / FILES[kind]).read_text().replace("{spans}", spans))
+def _file(kind: str, spans: str, layout: str = "improved") -> dict:
+    f = INDEX_FILES[layout] if kind == "index" else FILES[kind]
+    return json.loads((DIR / f).read_text().replace("{spans}", spans))
 
 
-def index_file_body(spans: str) -> dict:
-    return _file("index", spans)
+def index_file_body(spans: str, layout: str = "improved") -> dict:
+    return _file("index", spans, layout)
 
 
 def pipeline_body(spans: str) -> dict:
@@ -79,7 +100,8 @@ def pipeline_body(spans: str) -> dict:
 def label(env: dict) -> str:
     """Both views' layout label, e.g. `logs: ch-exact daily, spans: improved` (D-320)."""
     from . import oslayout
-    lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single"}.get(oslayout.of(env), "logs: single")
+    lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single",
+          "ch-exact-np": "logs: ch-exact single, no pipeline"}.get(oslayout.of(env), "logs: single")
     return "%s, %s" % (lg, LABELS[of(env)])
 
 
@@ -149,5 +171,5 @@ def pipeline_status(o, spans: str) -> str:
     return "same" if code == 200 and (live or {}).get("processors") == pipeline_body(spans)["processors"] else "differs"
 
 
-def body(spans: str) -> dict:
-    return copy.deepcopy(index_file_body(spans))
+def body(spans: str, layout: str = "improved") -> dict:
+    return copy.deepcopy(index_file_body(spans, layout))

@@ -925,8 +925,10 @@ def _w2_schema() -> dict:
 # D-370: the OS-OPT schema file each W1 layout creates its indices from, relative to schemas/opensearch
 DEFAULT_OS_FILES = {"logs": "obench-logs-index.json", "spans": "obench-spans-index.json"}
 LOGS_LAYOUT_FILES = {"single": "obench-logs-index.json", "daily": "daily/obench-logs-ch-exact-template.json",
-                     "ch-exact": "chexact/obench-logs-chexact-index.json"}
-SPANS_LAYOUT_FILES = {"current": "obench-spans-index.json", "improved": "improved/obench-spans-improved-index.json"}
+                     "ch-exact": "chexact/obench-logs-chexact-index.json",
+                     "ch-exact-np": "chexact/obench-logs-chexact-np-index.json"}
+SPANS_LAYOUT_FILES = {"current": "obench-spans-index.json", "improved": "improved/obench-spans-improved-index.json",
+                      "improved-np": "improved/obench-spans-improved-np-index.json"}
 
 
 def os_schema_files(run_paths=()) -> dict:

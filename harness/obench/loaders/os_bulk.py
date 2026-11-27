@@ -76,10 +76,10 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     if target == "w2":
         from .. import w2schema
         body = w2schema.os_body()
-    elif target == "spans" and osspans.of(env) == "improved":       # D-320: the Improved spans index file
-        body = osspans.body(names(env)["os_spans"])
-    elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367: the ch-exact logs index file
-        body = oslayout.chexact_body(names(env)["os_logs"])
+    elif target == "spans" and osspans.is_improved(env):            # D-320, D-377: the Improved spans index file
+        body = osspans.body(names(env)["os_spans"], osspans.of(env))
+    elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375: the ch-exact logs index file
+        body = oslayout.chexact_body(names(env)["os_logs"], oslayout.of(env))
     else:
         body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
@@ -640,10 +640,10 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
         if target == "w2":                            # D-308: the W2 body of obench.w2schema
             from .. import w2schema
             want = w2schema.os_body()
-        elif target == "spans" and osspans.of(env) == "improved":       # D-320
-            want = osspans.body(idx)
-        elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367
-            want = oslayout.chexact_body(idx)
+        elif target == "spans" and osspans.is_improved(env):            # D-320, D-377
+            want = osspans.body(idx, osspans.of(env))
+        elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375
+            want = oslayout.chexact_body(idx, oslayout.of(env))
         else:
             want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
         r = oscomposite.check(want, live, int(lim) if lim else None, composite=oscomposite.is_composite(st))
@@ -678,8 +678,8 @@ def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
                            % (lay, "; ".join(tbad)[:800]))
     from .. import osspans
     bodies = {s: osmapping.body(s, lay) for s in sigs}
-    if "spans" in bodies and osspans.of(env or {}) == "improved":       # D-320: the keys the Improved index holds
-        bodies["spans"] = osspans.body(names(env)["os_spans"])
+    if "spans" in bodies and osspans.is_improved(env or {}):            # D-320, D-377: the keys the Improved index holds
+        bodies["spans"] = osspans.body(names(env)["os_spans"], osspans.of(env))
     res = layoutcheck.check(ds, sigs, bodies)
     bad = layoutcheck.failures(res)
     if bad:
@@ -724,12 +724,12 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             continue
         from .. import caches, osspans
         d = caches.explain(settings_diff(index_body(env, target).get("settings") or {}, live, skip))
-        if target == "spans" and osspans.of(env) == "improved":        # D-320: its pipeline as the file gives it
+        if target == "spans" and osspans.has_pipeline(env):            # D-320: its pipeline as the file gives it
             ps = osspans.pipeline_status(o, idx)
             if ps != "same":
                 d.append({"setting": "pipeline " + osspans.pipeline_name(idx), "want": "as in schemas/opensearch/"
                           "improved/", "live": ps})
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: its pipeline as the file gives it
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367: its pipeline as the file gives it
             ps = oslayout.chexact_pipeline_status(o, idx)
             if ps != "same":
                 d.append({"setting": "pipeline " + oslayout.chexact_pipeline_name(idx), "want": "as in "
@@ -773,9 +773,9 @@ class OsLoader:
         if code == 200:
             return {"index": idx, "created": False}
         from .. import osspans
-        if target == "spans" and osspans.of(env) == "improved":        # D-320: the pipeline before its index
+        if target == "spans" and osspans.has_pipeline(env):            # D-320: the pipeline before its index (none on improved-np, D-377)
             osspans.ensure_pipeline(o, idx)
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: the pipeline before its index
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367: the pipeline before its index (none on ch-exact-np, D-375)
             oslayout.ensure_chexact_pipeline(o, idx)
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
@@ -863,8 +863,8 @@ class OsLoader:
             return {"index": idx, "status": 200, "daily": oslayout.drop(os_http(env), idx)}
         code, j = os_http(env).json("DELETE", f"/{idx}")
         from .. import osspans
-        if target == "spans" and osspans.of(env) == "improved":        # D-320
+        if target == "spans" and osspans.has_pipeline(env):            # D-320
             return {"index": idx, "status": code, "pipeline": osspans.drop_pipeline(os_http(env), idx)}
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367
             return {"index": idx, "status": code, "pipeline": oslayout.drop_chexact_pipeline(os_http(env), idx)}
         return {"index": idx, "status": code}

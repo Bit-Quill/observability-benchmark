@@ -49,6 +49,13 @@ index; the loader writes to the index, whose default pipeline fills the six attr
 two query forms stay (D-314's attribute filter, D-347's `| fields -` of the six arrays); the newest-N sort of D-303
 does not apply (the index sort starts with @timestamp), nor does D-315's catalog-form reading (one layout).
 
+D-375: `ch-exact-np` is the ch-exact layout with no ingest pipeline and only the fields the queries filter on
+indexed: the index is created from schemas/opensearch/chexact/obench-logs-chexact-np-index.json, the ch-exact file
+without `index.default_pipeline`, with `resource.attributes.service.name` indexed and `attributes.session.id` not
+(with the ch-exact file's settings), and
+TC-ING-01 creates no pipeline. The six attribute key and item arrays stay in the mapping and stay empty. Everything
+else, the query forms included, is the ch-exact layout's.
+
 The shard pre-filter (`analytics.query.pre_filter_shard_size`, default 128) runs only for a query over at least that
 many shards. On Amazon OpenSearch Service a domain owner cannot change it (`PUT _cluster/settings` answers that the
 payload is not allowed) and the PPL endpoint takes no per-request value (HTTP 400 "contains unrecognized parameter"),
@@ -64,10 +71,13 @@ import re
 import time
 from pathlib import Path
 
-LAYOUTS = ("single", "daily", "ch-exact")
+LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-np")
 DEFAULT = "single"
 # D-367: the layouts whose PPL logs texts render in the layout's own form (layout_text)
-RENDERED = ("daily", "ch-exact")
+RENDERED = ("daily", "ch-exact", "ch-exact-np")
+# D-375: the layouts of one logs index with the ch-exact mapping, and the index file of each
+CHEXACT = ("ch-exact", "ch-exact-np")
+CHX_INDEX = {"ch-exact": "obench-logs-chexact-index.json", "ch-exact-np": "obench-logs-chexact-np-index.json"}
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
@@ -146,11 +156,21 @@ def _name(env: dict, lay: str) -> str:
     return str(n)
 
 
+def is_chexact(env: dict) -> bool:
+    """One logs index with the ch-exact mapping (`ch-exact` or `ch-exact-np`, D-375)."""
+    return of(env) in CHEXACT
+
+
+def has_attr_pipeline(env: dict) -> bool:
+    """D-375: the ch-exact layout runs the attribute pipeline; ch-exact-np runs none."""
+    return of(env) == "ch-exact"
+
+
 def index_name(env: dict) -> str | None:
     """D-367: the logs index name of a ch-exact run (one index, not an alias), None in the other layouts."""
-    if of(env) != "ch-exact":
+    if not is_chexact(env):
         return None
-    return _name(env, "ch-exact")
+    return _name(env, of(env))
 
 
 def name_of(env: dict) -> str | None:
@@ -217,17 +237,19 @@ def write_index_settings(env: dict, logs: str) -> dict:
 
 
 # ------------------------------------------------------------------ D-367: the ch-exact mapping in one index
-def _chx_file(kind: str, logs: str) -> dict:
-    return json.loads((CHX_DIR / CHX_FILES[kind]).read_text().replace("{logs}", logs))
+def _chx_file(kind: str, logs: str, layout: str = "ch-exact") -> dict:
+    f = CHX_INDEX[layout] if kind == "index" else CHX_FILES[kind]
+    return json.loads((CHX_DIR / f).read_text().replace("{logs}", logs))
 
 
 def chexact_pipeline_name(logs: str) -> str:
     return logs + "-attrs"
 
 
-def chexact_body(logs: str) -> dict:
-    """The ch-exact index body as its file gives it (settings and mapping), with the logs name in its pipeline."""
-    return _chx_file("index", logs)
+def chexact_body(logs: str, layout: str = "ch-exact") -> dict:
+    """The index body of a ch-exact layout as its file gives it (settings and mapping); on `ch-exact`, with the logs
+    name in its pipeline."""
+    return _chx_file("index", logs, layout)
 
 
 def chexact_pipeline_body(logs: str) -> dict:
@@ -279,6 +301,14 @@ CHX_HELPERS_TEXT = (
     "six attribute key and item arrays (D-347): the arrays exist only to mirror ClickStack's attribute text indexes, "
     "which ClickHouse keeps out of its rows, so both systems return the log record's own fields. The newest-N texts "
     "run as the catalog gives them (sort - @timestamp | head N): the index sort starts with @timestamp.")
+NP_FAIRNESS = (
+    "The ch-exact-np layout is the ch-exact layout with no ingest pipeline that indexes only the fields the queries "
+    "filter on (D-375): the six attribute key and item arrays are in the mapping but stay empty, so OS-OPT stores and "
+    "indexes nothing for them, while ClickHouse keeps ClickStack's six attribute text indexes (mapKeys and the "
+    "*AttributeItems columns) in its storage and load time; no query reads those arrays or indexes on either system. "
+    "attributes.session.id is not indexed, while ClickHouse keeps idx_session_id, which no query reads. "
+    "resource.attributes.service.name is indexed on OS-OPT only: the OS-OPT texts filter it where ClickHouse filters "
+    "ServiceName, the second key of its sort order.")
 
 
 def iso_ms(text: str) -> int:
@@ -606,8 +636,9 @@ def whole_row_fields(text: str, logs: str, fields: tuple = HELPER_FIELDS) -> str
 def layout_text(text: str, logs: str, layout: str = "daily") -> str:
     """Every rewrite of the layout on one PPL text over `logs`: on the daily layout the D-303 newest-N sort, the D-314
     attribute filter and D-347's helper fields of a whole-row text; on the ch-exact layout (D-367) the D-314 filter
-    and the six attribute arrays of a whole-row text (no newest-N sort: the index sort starts with @timestamp)."""
-    if layout == "ch-exact":
+    and the six attribute arrays of a whole-row text (no newest-N sort: the index sort starts with @timestamp); the
+    same on ch-exact-np (D-375), whose mapping is the same."""
+    if layout in CHEXACT:
         return whole_row_fields(search_like(text, logs), logs, ATTR_FIELDS)
     return whole_row_fields(search_like(newest_sort(text, logs), logs), logs)
 
