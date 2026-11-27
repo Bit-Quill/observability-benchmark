@@ -261,8 +261,8 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # and D-315 entries it links (before it: f9b79875f80c... and a7e3089c8fc5...)
 # D-367 the two ch-exact single-index schema files (their rows, the file count) and the D-367 entry with the D-347
 # entry it links (before it: 30bd20e8a977... and 942061443f15..., D-346)
-PRE_D179 = {"clean": "718d9c045f52a141d7ad30249e3dd7e4726800c852bcf392b98a7073e3622ed1",   # D-367
-            "invalid-without-records": "ba4cb22582962fdb7ed210249a09d2cf3cfec9751620b9f3f1dab5154640e1d9"}
+PRE_D179 = {"clean": "2793ed738a119c0a7cc04f50c6928793e844fb1552254caba557b9b13ab2afea",   # D-375
+            "invalid-without-records": "3524dc9cc20844d6a7561f2c648ee6e52cab3b062ddee9c6fcae118b2136d0ba"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

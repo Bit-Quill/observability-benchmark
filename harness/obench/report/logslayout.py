@@ -73,10 +73,11 @@ def run_record(run_path: str) -> dict | None:
             out["objects"] = oslayout.object_names(out["name"], legacy=True)
         out["day_indices"], out["write_index"] = days, write
         out["loaded_here"] = bool(live)
-    elif lay == "ch-exact" and out["name"]:            # D-367: one index with the ch-exact mapping
-        out["objects"] = {"index": out["name"], "pipeline": oslayout.chexact_pipeline_name(out["name"])}
-        out["fairness"] = " ".join((oslayout.CHX_FAIRNESS, oslayout.CHX_PIPELINE_TEXT, oslayout.CHX_SEARCH_TEXT,
-                                    oslayout.CHX_HELPERS_TEXT))
+    elif lay in oslayout.CHEXACT and out["name"]:     # D-367, D-375: one index with the ch-exact mapping
+        np_ = lay == "ch-exact-np"
+        out["objects"] = {"index": out["name"], "pipeline": None if np_ else oslayout.chexact_pipeline_name(out["name"])}
+        out["fairness"] = " ".join((oslayout.CHX_FAIRNESS, oslayout.NP_FAIRNESS if np_ else oslayout.CHX_PIPELINE_TEXT,
+                                    oslayout.CHX_SEARCH_TEXT, oslayout.CHX_HELPERS_TEXT))
         a = _unit(run_path, "TC-ING-01-os")
         live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
         d = (live.get("indices") or {}).get(out["name"])
@@ -213,13 +214,14 @@ def html(recs: dict, concise: bool = False) -> str:
             from .chexact import spans_html
             head += spans_html(concise)
         from .chexact import html as field_html
-        if r["layout"] == "ch-exact":                      # D-367
+        if r["layout"] in oslayout.CHEXACT:                # D-367, D-375
             n = r.get("objects") or {}
-            out.append(head + '<p class="note">Logs layout: <b>one ch-exact index</b> <code>%s</code> (D-367), '
-                       'created from schemas/opensearch/chexact/obench-logs-chexact-index.json, with the ingest '
-                       'pipeline <code>%s</code> as its default pipeline. %s</p><p class="note"><b>Pre-filter.</b> '
-                       '%s</p>' % (escape(str(n.get("index"))), escape(str(n.get("pipeline"))),
-                                   escape(r.get("fairness") or ""),
+            pipe = ('with the ingest pipeline <code>%s</code> as its default pipeline' % escape(str(n.get("pipeline")))
+                    if n.get("pipeline") else "with no ingest pipeline (D-375)")
+            out.append(head + '<p class="note">Logs layout: <b>one %s index</b> <code>%s</code> (D-367), '
+                       'created from schemas/opensearch/chexact/%s, %s. %s</p><p class="note"><b>Pre-filter.</b> '
+                       '%s</p>' % (escape(r["layout"]), escape(str(n.get("index"))),
+                                   escape(oslayout.CHX_INDEX[r["layout"]]), pipe, escape(r.get("fairness") or ""),
                                    escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
             ix = r.get("index")
             if ix:
@@ -233,7 +235,7 @@ def html(recs: dict, concise: bool = False) -> str:
             elif not r.get("loaded_here"):
                 out.append('<p class="note">No capture of the logs index in this run (os-indices.json is written '
                            'by the run that loads the logs).</p>')
-            out.append(field_html(concise, "ch-exact"))     # D-313: what each system indexes
+            out.append(field_html(concise, r["layout"]))    # D-313: what each system indexes
             continue
         if r["layout"] != "daily":
             out.append(head + '<p class="note">Logs layout: <b>single index</b> (one logs index, '
