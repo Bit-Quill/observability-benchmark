@@ -896,15 +896,32 @@ def field_counts(run_paths) -> dict:
     return out
 
 
-def _w2_schema() -> dict:
+def _run_env(run_paths) -> dict:
+    """The env of the report's first run that has one ({} when none)."""
+    from ..rundir import read_json
+    for p in run_paths or []:
+        if p and os.path.isdir(p):
+            env = read_json(os.path.join(p, "env.redacted.json"), {}) or read_json(os.path.join(p, "env.json"), {})
+            if env:
+                return env
+    return {}
+
+
+W2_OS_FILE = "w2/obench-w2-index.json"
+
+
+def _w2_schema(run_paths=()) -> dict:
     """D-369: the one W2 table: the OS-OPT index body as TC-ING-01 sends it (w2schema.os_body) beside the ClickHouse
-    w2_logs table. Both systems name every W2 field alike (D-306), so each field pairs with the column of its name."""
-    from .. import chschema, w2schema
+    w2_logs table. Both systems name every W2 field alike (D-306), so each field pairs with the column of its name.
+    D-383: the body has the run's cache policy (caches.create_settings), and a run that recorded another version of
+    the W2 file gets the notice the W1 tables have (`loaded`), with the settings its index reported."""
+    from .. import caches, chschema, w2schema
     from .model import ch_system
     cs = ch_system()
     # the W2 DDL takes a plain identifier as its database; the appendix shows the placeholder the W1 tables show
     ddl = chschema.local_ddl(cs, "db", chschema.W2).replace(" db.", " <db>.", 1)
     body = w2schema.os_body()
+    body["settings"].update(caches.create_settings(_run_env(run_paths)))
     cols, idx, keys = envinfo._ch_table(ddl)
     keys = dict(keys, **{"PARTITION BY": keys.get("PARTITION BY") or "(none)"})     # W2 is not partitioned
     ch_types = dict(cols)
@@ -919,7 +936,8 @@ def _w2_schema() -> dict:
     pairs += [("(none)", "", c, t, "no OS-OPT field") for c, t in cols if c not in props]
     return {"label": "W2 logs", "ch": chschema.table(cs, chschema.W2), "os": "obench-w2", "cols": cols, "idx": idx,
             "keys": keys, "pairs": pairs, "ddl": ddl, "osj": json.dumps(body, indent=2), "nos": len(props),
-            "fields": (len(props), "the W2 schema file's fields"), "loaded": None}
+            "fields": (len(props), "the W2 schema file's fields"),
+            "loaded": loaded_from_other_file(run_paths, "w2", W2_OS_FILE, w2schema.os_file_text())}
 
 
 # D-370: the OS-OPT schema file each W1 layout creates its indices from, relative to schemas/opensearch
@@ -1000,7 +1018,7 @@ def _schemas(root: str, run_paths=(), workload: str = "w1") -> list:
     from . import targetmap
     from .model import ch_system
     if workload == "w2":
-        return [_w2_schema()]
+        return [_w2_schema(run_paths)]
     cs = ch_system()
     counts = field_counts(run_paths)
     files = os_schema_files(run_paths)
