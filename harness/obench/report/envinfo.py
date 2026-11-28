@@ -712,15 +712,37 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=N
     return _diff_rest(d, live, layout, _template_name(index, layout), changed, added, other)
 
 
+def _templated(d, path, params) -> bool:
+    """D-394: a live field the file does not list that one of its dynamic templates maps: a template whose path_match
+    takes the path and whose mapping has the field's type, with every parameter of that mapping the same live."""
+    import fnmatch
+    for t in ((d.get("mappings") or {}).get("dynamic_templates") or []):
+        (_n, spec), = t.items()
+        m = spec.get("mapping") or {}
+        if not (spec.get("path_match") and fnmatch.fnmatchcase(path, spec["path_match"])):
+            continue
+        if str(m.get("type")) != str(params.get("type")):
+            continue
+        if all(_same(v, params.get(k)) for k, v in m.items()):
+            return True
+    return False
+
+
 def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
     tf, lf = _fields(d.get("mappings")), _fields(live.get("mapping"))
     mdiff, madd = {}, []
+    templated = 0
     for f in sorted(set(tf) | set(lf)):
         a, b = tf.get(f), lf.get(f)
+        if a is None and b is not None and _templated(d, f, b):
+            templated += 1                       # D-394: added by a dynamic template of the file, as G-22 allows
+            continue
         if a is None or b is None:
             mdiff[f] = (a, b)
             continue
         for p, v in a.items():
+            if p == "type" and v == "object" and b.get(p) is None:
+                continue                         # D-394: a live object node leaves its type implicit
             if not _same(v, b.get(p)):
                 mdiff["%s.%s" % (f, p)] = (v, b.get(p))
         madd += ["%s.%s=%s" % (f, p, json.dumps(v)) for p, v in b.items() if p not in a]
@@ -731,6 +753,8 @@ def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
             mdiff[k] = (tl.get(k), ll.get(k))
     out = {"template": name, "layout": layout, "settings_changed": changed,
            "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
+    if templated:
+        out["mapping_templated"] = templated
     if other:
         out["other_version"] = other
     return out
