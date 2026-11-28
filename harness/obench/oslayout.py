@@ -286,6 +286,12 @@ CHX_LAYOUT_TEXT = (
     "other field is a Parquet column only, and severity.text is also indexed, as OpenSearch indexes a keyword by "
     "default; ClickStack's table has no index on SeverityText. ClickStack partitions its logs by day and orders them by "
     "5-minute bucket, service and time; this index has no per-day split and no bucket field.")
+# D-393: the sort and partition alone, for ch-exact-np, whose index set NP_FAIRNESS and the field table state
+CHX_GEOMETRY_TEXT = (
+    "The ch-exact-np layout keeps the OS-OPT logs in one index sorted by time, then service (@timestamp, service_name, "
+    "both ascending). ClickStack partitions its logs by day and orders them by 5-minute bucket, service and time; this "
+    "index has no per-day split and no bucket field. severity.text is indexed, as OpenSearch indexes a keyword by "
+    "default; ClickStack's table has no index on SeverityText.")
 # the pipeline's load and storage cost: ch-exact only (ch-exact-np runs no pipeline, NP_FAIRNESS)
 CHX_PIPELINE_COST = (
     "The ingest pipeline that fills the six attribute key and item arrays runs on the OpenSearch data nodes during the "
