@@ -126,3 +126,16 @@ def test_a_w2_run_checks_the_w2_index(tmp_path, monkeypatch):
     monkeypatch.setattr(os_bulk, "mapping_check", lambda env, indices, http=None: {"status": "pass", "detail": ""})
     assert c.reuse_problem(st, by, rounds=[1]) is None
     assert seen and set(seen[0]) == {"w2"}
+
+
+def test_d395_an_inherited_final_pipeline_fails_both_no_pipeline_layouts():
+    for env, target, ix, body in (
+            (LOGS_NP, "logs", "obench-logs-r1", oslayout.chexact_body("obench-logs-r1", "ch-exact-np")),
+            (SPANS_NP, "spans", "obench-spans-i1", osspans.body("obench-spans-i1", "improved-np"))):
+        live = copy.deepcopy(body)
+        live["settings"]["index.final_pipeline"] = "old-attrs"            # from an index template
+        rec = os_bulk.settings_check(env, {target: ix}, Http({ix: live}))
+        assert not rec["ok"]
+        assert {"setting": "index.final_pipeline", "want": None, "live": "old-attrs"} in rec["indices"][ix]["diff"]
+        live["settings"]["index.final_pipeline"] = "_none"
+        assert os_bulk.settings_check(env, {target: ix}, Http({ix: live}))["ok"]

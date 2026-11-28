@@ -756,9 +756,11 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             if ps != "same":
                 d.append({"setting": "pipeline " + oslayout.chexact_pipeline_name(idx), "want": "as in "
                           "schemas/opensearch/chexact/", "live": ps})
-        live_pipeline = live.get("index.default_pipeline")
-        if runs_no_pipeline(env, target) and live_pipeline not in (None, "_none"):    # D-379
-            d.append({"setting": "index.default_pipeline", "want": None, "live": live_pipeline})
+        if runs_no_pipeline(env, target):        # D-379, D-395: neither pipeline setting may name a pipeline
+            for key in ("index.default_pipeline", "index.final_pipeline"):
+                live_pipeline = live.get(key)
+                if live_pipeline not in (None, "_none"):
+                    d.append({"setting": key, "want": None, "live": live_pipeline})
         out[idx] = {"target": target, "status": "differs" if d else "same", "diff": d}
         ok = ok and not d
     return {"ok": ok, "indices": out}
