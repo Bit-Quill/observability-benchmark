@@ -328,8 +328,9 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     from ..loaders.ch_insert import ChLoader
     from ..loaders.os_bulk import OsLoader
     if system == "os":
-        for t in targets:
-            OsLoader().ensure_index(env, t)
+        from ..loaders.os_bulk import CREATED_FILE
+        recs = [OsLoader().ensure_index(env, t) for t in targets]
+        write_json(os.path.join(out_dir, CREATED_FILE), recs)        # D-390: what each new index was created with
     else:
         for t in targets:
             ChLoader(system).ensure_schema(env, t)
