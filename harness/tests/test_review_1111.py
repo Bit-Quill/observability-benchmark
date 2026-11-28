@@ -99,7 +99,8 @@ def test_storage_waits_until_settled():
         n = len(polls)
         return {t: ((1, 40) if n < 3 else (0, 12)) for t in ts}  # merging until poll 3, stable from poll 3
     r = ingest.wait_settled(read, ["logs"], clock=clk, sleep=clk.sleep, poll_s=5.0, max_s=600.0)
-    assert len(polls) == 4                    # poll 3 quiet, poll 4 confirms the same count
+    # poll 3 quiet, poll 4 confirms the same count, poll 5 reads every target at once (D-391)
+    assert len(polls) == 5
     assert r == {"logs": {"settled": True, "settle_wait_s": 15.0}}
 
 
