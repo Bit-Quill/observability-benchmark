@@ -100,7 +100,11 @@ def _one(d: dict) -> dict:
                                                           c["target"], c.get("a"), c.get("b"))
              for c in checks if not c.get("pass")]
     dom = os_r.get("domain") or {}
-    return {"bytes": b, "rows": rows, "bytes_per_row": bpr, "ratios": ratios,
+    # D-383: the compression each reading recorded (none before D-383, so older summaries are unchanged)
+    comp = {k: {t: v["compression"] for t, v in (tg or {}).items() if v.get("compression")}
+            for k, tg in (("os", ot), ("ch", ct))}
+    comp = {k: v for k, v in comp.items() if v}
+    return {**({"compression": comp} if comp else {}), "bytes": b, "rows": rows, "bytes_per_row": bpr, "ratios": ratios,
             "copies": {"os_replicas": reps[0] if len(reps) == 1 else reps or None,
                        "ch_shards": cl.get("shards"), "ch_replicas_per_shard": cl.get("replicas_per_shard")},
             "read": read, "checks": checks, "errors": list(dict.fromkeys(errs)),
@@ -134,6 +138,28 @@ def _read_line(s: dict) -> str:
         out.append("%s read at %s: %s." % ("OS-OPT" if k == "os" else "CH", d.get("read_at") or "an unrecorded time",
                                           "; ".join(tg)))
     return " ".join(out)
+
+
+def compression_line(s: dict) -> str:
+    """D-383: "Compression as read: ..." for a round whose readings recorded it, "" otherwise (runs before D-383)."""
+    comp = s.get("compression") or {}
+    parts = []
+    for t, c in sorted((comp.get("os") or {}).items()):
+        if not c or c.get("error"):
+            continue
+        kind = (c.get("index.parquet.compression_type") or {}).get("value")
+        level = (c.get("index.parquet.compression_level") or {}).get("value")
+        codec = (c.get("index.codec") or {}).get("value")
+        parts.append("OS-OPT %s: Parquet %s%s%s" % (t, kind or "not set", " level %s" % level if level else "",
+                                                    ", index.codec %s" % codec if codec else ""))
+    for t, c in sorted((comp.get("ch") or {}).items()):
+        cols = (c or {}).get("columns")
+        if not cols:
+            continue
+        parts.append("CH %s: %s" % (t, ", ".join("%d column%s %s" % (n, "" if n == 1 else "s",
+                                                                       "default codec (LZ4)" if k == "default" else k)
+                                                  for k, n in sorted(cols.items()))))
+    return ("Compression as read with the sizes: " + "; ".join(parts) + ".") if parts else ""
 
 
 def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=None) -> str:
@@ -201,6 +227,7 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
                    + err + table([""] + list(TGTS) + ["total", "bytes per row"], rws)
                    + "<p class=\"%s\">%s %s %s</p>" % (cls, escape(copies), escape(rows_l), escape(RAW_JSON))
                    + "<p class=\"%s\">%s</p>" % (cls, escape(_read_line(s)))
+                   + ("<p class=\"%s\">%s</p>" % (cls, escape(compression_line(s))) if compression_line(s) else "")
                    + table(["ratio"] + list(TGTS) + ["total"], rat) + table(["bytes per row"] + list(TGTS), bp)
                    + dl + "<details><summary>Cross-checks (%d, %d failed)</summary>%s</details>" % (
                        len(chk), sum(1 for x in s["checks"] if not x.get("pass")),

@@ -96,6 +96,16 @@ PURPOSE = {
         "ascending, both index caches false, ZSTD level 3 with the 100-field list; the pipeline <logs>-attrs as its "
         "default pipeline",
         "TC-ING-01 creates it for a ch-exact-layout run; every timed OS-OPT logs query of such a run reads it"),
+    "opensearch/chexact/obench-logs-chexact-np-index.json": (
+        "OS-OPT ch-exact-np logs index (D-375): the ch-exact index file without index.default_pipeline, so no ingest "
+        "pipeline runs and the six attribute key and item arrays stay empty; resource.attributes.service.name "
+        "indexed, attributes.session.id not indexed",
+        "TC-ING-01 creates it for a ch-exact-np-layout run; every timed OS-OPT logs query of such a run reads it"),
+    "opensearch/improved/obench-spans-improved-np-index.json": (
+        "OS-OPT improved-np spans index (D-377): the Improved spans index file without index.default_pipeline, so no "
+        "ingest pipeline runs and the four attribute key and item arrays stay empty; span_attributes.http.route "
+        "indexed, no span_name.text, resource_attributes.rum.sessionId not indexed",
+        "TC-ING-01 creates it for an improved-np spans run; every timed OS-OPT spans query of such a run reads it"),
     "opensearch/chexact/obench-logs-chexact-pipeline.json": (
         "OS-OPT ch-exact logs layout (D-367): the ingest pipeline that writes the keys and key=value items of the "
         "resource, log and scope attributes into six arrays (the daily pipeline's attribute script, without the "

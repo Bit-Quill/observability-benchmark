@@ -547,8 +547,13 @@ def os_live(run_path) -> dict:
     if rec:
         rec["layout"] = run_layout(run_path)
         env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
-        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact"):
-            rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367
+        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact", "ch-exact-np"):
+            rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367, D-375
+        if (env.get("os_spans_layout") or {}).get("layout") in ("improved", "improved-np"):
+            rec["spans_layout"] = env["os_spans_layout"]                                     # D-382
+        if env.get("workload") == "w2":                                                      # D-400
+            from .. import caches
+            rec["w2"] = {"create_settings": caches.create_settings(env)}
         st = settled_store(run_path)
         if st:
             rec["settled_store"] = st
@@ -645,25 +650,57 @@ def _same(a, b) -> bool:
         json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
 
 
-def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict:
+def _is_spans_index(index, spans) -> bool:
+    """D-382: the index is the run's Improved spans index: the layout's name, else the run's spans name."""
+    if spans.get("name"):
+        return index == spans["name"]
+    return re.sub(r"-r\d+$", "", index) == "obench-spans"
+
+
+def _w2_diff(index, live, repo_root, w2, lock) -> dict:
+    """D-400: the W2 index against the body TC-ING-01 sent: w2schema.os_body() with the run's cache policy; a run
+    that recorded another sha256 for the W2 file gets `other_version`, as a W1 index does (D-248, D-251)."""
+    import hashlib
+    from .. import w2schema
+    d = w2schema.os_body()
+    d["settings"].update((w2 or {}).get("create_settings") or {})
+    rel = "w2/obench-w2-index.json"
+    rec = ((lock or {}).get("schema_files") or {}).get("opensearch/" + rel)
+    other = rec if rec and hashlib.sha256(w2schema.os_file_text().encode("utf-8")).hexdigest() != rec else None
+    ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+    changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+    return _diff_rest(d, live, "w2", rel, changed, sorted(k for k in ls if k not in ts), other)
+
+
+def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=None, w2=None) -> dict:
     """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
     `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
     file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
     what the service set on its own, for the record. `lock` (the run's versions.lock.json): when the run recorded
     another sha256 for the file than this tree's (D-248, D-251), `other_version` holds the recorded hash and the
     differences are against this tree's file, not the one the index was created from."""
+    if w2 is not None and re.match(r"^obench-w2-", index):
+        return _w2_diff(index, live, repo_root, w2, lock)                  # D-400: the W2 index of a W2 run
     if layout not in ("typed", "legacy"):
         return {"template": None, "layout": layout}
+    if spans and _is_spans_index(index, spans):
+        # D-382: the Improved (or improved-np) spans index against its own file
+        from .. import osspans
+        d = osspans.body(index, spans["layout"])
+        ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+        changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+        return _diff_rest(d, live, layout, "improved/" + osspans.INDEX_FILES[spans["layout"]], changed,
+                          sorted(k for k in ls if k not in ts), None)
     fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
     d = _rj(fp)
-    if daily and daily.get("layout") == "ch-exact":
-        # D-367: the ch-exact logs index against its own file
+    if daily and daily.get("layout") in ("ch-exact", "ch-exact-np"):
+        # D-367, D-375: the ch-exact logs index against its own file
         from .. import oslayout
         if index == daily.get("name"):
-            d = oslayout.chexact_body(index)
+            d = oslayout.chexact_body(index, daily["layout"])
             ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
             changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
-            return _diff_rest(d, live, layout, "chexact/obench-logs-chexact-index.json", changed,
+            return _diff_rest(d, live, layout, "chexact/" + oslayout.CHX_INDEX[daily["layout"]], changed,
                               sorted(k for k in ls if k not in ts), None)
     elif daily and daily.get("name"):
         # D-299: a day index against the template's body, the write index against its own (oslayout)
@@ -695,15 +732,37 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None) -> dict
     return _diff_rest(d, live, layout, _template_name(index, layout), changed, added, other)
 
 
+def _templated(d, path, params) -> bool:
+    """D-394, D-402: a live field the file does not list that its dynamic templates map as G-22 reads them: the type
+    G-22's rule gives the path (the string template's keyword, D-164), the parameters of that template, and the
+    `index` and `doc_values` defaults the template leaves out (oscomposite.field_default_problems)."""
+    from .. import oscomposite, osmapping
+    want = osmapping.rule(path, d)
+    if want is None or str(want) != str(params.get("type")):
+        return False
+    rule = osmapping._template_params(path, d) or {}
+    if not all(_same(v, params.get(k)) for k, v in rule.items()):
+        return False
+    return not oscomposite.field_default_problems(path, rule, params)
+
+
 def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
     tf, lf = _fields(d.get("mappings")), _fields(live.get("mapping"))
     mdiff, madd = {}, []
+    templated = 0
     for f in sorted(set(tf) | set(lf)):
         a, b = tf.get(f), lf.get(f)
+        if a is None and b is not None and _templated(d, f, b):
+            templated += 1                       # D-394: added by a dynamic template of the file, as G-22 allows
+            continue
         if a is None or b is None:
             mdiff[f] = (a, b)
             continue
         for p, v in a.items():
+            if p == "type" and v == "object" and b.get(p) is None:
+                continue                         # D-394: a live object node leaves its type implicit
+            if p in ("index", "doc_values") and str(v).lower() == "true" and b.get(p) is None:
+                continue                         # D-399: the live mapping leaves a true default out, as G-22 reads it
             if not _same(v, b.get(p)):
                 mdiff["%s.%s" % (f, p)] = (v, b.get(p))
         madd += ["%s.%s=%s" % (f, p, json.dumps(v)) for p, v in b.items() if p not in a]
@@ -714,6 +773,8 @@ def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
             mdiff[k] = (tl.get(k), ll.get(k))
     out = {"template": name, "layout": layout, "settings_changed": changed,
            "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
+    if templated:
+        out["mapping_templated"] = templated
     if other:
         out["other_version"] = other
     return out
@@ -757,7 +818,8 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
     for ix, d in sorted((rec.get("indices") or {}).items()):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
-        td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"))   # the run's layouts
+        td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"),
+                           rec.get("spans_layout"), rec.get("w2"))                      # the run's layouts
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
         if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed

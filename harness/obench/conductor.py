@@ -191,7 +191,8 @@ class Conductor:
         """D-249: the rounds whose OS-OPT indexes a step of this execution reads before the execution loads them
         (a `--reuse-load` run, a resumed run past its load, a run without a load step, D-299: a load step that loads
         only some of the indexes)."""
-        from .loaders.os_bulk import TARGETS
+        from .loaders.os_bulk import run_targets
+        wanted = set(run_targets(self.env))          # D-379: the W2 index on a W2 run
         loaded, need = set(), []
         for rec in st.get("steps") or []:
             step = by_key.get(rec["key"])
@@ -201,7 +202,7 @@ class Conductor:
             ph, typ = getattr(step.test, "phase", None), getattr(step.test, "type", None)
             if ph == "load" and typ == "ingest":
                 tg = ((getattr(step.test, "params", None) or {}).get("targets") or {}).get("os")
-                if tg is None or set(TARGETS) <= set(tg):
+                if tg is None or wanted <= set(tg):
                     loaded.add(step.round)
                 elif step.round not in need:
                     need.append(step.round)
@@ -211,31 +212,68 @@ class Conductor:
 
     def reuse_problem(self, st, by_key, rounds=None) -> str | None:
         """D-249: an OS-OPT index this execution reads without loading it must have been created with the current
-        schema file's settings (loaders.os_bulk.settings_check); the check of each such round is written to
-        reuse-check.json. -> the halt reason, or None."""
+        schema file's settings (loaders.os_bulk.settings_check) and, D-379, have its mapping (G-22's comparison,
+        loaders.os_bulk.mapping_check); on a W2 run the W2 index is the one checked. The check of each such round is
+        written to reuse-check.json. -> the halt reason, or None."""
         if self.env.get("kind") == "fake":
             return None
         rounds = self.reused_os_rounds(st, by_key) if rounds is None else rounds
         if not rounds:
             return None
         from .env import names
-        from .loaders.os_bulk import TARGETS, settings_check, settings_problem
+        from .loaders.os_bulk import mapping_check, run_targets, settings_check, settings_problem
         recs, why = {}, None
         for r in rounds:
             env = self.lane_env("os", r)
             nm = names(env)
             try:
                 skip = (self.loaded_targets(st, by_key).get(r) or {}).get("os") or set()
-                rec = settings_check(env, {t: nm[k] for t, (k, _, _) in TARGETS.items() if t not in skip})
+                indices = {t: nm[k] for t, k in run_targets(env).items() if t not in skip}
+                rec = settings_check(env, indices)
+                # D-379: then the mapping of every index that exists (an absent one fails the tests that read it);
+                # an index whose settings differ already halts the run
+                present = {t: ix for t, ix in indices.items()
+                           if (rec["indices"].get(ix) or {}).get("status") != "absent"}
+                rec["mapping"] = mapping_check(env, present) if (rec["ok"] and present) else None
             except Exception as e:  # noqa: BLE001  an unreadable index is not reused
                 rec = {"ok": False, "indices": {}, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
             recs[str(r)] = rec
+            mapping_fail = (rec.get("mapping") or {}).get("status") == "fail"
             why = why or settings_problem(rec) or (rec.get("error") and "reused OS-OPT indexes not readable: %s"
-                                                   % rec["error"])
+                                                   % rec["error"]) or (mapping_fail and (
+                "a reused OS-OPT index's mapping does not follow its schema file (D-379, G-22): %s"
+                % rec["mapping"]["detail"])[:1500]) or None
         prev = read_json(self.run.p("reuse-check.json"), {}) or {}
         prev.setdefault("checks", []).append({"at": now_iso(), "rounds": recs, "ok": not why})
         write_json(self.run.p("reuse-check.json"), prev)
         return why
+
+    def settings_problem(self, steps) -> str | None:
+        """D-378: before the first unit of an execution (a resume too), every round with an OS-OPT unit reads the
+        domain's cluster settings once and compares the settings the job expects (env `os_expect_cluster_settings`);
+        cluster-settings-check.json. A differing or unreadable setting halts the run before any unit, so a load is not
+        spent on a domain that is configured otherwise. -> the halt reason, or None."""
+        from .qualify import hooks
+        if self.env.get("kind") == "fake" or not hooks.expected_settings(self.env):
+            return None
+        from .backends.ppl import os_http
+        rounds = sorted({s.round for s in steps if {"os", "both"} & set(getattr(s, "systems", None) or ())})
+        checks, problems = [], []
+        for r in rounds:
+            env = self.lane_env("os", r)
+            o = os_http(env)
+            exp, how, bad = hooks.resolve_expected(hooks.expected_settings(env), o)      # D-386: CPU/2 and the like
+            code, j = o.json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
+            got = hooks.tracked_settings(j)["tracked"] if code == 200 else {}
+            bad = bad + (hooks.expectation_problems(got, exp) if code == 200
+                         else ["cluster settings not readable (http %s)" % code])
+            checks.append({"round": r, "http": code, "expected": exp, **({"expected_from": how} if how else {}),
+                           "got": {k: got.get(k) for k in exp}, "problems": bad})
+            problems += ["round %s: %s" % (r, p) for p in bad]
+        write_json(self.run.p("cluster-settings-check.json"), {"at": now_iso(), "rounds": checks,
+                                                                "ok": not problems})
+        self.run.event("cluster_settings", ok=not problems, problems=problems[:5])
+        return "; ".join(problems) or None
 
     def caches_convert(self, st, by_key) -> str | None:
         """D-322: with env `os_cache_convert` and the policy `off`, each OS-OPT index this execution reads without
@@ -511,16 +549,21 @@ class Conductor:
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
                          and knee_search_failed(result))
+        # D-388: a storage reading that failed only because a target had not settled is measured again later
+        unsettled = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
+                         and step.test.type == "storage" and result.get("unsettled_only"))
         stop = load_stop_of(ad) if step.test.type == "ingest" and status in ("failed", "invalid") else None
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
                                 **({"saturation_failed": True} if sat_fail else {}),
                                 **({"knee_failed": True} if knee_fail else {}),
+                                **({"storage_unsettled": True} if unsettled else {}),
                                 **({"load_stop": stop} if stop else {}))
         with self.lock:
             self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail, **({"load_stop": stop} if stop else {})}
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail, "storage_unsettled": unsettled,
+                **({"load_stop": stop} if stop else {})}
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
@@ -699,7 +742,8 @@ class Conductor:
             recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
-        why = self.caches_convert(st, by_key) or self.reuse_problem(st, by_key) or self.data_problem(st, by_key)
+        why = (self.settings_problem(steps) or self.caches_convert(st, by_key) or self.reuse_problem(st, by_key)
+               or self.data_problem(st, by_key))
         if why:
             st.update(state="preflight_failed", halted={"reason": why, "at": now_iso()})
             self.run.save_state(st)
@@ -826,10 +870,11 @@ def knee_search_failed(result: dict) -> bool:
 
 def is_test_result(att: dict) -> bool:
     """A failed or invalid unit (a unit result or an attempt record) that is a result of the test, not a fault of the
-    run: a D-77 failure (the system was not saturated) or a D-79 knee search without a knee, with no blocking gate
-    failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
+    run: a D-77 failure (the system was not saturated), a D-79 knee search without a knee or, D-388, a storage reading
+    taken before a target settled (measured again with `obench campaign rerun`), with no blocking gate failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
     failed D-77, so the halt rule counts it."""
-    return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+    return bool((att.get("saturation_failed") or att.get("knee_failed") or att.get("storage_unsettled"))
+                and not att.get("gates_failed"))
 
 
 def recount(run, st: dict) -> None:
@@ -862,7 +907,7 @@ def unit_result_of(att: dict, unit: str) -> dict:
     return {"unit": unit, "status": att.get("status"), "gates_failed": att.get("gates_failed") or [],
             "result_status": att.get("result_status"), "error": att.get("error"),
             "saturation_failed": bool(att.get("saturation_failed")), "knee_failed": bool(att.get("knee_failed")),
-            "attempt": att.get("attempt")}
+            "storage_unsettled": bool(att.get("storage_unsettled")), "attempt": att.get("attempt")}
 
 
 def _ended_in_events(run) -> dict:

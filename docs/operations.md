@@ -406,11 +406,18 @@ GET _ingest/pipeline/<name>-attrs
 
 Removing it by hand (a scratch load, never a campaign's): `DELETE <name>`, then `DELETE _ingest/pipeline/<name>-attrs`.
 
+`params.os_logs_layout: {layout: ch-exact-np, name: <logs name>}` (D-375) is the same index created from
+`schemas/opensearch/chexact/obench-logs-chexact-np-index.json`, which has no `index.default_pipeline`: TC-ING-01
+creates no pipeline, and the six attribute key and item arrays stay empty; `resource.attributes.service.name` is
+indexed and `attributes.session.id` is not. Removing it by hand: `DELETE <name>`.
+
 ### The Improved spans index and the cache policy (D-320..D-323)
 
 `params.os_spans_layout: {layout: improved, name: <spans name>}` loads the spans into the Improved spans index
 (`schemas/opensearch/improved/`) under its own name, through the ingest pipeline `<spans name>-improved`, which
-TC-ING-01 creates before the index. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
+TC-ING-01 creates before the index. `{layout: improved-np, name: <spans name>}` (D-377) creates it from
+`obench-spans-improved-np-index.json` instead: no pipeline, the four attribute arrays empty, `span_attributes.http.route`
+indexed, no `span_name.text`, `resource_attributes.rum.sessionId` not indexed. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
 both OpenSearch index caches false on every index the job creates; `params.os_cache_convert: true` converts every
 OpenSearch index the job reuses before D-249 checks it: `POST <index>/_close`, `PUT <index>/_settings` with both caches
 false, `POST <index>/_open`, wait for green, then the documents, store size, segment count, sort, every other setting
@@ -478,7 +485,7 @@ What the engine and the harness do differently for an external domain:
 | G-01 | `GET /` version and build hash against `pins.os_version` (no service software, no update state) |
 | TC-CAL-01 | the curl cross-check uses HTTP Basic from the same file, written only into a temporary mode-600 curl config (D-175) |
 | G-04, G-08 | `_cluster/health` and the JVM uptime of `_nodes/stats`, as for every domain |
-| G-14 | the domain's own cluster settings recorded (value and source of every tracked key, D-271); nothing is set (D-270); a reading that changes within a round fails the unit |
+| G-14 | the domain's own cluster settings recorded (value and source of every tracked key, D-271); nothing is set (D-270); a reading that changes within a round fails the unit, and so does a setting the job names in `params.os_expect_cluster_settings` (for example `{search.concurrent.max_slice_count: "16"}`, or `"CPU/2"`: half the processors of a data node, read from `GET _nodes/os`, D-386) with another value (D-378); the same check before the first unit halts the run (`preflight_failed`) before any unit runs: the domain's owner sets the value, then `restart-<job>@<tag>` starts the job again |
 | G-15 | no index template is created or deleted: each G-15 index is created with the template's settings and mappings; the index is deleted in a `finally` (D-175, every target), and `python -m obench.qualify.template_retest leftovers --env ~/run/env-run.json [--drop]` on a client lists or drops G-15 indexes an older run left |
 | engine guards | the EC2 hosts only |
 | CloudWatch domain metrics, cold restart (G-16) | n/a, with the reason |

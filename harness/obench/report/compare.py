@@ -139,7 +139,8 @@ def flavour_label(f: dict) -> str:
         f["region"], "/".join(f["az_ids"]) or "n/a",
         "; logs: %s" % ("one index per day" if f["logs_layout"] == "daily" else
                         "single index" if f["logs_layout"] == "single" else
-                        "one ch-exact index" if f["logs_layout"] == "ch-exact" else f["logs_layout"])
+                        "one ch-exact index" if f["logs_layout"] == "ch-exact" else
+                        "one ch-exact index, no pipeline" if f["logs_layout"] == "ch-exact-np" else f["logs_layout"])
         if f.get("logs_layout") else "")
 
 
@@ -924,10 +925,11 @@ def run_labels(runs: list) -> list:
     version ("3.9 own", "3.9 stg", "3.9 stg mgr")."""
     fl = [r["flavour"] for r in runs]
     att = [lambda f: ({"daily": "logs one index per day", "single": "logs single index",
-                       "ch-exact": "logs one ch-exact index"}.get(
+                       "ch-exact": "logs one ch-exact index",
+                       "ch-exact-np": "logs one ch-exact index, no pipeline"}.get(
                           f.get("logs_layout"), "logs %s" % (f.get("logs_layout") or "single index")),
-                      {"daily": "daily", "single": "single", "ch-exact": "ch-exact"}.get(
-                          f.get("logs_layout"), "single")),   # D-299, D-367
+                      {"daily": "daily", "single": "single", "ch-exact": "ch-exact", "ch-exact-np": "ch-exact-np"}.get(
+                          f.get("logs_layout"), "single")),   # D-299, D-367, D-375
            lambda f: ("dedicated managers" if f["dedicated_managers"] else "no dedicated managers",
                       "mgr" if f["dedicated_managers"] else ""),
            lambda f: (f["region"], f["region"]),

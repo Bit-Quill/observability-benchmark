@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-385: the tests of plans/p1-nr1-daily-full-M.yaml on tier M under its own name, for the final W1 run of the no-pipeline
+# layouts (ch-exact-np logs, D-375; improved-np spans, D-377): the layouts are the job's `params.os_logs_layout` and
+# `params.os_spans_layout`, so the tests, rounds and loads are those of plans/p1-nr1-daily-full-M.yaml (both systems
+# loaded on an empty stack, then every test).
+schema: obench-plan/1
+extends: p1-nr1-daily-full-M.yaml
+name: p1-np1-full-M
