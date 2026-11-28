@@ -409,7 +409,7 @@ export default function App() {
           </div>
           {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
             : view === "audit" ? <AuditView audit={audit.data} />
-            : view === "compare" ? <CompareView index={index.data} />
+            : view === "compare" ? <CompareView index={index.data} ctl={ctl} />
             : <Matrix cols={cols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           {view === "matrix" && <History camp={camp.data} cols={histCols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           <details>

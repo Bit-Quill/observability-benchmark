@@ -26,5 +26,8 @@ obench = "obench.cli:main"
 [tool.setuptools.packages.find]
 include = ["obench*"]
 
+[tool.setuptools.package-data]
+"obench.report.combined" = ["assets/*", "assets/vendor/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
