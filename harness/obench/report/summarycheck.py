@@ -172,6 +172,10 @@ def read_run(i, path):
             "rows": (((ing.get("os") or {}).get("rounds") or {}).get("1") or {}).get("rows"),
             "io": (ing.get("os") or {}).get("mean_rows_per_s"), "ic": (ing.get("ch") or {}).get("mean_rows_per_s"),
             "so": (sto.get("os_disk") or {}).get("total"), "sch": (sto.get("ch_disk") or {}).get("total"),
+            # D-392, derived here on its own: a round-1 storage reading of a target that had not settled
+            "sunsettled": any((v or {}).get("settled") is False for r in (((((pt.get("TC-STO-01") or {}).get(
+                "summary") or {}).get("1") or {}).get("read") or {}).values()) for v in (r.get("targets") or {})
+                .values()),
             "spq": (sto.get("parquet") or {}).get("total"),
             "gates": ((d.get("tests") or {}).get("gates") or {}).get("counts") or {},
             "val1": (pt.get("TC-VAL-01") or {}).get("1") or {}, "aa": aa,
@@ -347,7 +351,8 @@ class Checker:
                     "{:,.0f}".format(a["ic"]) if a["ic"] else "–",
                     "%.1f×" % (a["ic"] / a["io"]) if a["io"] and a["ic"] else "–",
                     "%.1f" % (a["so"] / 1e9) if a["so"] else "–", "%.1f" % (a["sch"] / 1e9) if a["sch"] else "–",
-                    "%.2f×" % (a["so"] / a["sch"]) if a["so"] and a["sch"] else "–",
+                    ("%.2f×" % (a["so"] / a["sch"]) + (" (pending: not settled)" if a["sunsettled"] else ""))
+                    if a["so"] and a["sch"] else "–",
                     "%.1f" % (a["spq"] / 1e9) if a["spq"] else "–",
                     "%.0f" % (a["so"] / a["rows"]) if a["so"] and a["rows"] else "–",
                     "%d/%d" % (g.get("done", 0), sum(g.values()))]
@@ -435,7 +440,7 @@ class Checker:
         if kind == "osn":
             return "%d" % len(self.K[args[0]]["cnt"]["o"])
         if kind in ("sto_lo", "sto_hi"):
-            v = [a["so"] / a["sch"] for a in R if a["so"] and a["sch"]]
+            v = [a["so"] / a["sch"] for a in R if a["so"] and a["sch"] and not a["sunsettled"]]
             return "%.2f×" % (min(v) if kind == "sto_lo" else max(v))
         if kind in ("ing_lo", "ing_hi"):
             v = [a["ic"] / a["io"] for a in R if a["io"] and a["ic"]]

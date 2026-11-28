@@ -55,3 +55,13 @@ def test_a_run_without_these_records_reads_as_before(tmp_path):
     assert not {"OpenSearch layout", "Compression", "OpenSearch slices"} & set(keys)
     page, _ = summary.build([str(d)])
     assert "under <a href=\"#setup\">Setup</a>" not in page
+
+
+def test_d392_an_unsettled_run_is_left_out_of_the_storage_range_and_marked_pending(tmp_path):
+    a, _ = _with_setup(make_report(tmp_path / "a", "camp", "M-A", "M", "W1", "runa", 1.0, 1))
+    b, _ = _with_setup(make_report(tmp_path / "b", "camp", "M-B", "M", "W1", "runb", 3.0, 2), unsettled=True)
+    page, man = summary.build([str(a), str(b)])
+    assert "Storage pending a settled measurement (left out of this range)" in page
+    assert "(pending: not settled)" in page
+    from obench.report import summarycheck
+    assert summarycheck.check(page, [str(a), str(b)])["diffs"] == []     # the independent check agrees

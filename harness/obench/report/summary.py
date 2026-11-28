@@ -291,6 +291,7 @@ def run_model(x: dict) -> dict:
                 ing_os=(ing.get("os") or {}).get("mean_rows_per_s"), ing_ch=(ing.get("ch") or {}).get("mean_rows_per_s"),
                 sto_os=(sto.get("os_disk") or {}).get("total"), sto_ch=(sto.get("ch_disk") or {}).get("total"),
                 sto_pq=(sto.get("parquet") or {}).get("total"), aa=aa, thr=thr,
+                sto_pending=unsettled_targets(d),          # D-392: readings not settled: kept, left out of the range
                 val1=(pt.get("TC-VAL-01") or {}).get("1") or {}, gates=((d.get("tests") or {}).get("gates") or {})
                 .get("counts") or {}, cats=(d.get("merged") or {}).get("categories") or {},
                 sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat,
@@ -561,16 +562,20 @@ class Page:
                                                     a["key"])) for a in rs)))
             w("<li><b>%s queries where OpenSearch is faster:</b> %s.</li>" % (e(wl), "; ".join(
                 "%s: %s" % (e(a["label"]), claim("oslist", ids(a["v"]["os"]), a["key"])) for a in rs)))
-        sto = [a["sto_os"] / a["sto_ch"] for a in self.R if a["sto_os"] and a["sto_ch"]]
+        sto = [a["sto_os"] / a["sto_ch"] for a in self.R if a["sto_os"] and a["sto_ch"] and not a["sto_pending"]]
+        pending = [a for a in self.R if a["sto_os"] and a["sto_ch"] and a["sto_pending"]]
         # D-387: say where the setup section states what each system indexes and compresses differently
         differs = any(k in ("OpenSearch layout", "Compression") for a in self.R for k, _ in setup_of(a)["lines"])
         ing = [a["ing_ch"] / a["ing_os"] for a in self.R if a["ing_os"] and a["ing_ch"]]
-        if sto and ing:
-            w("<li><b>Storage and load:</b> OpenSearch uses %s to %s the disk space of ClickHouse. ClickHouse loads %s "
-              "to %s more rows per second.%s</li>" % (claim("sto_lo", "%.2f×" % min(sto)), claim("sto_hi", "%.2f×" % max(sto)),
-                                                       claim("ing_lo", "%.1f×" % min(ing)), claim("ing_hi", "%.1f×" % max(ing)),
-                                                       ' What each system indexes and how it compresses differ as listed '
-                                                       'under <a href="#setup">Setup</a>.' if differs else ""))
+        pend = (" Storage pending a settled measurement (left out of this range): %s." % "; ".join(
+            "%s (%s)" % (e(self.name(a)), e(", ".join(a["sto_pending"]))) for a in pending)) if pending else ""
+        if (sto or pending) and ing:
+            disk = ("OpenSearch uses %s to %s the disk space of ClickHouse." % (
+                claim("sto_lo", "%.2f×" % min(sto)), claim("sto_hi", "%.2f×" % max(sto)))) if sto else ""
+            w("<li><b>Storage and load:</b> %s ClickHouse loads %s to %s more rows per second.%s%s</li>" % (
+                disk, claim("ing_lo", "%.1f×" % min(ing)), claim("ing_hi", "%.1f×" % max(ing)), pend,
+                ' What each system indexes and how it compresses differ as listed under <a href="#setup">Setup</a>.'
+                if differs else ""))
         for a, b in self.pairs:
             x = self.AB[(a["key"], b["key"])]
             if x["ratio"]["p90"] is None:
@@ -976,7 +981,8 @@ class Page:
                   "{:,.0f}".format(a["ing_os"]) if a["ing_os"] else "–", "{:,.0f}".format(a["ing_ch"]) if a["ing_ch"] else "–",
                   "%.1f×" % (a["ing_ch"] / a["ing_os"]) if a["ing_os"] and a["ing_ch"] else "–", e(le),
                   f1(a["sto_os"], 1, 1e9), f1(a["sto_ch"], 1, 1e9),
-                  "%.2f×" % (a["sto_os"] / a["sto_ch"]) if a["sto_os"] and a["sto_ch"] else "–", f1(a["sto_pq"], 1, 1e9),
+                  ("%.2f×" % (a["sto_os"] / a["sto_ch"]) + (" (pending: not settled)" if a["sto_pending"] else ""))
+                  if a["sto_os"] and a["sto_ch"] else "–", f1(a["sto_pq"], 1, 1e9),
                   "%.0f" % (a["sto_os"] / a["rows"]) if a["sto_os"] and a["rows"] else "–",
                   c1.get("match", 0), c1.get("approx", 0), c1.get("mismatch", 0), (" (%s)" % ", ".join(mm)) if mm else "",
                   e(sf), g.get("done", 0), sum(g.values())))
