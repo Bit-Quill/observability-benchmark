@@ -56,6 +56,9 @@ def spec(target: str) -> tuple:
     return W2_TARGET if target == "w2" else TARGETS[target]
 
 
+CREATED_FILE = "created-indices.json"     # D-390: each created index with its settings check
+
+
 def run_targets(env: dict) -> dict:
     """D-379: {target: name key} of the OS-OPT indexes a run of the env's workload reads: the W2 index on W2, the
     logs and spans indexes otherwise."""
@@ -802,7 +805,12 @@ class OsLoader:
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
-        return {"index": idx, "created": True}
+        # D-390: the effective settings of the new index, before any bulk: the service may drop or rewrite one
+        chk = settings_check(env, {target: idx}, o)
+        if not chk["ok"]:
+            raise RuntimeError("D-390: %s was created with other settings than its body; no bulk is sent: %s"
+                               % (idx, settings_problem(chk)))
+        return {"index": idx, "created": True, "settings_check": chk}
 
     def place_shards(self, env: dict, dataset_manifest: dict, targets: list, indexes: list, ad: str):
         """D-274: create the round's indexes, check their shard placement before any bulk (obench.shardplace.check,
@@ -810,8 +818,9 @@ class OsLoader:
         the load)."""
         from .. import shardplace
         lay = None if list(targets) == ["w2"] else layout(env, dataset_manifest)    # D-308: W2 has no W1 layout
-        for t in targets:
-            self.ensure_index(env, t, layout_=lay)
+        recs = [self.ensure_index(env, t, layout_=lay) for t in targets]
+        from ..rundir import write_json
+        write_json(os.path.join(ad, CREATED_FILE), recs)                            # D-390
         o = os_http(env)
         from .. import oslayout
         # D-299: the daily logs alias holds only its write index before the load (the day indices are created by the
