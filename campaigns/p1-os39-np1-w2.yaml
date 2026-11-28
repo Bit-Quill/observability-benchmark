@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The final W2 run (D-385) with the W2 index of D-376 (message indexing documents only, no norms, no sorted-set doc
 # values, Parquet ZSTD level 3), on the three kept stacks of campaigns/p1-os39-w2n.yaml in parallel: WX (tier XS),
-# WS (tier S), WM (tier M), each holding only its own W2 dataset. Each job runs plans/w2-<tier>.yaml: TC-ING-01 drops
+# WS (tier S), WM (tier M), each holding only its own W2 dataset; S and M start once XS is done (run_needs). Each job runs plans/w2-<tier>.yaml: TC-ING-01 drops
 # the round's W2 index and table left by an earlier run and loads them fresh under the round's names (OS-OPT
 # obench-w2-r1, ClickHouse obench_r1_w2), checks them (G-03, TC-STO-01) and runs the answer checks and the serial
 # latency tests over W01-W19. Every job reports under its own tier.
@@ -18,8 +18,9 @@ schema: obench-campaign/1
 name: p1-os39-np1-w2
 topology: headline-v2-euw1
 region: eu-west-1
-# estimates (D-385): those of D-353 without the deploy: XS 0.5 h, S 1.5 h, M 6.5 h, the critical path
-estimate_h: 6.5
+# estimates (D-385): those of D-353 without the deploy: XS 0.5 h, S 1.5 h, M 6.5 h; M after XS is the critical
+# path
+estimate_h: 7.0
 pins:
   az_id: euw1-az2
   az_choice: "all three stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
@@ -68,11 +69,15 @@ jobs:
      estimate_h: 0.5, teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
               os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
+  # S and M start once XS is done: XS checks that the service takes the D-376 index body and answers W10 and the
+  # whole-row W12-W19 (IP columns included) before the long loads (run_needs)
   - {id: p1-np1-w2-s, kind: round, stack: WS, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep],
+     run_needs: [p1-np1-w2-xs],
      estimate_h: 1.5, teardown: false, params: {tiers: [S], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
               os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
   - {id: p1-np1-w2-m, kind: round, stack: WM, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep],
+     run_needs: [p1-np1-w2-xs],
      estimate_h: 6.5, teardown: false, params: {tiers: [M], workload: w2, os_index_caches: "off",
               ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
               os_expect_cluster_settings: {search.concurrent.max_slice_count: "CPU"}}}
