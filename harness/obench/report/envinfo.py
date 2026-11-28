@@ -733,19 +733,17 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=N
 
 
 def _templated(d, path, params) -> bool:
-    """D-394: a live field the file does not list that one of its dynamic templates maps: a template whose path_match
-    takes the path and whose mapping has the field's type, with every parameter of that mapping the same live."""
-    import fnmatch
-    for t in ((d.get("mappings") or {}).get("dynamic_templates") or []):
-        (_n, spec), = t.items()
-        m = spec.get("mapping") or {}
-        if not (spec.get("path_match") and fnmatch.fnmatchcase(path, spec["path_match"])):
-            continue
-        if str(m.get("type")) != str(params.get("type")):
-            continue
-        if all(_same(v, params.get(k)) for k, v in m.items()):
-            return True
-    return False
+    """D-394, D-402: a live field the file does not list that its dynamic templates map as G-22 reads them: the type
+    G-22's rule gives the path (the string template's keyword, D-164), the parameters of that template, and the
+    `index` and `doc_values` defaults the template leaves out (oscomposite.field_default_problems)."""
+    from .. import oscomposite, osmapping
+    want = osmapping.rule(path, d)
+    if want is None or str(want) != str(params.get("type")):
+        return False
+    rule = osmapping._template_params(path, d) or {}
+    if not all(_same(v, params.get(k)) for k, v in rule.items()):
+        return False
+    return not oscomposite.field_default_problems(path, rule, params)
 
 
 def _diff_rest(d, live, layout, name, changed, added, other) -> dict:

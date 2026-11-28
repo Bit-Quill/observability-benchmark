@@ -91,6 +91,16 @@ def with_defaults(b: dict, live: dict) -> tuple:
 DEFAULT_TRUE = ("index", "doc_values")
 
 
+def field_default_problems(path: str, rule: dict | None, live_node: dict) -> list:
+    """D-380, D-402: the texts for one field whose rule leaves `index` or `doc_values` at its default (true) and whose
+    live mapping has another value (shared by G-22 and the environment report)."""
+    out = []
+    for k in DEFAULT_TRUE:
+        if k not in (rule or {}) and k in (live_node or {}) and osmapping._norm(live_node[k]) != "true":
+            out.append("%s: %s is %s live, its rule leaves the default (true)" % (path, k, live_node[k]))
+    return out
+
+
 def default_problems(b: dict, live: dict) -> list:
     """D-380: one text per live field with `index` or `doc_values` other than true where its rule (the file's field or
     the dynamic template that maps it) leaves the parameter out."""
@@ -100,10 +110,7 @@ def default_problems(b: dict, live: dict) -> list:
     out = []
     for path in sorted(osmapping.leaves((live or {}).get("properties") or {})):
         rule = osmapping._params(fnodes[path]) if path in listed else osmapping._template_params(path, b)
-        live_node = lnodes.get(path) or {}
-        for k in DEFAULT_TRUE:
-            if k not in (rule or {}) and k in live_node and osmapping._norm(live_node[k]) != "true":
-                out.append("%s: %s is %s live, its rule leaves the default (true)" % (path, k, live_node[k]))
+        out += field_default_problems(path, rule, lnodes.get(path) or {})
     return out
 
 

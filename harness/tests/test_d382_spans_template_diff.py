@@ -90,3 +90,25 @@ def test_d399_a_live_mapping_that_leaves_a_true_default_out_matches():
     td = template_diff("obench-logs-r1", {"settings": copy.deepcopy(b["settings"]), "mapping": m}, str(REPO), "typed",
                        None, {"layout": "ch-exact-np", "name": "obench-logs-r1"})
     assert "severity.text.index" in td["mapping_diff"]
+
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("change,flagged", [
+    ({}, False),                                            # keyword, doc_values omitted: the template's own field
+    ({"type": "long"}, True),                               # a numeric value the type table does not give (D-164)
+    ({"doc_values": False}, True)])                         # the template leaves doc_values at its default
+def test_d402_the_report_and_g22_agree_on_templated_fields(change, flagged):
+    from obench import oscomposite
+    b, live = _live()
+    node = live["mapping"]["properties"]["span_attributes"]["properties"]["browser.language"]
+    node.update(change)
+    if change.get("type") == "long":
+        node.pop("ignore_above"), node.pop("index")
+    td = template_diff("obench-spans-i1", live, str(REPO), "typed", None, None,
+                       {"layout": "improved-np", "name": "obench-spans-i1"})
+    g22 = oscomposite.check(b, live["mapping"], composite=True)
+    assert ("span_attributes.browser.language" in td["mapping_diff"]) is flagged
+    assert (not g22["ok"]) is flagged, g22["problems"]
