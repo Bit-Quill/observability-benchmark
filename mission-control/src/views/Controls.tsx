@@ -121,10 +121,12 @@ export function ControlButtons({ j, cid, name, off, ctl, plan }: { j: Doc; cid: 
 export function CommandStates({ ctl, audit }: { ctl: ReturnType<typeof useControls>; audit: Doc | null }) {
   const by: Record<string, Doc> = {};
   for (const e of (audit?.entries || []) as Doc[]) if (e.nonce) by[e.nonce] = e;
-  if (!ctl.sent.length) return null;
+  // D-407: build-combined goes to the controller's builder; its state is shown in the Compare view, not here
+  const sent = ctl.sent.filter((s) => s.action !== "build-combined");
+  if (!sent.length) return null;
   return (
     <div className="cmds">
-      {ctl.sent.slice(0, 4).map((s, i) => {
+      {sent.slice(0, 4).map((s, i) => {
         const a = by[s.nonce];
         const st = s.error ? "refused by the API" : a ? a.result : "queued";
         return <span key={i} className={st === "applied" ? "" : st === "queued" ? "warn" : "bad"} title={a?.reason || s.error || ""}>

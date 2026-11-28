@@ -25,7 +25,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from obench.campaign import commands
 from obench.report import combinedcheck
 from obench.report.combined import collect, fmt, model as cmodel, settings as S
 from obench.report.combined import build as cbuild
@@ -89,28 +88,14 @@ def test_live_compare_finds_explicit_settings_with_the_same_effective_value():
     assert lc["rows"][0]["set_on"] == ["d-a"] and lc["rows"][0]["same_effective"]
 
 
-# ------------------------------------------------------------------ the command
+# ------------------------------------------------------------------ the builder service (D-407)
 
-class Eng:
-    def __init__(self, tmp, reg):
-        self.home = tmp / "home"
-        (self.home / "state").mkdir(parents=True)
-        (self.home / "www").mkdir()
-        self.src = ROOT
-        self.spec = types.SimpleNamespace(name="camp-a", jobs=[], path="campaigns/camp-a.yaml", doc={})
-        self.state = {"jobs": {}, "signals": {}}
-        self.bind = {"registry": str(reg)}
-        self.events = []
-
-    def event(self, job, kind, text, level="info"):
-        self.events.append((kind, text, level))
-
-    def log(self, m):
-        self.events.append(("log", m, "info"))
+from obench.report.combined import builder as cbld
 
 
 @pytest.fixture
-def eng(tmp_path):
+def home(tmp_path):
+    root = tmp_path / "root"
     camps = []
     for c in ("camp-a", "camp-b"):
         h = tmp_path / c / "home"
@@ -118,24 +103,47 @@ def eng(tmp_path):
         (h / "state" / "campaign-state.json").write_text("{}")
         camps.append({"id": c, "home": str(h)})
     camps.append({"id": "camp-nostate", "home": str(tmp_path / "nope")})
-    reg = tmp_path / "campaigns.json"
-    reg.write_text(json.dumps({"campaigns": camps}))
-    return Eng(tmp_path, reg)
+    root.mkdir()
+    (root / "campaigns.json").write_text(json.dumps({"campaigns": camps}))
+    b = tmp_path / "bindings.yaml"
+    b.write_text("home: %s\n" % root)
+    return b
 
 
-def _cmd(**params):
-    return {"action": "build-combined", "target": "camp-a", "nonce": "n" * 16, "requested_at": commands._iso(),
-            "params": params}
+class P:
+    pid = 4242
 
 
-def test_build_combined_is_allowlisted_and_every_other_action_unchanged():
-    assert commands.ALLOWED == ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease",
-                                "unlease", "teardown", "build-combined")
-    commands.validate(json.dumps(_cmd(campaigns=["camp-a"], name="ab")).encode())
+def _bld(bindings, alive=True, **kw):
+    started = []
+
+    def popen(argv, **k):
+        started.append((argv, k))
+        return P()
+    b = cbld.Builder(str(bindings), deployment="dep1", popen=popen, alive=lambda pid: alive, **kw)
+    return b, started
 
 
-@pytest.mark.parametrize("change,why", [
-    ({"target": "camp-b"}, "targets this engine"),
+def _raw(**over):
+    c = {"action": "build-combined", "target": "dep1--build", "nonce": "n" * 16, "requested_at": cbld.iso(),
+         "params": {"campaigns": ["camp-a", "camp-b"], "name": "ab"}}
+    c.update(over)
+    return json.dumps(c).encode()
+
+
+def test_builder_key_is_never_a_campaign_key_and_publisher_and_builder_agree():
+    from obench.mc import publish as pub
+    assert cbld.builder_key("dep1") == pub.builder_key("dep1") == "dep1--build"
+    assert cbld.builder_key(None) == pub.builder_key(None) == "local--build"
+    assert not pub.campaign_key("dep1", "camp-a").endswith("--build")
+
+
+@pytest.mark.parametrize("over,why", [
+    ({"action": "hold"}, "not applied here"),
+    ({"target": "dep1-camp-a"}, "builder"),
+    ({"nonce": "short"}, "nonce is not valid"),
+    ({"requested_at": "2020-01-01T00:00:00Z"}, "window"),
+    ({"extra": 1}, "unknown keys"),
     ({"params": {"campaigns": ["camp-a"], "name": "ab", "out": "/tmp"}}, "unknown params"),
     ({"params": {"name": "ab"}}, "campaigns must list"),
     ({"params": {"campaigns": [], "name": "ab"}}, "campaigns must list"),
@@ -150,75 +158,145 @@ def test_build_combined_is_allowlisted_and_every_other_action_unchanged():
     ({"params": {"campaigns": ["camp-a", "camp-zz"], "name": "ab"}}, "not registered"),
     ({"params": {"campaigns": ["camp-nostate"], "name": "ab"}}, "has no state"),
 ])
-def test_build_combined_rejections(eng, change, why):
-    c = dict(_cmd(campaigns=["camp-a"], name="ab"), **change)
-    with pytest.raises(commands.Rejected, match=why):
-        commands.combined_params(eng, c)
+def test_builder_rejections(home, over, why):
+    b, started = _bld(home)
+    with pytest.raises(cbld.Rejected, match=why):
+        b.validate(_raw(**over))
+    assert b.handle(_raw(**over), "local:x") == "rejected" and not started
+    a = json.loads((b.dir / "audit.jsonl").read_text().splitlines()[-1])
+    assert a["result"] == "rejected" and why.split()[0] in a["reason"]
 
 
-def test_build_combined_starts_a_detached_build_one_at_a_time_and_records_its_end(eng, monkeypatch):
-    started = []
+def test_builder_rejects_oversize_and_non_json(home):
+    b, _ = _bld(home)
+    assert b.handle(b"x" * 5000, "local:big") == "rejected"
+    assert b.handle(b"[1]", "local:list") == "rejected"
+    reasons = [json.loads(x)["reason"] for x in (b.dir / "audit.jsonl").read_text().splitlines()]
+    assert "larger than" in reasons[0] and "not a JSON object" in reasons[1]
 
-    class P:
-        pid = 4242
 
-    def popen(argv, **kw):
-        started.append((argv, kw))
-        return P()
-    import subprocess
-    monkeypatch.setattr(subprocess, "Popen", popen)
-    monkeypatch.setattr(commands, "_alive", lambda pid: True)
-    r = commands.apply(eng, _cmd(campaigns=["camp-a", "camp-b"], name="ab", live=True))
-    assert "started" in r
+def test_builder_starts_one_detached_build_with_a_timeout_and_records_its_end(home):
+    b, started = _bld(home, fetch=False, timeout_s=900)
+    assert b.handle(_raw(params={"campaigns": ["camp-a", "camp-b"], "name": "ab", "live": True}), "local:1") == "applied"
     (argv, kw), = started
     sh = argv[2]
-    assert argv[:2] == ["sh", "-c"] and kw["start_new_session"] and kw["stdin"] == subprocess.DEVNULL
-    assert sh.startswith("timeout 3600 ") and "--combined camp-a camp-b" in sh and "--publish ab" in sh and \
-        "--live" in sh
-    cb = eng.state["combined_build"]
-    assert cb["pid"] == 4242 and cb["rc"] is None and cb["campaigns"] == ["camp-a", "camp-b"]
-    with pytest.raises(commands.Rejected, match="is running"):
-        commands.apply(eng, dict(_cmd(campaigns=["camp-a"], name="cd"), nonce="m" * 16))
-    commands.poll_combined(eng)
-    assert eng.state["combined_build"]["rc"] is None                     # still running: nothing recorded
-    Path(cb["log"]).with_name("build.rc").write_text("0\n")
-    commands.poll_combined(eng)
-    assert eng.state["combined_build"]["rc"] == 0 and eng.state["combined_build"]["ended"]
-    assert any("built and published" in t for k, t, _ in eng.events if k == "combined_build")
+    assert argv[:2] == ["sh", "-c"] and kw["start_new_session"] and kw["stdin"] == __import__("subprocess").DEVNULL
+    assert sh.startswith("timeout 900 ") and "--combined camp-a camp-b" in sh and "--publish ab" in sh
+    assert "--live" in sh and "--no-fetch" in sh and "--home %s" % b.home in sh
+    cur = b.state["current"]
+    assert cur["state"] == "building" and cur["pid"] == 4242 and cur["nonce"] == "n" * 16
+    assert b.handle(_raw(nonce="m" * 16), "local:2") == "rejected"            # one at a time
+    assert b.handle(_raw(), "local:3") == "rejected"                          # the nonce is used
+    b.cycle()
+    assert b.state["current"]["state"] == "building"
+    (Path(cur["dir"]) / "build.rc").write_text("0\n")
+    b.cycle()
+    doc = json.loads((b.dir / "www" / "builds.json").read_text())
+    assert doc["key"] == "dep1--build" and doc["current"]["state"] == "ready" and doc["current"]["rc"] == 0
+    assert doc["history"][-1]["nonce"] == "n" * 16 and doc["heartbeat"]
+    assert [e["result"] for e in doc["entries"]] == ["applied", "rejected", "rejected"]
+    assert b.handle(_raw(nonce="k" * 16), "local:4") == "applied"            # the next build may start
 
 
-def test_a_lost_build_is_recorded(eng, monkeypatch):
-    eng.state["combined_build"] = {"pid": 1, "rc": None, "name": "ab", "log": str(eng.home / "x" / "build.log")}
-    monkeypatch.setattr(commands, "_alive", lambda pid: False)
-    commands.poll_combined(eng)
-    assert eng.state["combined_build"]["rc"] == "lost"
+@pytest.mark.parametrize("rc,state", [("2", "failed"), ("124", "failed"), (None, "failed")])
+def test_builder_failed_timed_out_and_lost_builds(home, rc, state):
+    b, _ = _bld(home, alive=rc is not None)
+    b.handle(_raw(), "local:1")
+    if rc:
+        (Path(b.state["current"]["dir"]) / "build.rc").write_text(rc)
+    b.poll_build()
+    cur = b.state["current"]
+    assert cur["state"] == state and cur["rc"] == (int(rc) if rc else "lost") and cur["why"]
 
 
-def test_handle_audits_a_rejected_build_combined(eng):
-    raw = json.dumps(_cmd(campaigns=["camp-zz"], name="ab")).encode()
-    assert commands.handle(eng, raw, "local:x") == "rejected"
-    a = json.loads((eng.home / "state" / "audit.jsonl").read_text().splitlines()[-1])
-    assert a["result"] == "rejected" and "not registered" in a["reason"]
+def test_builder_reads_the_local_inbox_and_the_hub_prefix(home):
+    class S3:
+        def __init__(self):
+            self.objs = {"commands/dep1--build/1-a.json": _raw(nonce="s" * 16),
+                         "commands/dep1--build/2-b.json": b"x" * 9000}
+
+        def get_paginator(self, name):
+            objs = self.objs
+            return types.SimpleNamespace(paginate=lambda Bucket, Prefix: [
+                {"Contents": [{"Key": k, "Size": len(v)} for k, v in objs.items() if k.startswith(Prefix)]}])
+
+        def get_object(self, Bucket, Key):
+            return {"Body": io.BytesIO(self.objs[Key])}
+    s3 = S3()
+    b, started = _bld(home, bucket="hub", s3=s3)
+    (b.dir / "inbox" / "x.json").write_bytes(_raw(nonce="i" * 16, params={"campaigns": ["camp-zz"], "name": "ab"}))
+    b.cycle()
+    assert (b.dir / "inbox" / "processed" / "x.json").is_file()
+    res = [(json.loads(x)["source"], json.loads(x)["result"]) for x in (b.dir / "audit.jsonl").read_text().splitlines()]
+    assert res == [("local:x.json", "rejected"), ("s3", "rejected"), ("s3:1-a.json", "applied")]
+    b.cycle()                                                                 # each key is read once
+    assert len((b.dir / "audit.jsonl").read_text().splitlines()) == 3 and len(started) == 1
 
 
-def test_hub_and_tunnel_allowlists_add_only_build_combined():
-    import re
-    tpl = (ROOT / "infra" / "mission-control" / "template.yaml").read_text()
-    m = re.search(r'PK = (\{.*?\})\n', tpl, re.S)
-    pk = eval(m.group(1).replace("set()", "set()"))      # noqa: S307  the template's own literal
-    assert pk["build-combined"] == {"campaigns", "name", "live"}
-    assert {k: v for k, v in pk.items() if k != "build-combined"} == {
-        "start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-        "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(),
-        "teardown": {"confirm"}}
-    sys.path.insert(0, str(ROOT / "harness" / "obench" / "mc"))
+def test_publisher_lists_the_builder_only_while_its_heartbeat_is_fresh(home, tmp_path):
+    from obench.mc import publish as pub
+    b, _ = _bld(home)
+    b.save()
+    mp = pub.MultiPublisher.__new__(pub.MultiPublisher)
+    mp.bindings, mp.bucket, mp.deployment, mp.final = str(home), None, "dep1", False
+    mp.out, mp.pubs, mp._closed = tmp_path / "out", {}, set()
+    mp.index = types.SimpleNamespace(root_home=b.home)
+    rows = [{"id": "dep1-camp-a"}]
+    assert mp.publish_builder(rows, {"camp-a"}) == "dep1--build"
+    assert rows[0]["builder"] == "dep1--build"
+    doc = json.loads((tmp_path / "out" / "dep1--build" / "builds.json").read_text())
+    assert doc["key"] == "dep1--build"
+    d = json.loads((b.dir / "www" / "builds.json").read_text())
+    d["heartbeat"] = "2020-01-01T00:00:00Z"
+    (b.dir / "www" / "builds.json").write_text(json.dumps(d))
+    rows = [{"id": "dep1-camp-a"}]
+    assert mp.publish_builder(rows, {"camp-a"}) is None and "builder" not in rows[0]
+    with pytest.raises(ValueError):
+        mp.publish_builder([], {"dep1--build"})
+
+
+def test_tunnel_routes_build_combined_to_the_builder_and_nothing_else(home):
     from obench.mc import tunnel_server as ts
+    assert ts.inbox_home(str(home), "dep1--build", "dep1").endswith("/root/combined")
+    assert ts.inbox_home(str(home), "local--build", None).endswith("/root/combined")
     assert ts.ACT["build-combined"] == {"campaigns", "name", "live"}
     assert ts.combined_ok({"campaigns": ["a", "b"], "name": "ab"})
     for bad in ({"campaigns": [], "name": "ab"}, {"campaigns": ["A"], "name": "ab"}, {"campaigns": ["a"], "name": "x y"},
                 {"campaigns": ["a", "a"], "name": "ab"}, {"campaigns": ["a"], "name": "ab", "live": 1},
                 {"campaigns": ["c%d" % i for i in range(9)], "name": "ab"}):
         assert not ts.combined_ok(bad)
+
+
+def test_engine_commands_are_unchanged():
+    from obench.campaign import commands
+    assert commands.ALLOWED == ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease",
+                                "unlease", "teardown")
+
+
+def test_hub_allowlist_adds_only_build_combined():
+    import re
+    tpl = (ROOT / "infra" / "mission-control" / "template.yaml").read_text()
+    m = re.search(r'PK = (\{.*?\})\n', tpl, re.S)
+    pk = eval(m.group(1))      # noqa: S307  the template's own literal
+    assert pk["build-combined"] == {"campaigns", "name", "live"}
+    assert {k: v for k, v in pk.items() if k != "build-combined"} == {
+        "start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
+        "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(),
+        "teardown": {"confirm"}}
+
+
+def test_hub_queues_build_combined_for_the_builder_key_once_its_marker_exists(monkeypatch):
+    sys.path.insert(0, str(Path(__file__).parent))
+    import test_mc_lambdas as L
+    body = {"campaign": "dep1--build", "action": "build-combined", "target": "dep1--build",
+            "params": {"campaigns": ["camp-a", "camp-b"], "name": "ab", "live": False}}
+    m, s3 = L.cmd(monkeypatch, open_=())
+    assert L.creq(m, body)["statusCode"] == 409 and not s3.put            # no builder marker: controls off
+    m, s3 = L.cmd(monkeypatch, open_=("dep1--build",))
+    assert L.creq(m, body)["statusCode"] == 202
+    assert s3.put[-1]["Key"].startswith("commands/dep1--build/")
+    assert json.loads(s3.put[-1]["Body"])["params"]["campaigns"] == ["camp-a", "camp-b"]
+    assert L.creq(m, dict(body, params={"campaigns": ["a"], "name": "ab", "rm": 1}))["statusCode"] == 400
 
 
 # ------------------------------------------------------------------ publish

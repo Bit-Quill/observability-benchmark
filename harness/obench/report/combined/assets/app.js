@@ -103,9 +103,21 @@
       if (!set) { set = new Set(); REG.set(svg, set); hookSvg(svg); }
       set.add(el);
     });
-    sel.on("focus", function () { showAt(this); }).on("blur", () => hide(true));
+    // focus (keyboard) shows the tip; blur hides it only when it is this mark's and not pinned to it, so a tap on
+    // another chart, which moves the focus, keeps the tooltip that tap pinned
+    sel.on("focus", function () { if (!pinned) showAt(this); }).on("blur", function () { if (hot === this && pinned !== this) hide(true); });
   }
+  // a tap (touch or pen) on a cell shows and pins its tooltip; a second tap on the pinned cell opens the query
+  // panel, as a click does with a mouse
+  let swallow = false;
   function bindCells(root) {
+    root.addEventListener("pointerdown", ev => {
+      swallow = false;
+      if (ev.pointerType === "mouse") return;
+      const c = ev.target.closest("[data-tip]");
+      if (!c || !root.contains(c) || pinned === c) return;
+      pinned = null; showAt(c); pinned = c; swallow = true; ev.stopPropagation();
+    });
     root.addEventListener("pointerover", ev => {
       const c = ev.target.closest("[data-tip]");
       if (c && root.contains(c) && ev.pointerType !== "touch") showAt(c);
@@ -282,7 +294,7 @@
       el.innerHTML = "<table class=mx>" + head + "<tbody>" + body + "</tbody></table>";
       el.querySelectorAll("tr[data-q]").forEach(tr => {
         const go = () => openDrawer(wl, tr.dataset.q);
-        tr.addEventListener("click", go);
+        tr.addEventListener("click", () => { if (swallow) { swallow = false; return; } hide(true); go(); });
         tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
       });
     }
