@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """In-process fake of every contract type, for tests, dry runs and `obench run --env fake`.
 
-The fake never talks to anything. Latencies follow the synthetic model of the mock report (a per-query base drawn
+The fake never talks to anything. Latencies follow a synthetic model (a per-query base drawn
 from its selectivity class, a per-system factor, log-normal noise, slower warm-up/first-run/cold executions and a
 load factor that grows with in-flight requests, so rate sweeps show a knee). Answers are generated per query from its
 equivalence rule so that both systems agree: exact values are equal, approximate metrics (percentiles, distinct

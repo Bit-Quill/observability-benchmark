@@ -3326,6 +3326,15 @@ class Publisher:
         return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
 
 
+BUILDER_FRESH_S = 300
+
+
+def builder_key(deployment) -> str:
+    """D-407: the key of the controller's combined-summary builder (obench.report.combined.builder): no campaign key
+    has this form, since a campaign id starts with a letter or digit."""
+    return "%s--build" % (deployment or "local")
+
+
 def read_registry(primary_bindings: str) -> dict:
     """Campaigns and stack leases. The registry (campaigns.json in the controller's campaign home) is a list of
     entries {id, home, status_path, state_path, engine_unit, started_at, last_poll_at, active}, or an object with
@@ -3586,6 +3595,11 @@ class MultiPublisher:
                 leases.append(le)
         first = not self._cycled and not self.final
         done = {}
+        try:        # D-407; before the campaigns, so that every index written this cycle (D-405) names the builder
+            bkey = self.publish_builder([], {c["id"] for c in reg["campaigns"]})
+        except Exception as e:  # noqa: BLE001  retried next cycle; never stops the campaign documents
+            bkey = None
+            errors.append("builder %s: %s" % (type(e).__name__, str(e)[:200]))
         # the campaign whose inputs changed last first: after a (re)start, the live campaigns' documents and their
         # index rows are published before the long rebuild of the finished ones (the index is written after each)
         for i, c, k, p, fp in sorted(items, key=lambda x: (-x[4][1], x[0])):
@@ -3611,6 +3625,8 @@ class MultiPublisher:
             open_ = bool(self.bucket) and not self.final and \
                 self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)
             row["controls"] = open_
+            if bkey:
+                row["builder"] = bkey
             if self.deployment:
                 status = campaign_state(jobs, c.get("active", True), self.final)
                 ends = [str(j.get("ended")) for j in jobs if j.get("ended")]
@@ -3641,6 +3657,37 @@ class MultiPublisher:
                 dict(r, controls=r["status"] != "ended") for r in rows]), default=str, sort_keys=True))
         else:
             self.index.put("campaigns", doc)
+
+    def publish_builder(self, rows, ids) -> str | None:
+        """D-407: the controller's combined-summary builder, when its heartbeat (<home>/combined/www/builds.json) is
+        under BUILDER_FRESH_S old: its document as data/<builder key>/builds.json, the builder key on every campaign
+        row (`builder`), and the controls marker data/<builder key>/controls.json, which the hub commands function
+        needs before it queues a command under commands/<builder key>/. Otherwise the marker is removed and the
+        rows carry no key. Returns the key while the builder is live."""
+        key = builder_key(self.deployment)
+        if key in ids:
+            raise ValueError("a registered campaign is named %s" % key)
+        src = Path(self.index.root_home) / "combined" / "www" / "builds.json"
+        doc = read_json(src) or {}
+        hb = doc.get("heartbeat")
+        try:
+            age = time.time() - dt.datetime.fromisoformat(str(hb).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            age = None
+        fresh = doc.get("key") == key and age is not None and -60 < age < BUILDER_FRESH_S and not self.final
+        p = self.pubs.get(key)
+        if p is None and (fresh or src.is_file()):
+            p = Publisher(self.bindings, self.bucket, str(self.out / key), explain_static=None, prefix="data/%s/" % key)
+            self.pubs[key] = p
+        if p is None:
+            return None
+        if fresh:
+            keep = {k: doc.get(k) for k in ("key", "heartbeat", "timeout_s", "current", "history", "entries")}
+            p.put("builds", keep)
+            for r in rows:
+                r["builder"] = key
+        self.set_controls(p, key, fresh and bool(self.bucket))
+        return key if fresh else None
 
     def drop_key(self, k):
         """Delete every object under data/<k>/ (one of this deployment's own keys) and its local documents."""

@@ -29,12 +29,22 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 try:
-    from obench.mc.publish import campaign_key, read_registry  # noqa: E402
+    from obench.mc.publish import builder_key, campaign_key, read_registry  # noqa: E402
 except ImportError:
-    from publish import campaign_key, read_registry  # type: ignore  # noqa: E402
+    from publish import builder_key, campaign_key, read_registry  # type: ignore  # noqa: E402
 
 ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}
+       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"},
+       "build-combined": {"campaigns", "name", "live"}}
+
+
+def combined_ok(p: dict) -> bool:
+    """D-407: build-combined params: 1 to 8 distinct campaign ids, a summaries name, live true or false (the builder
+    checks that each campaign is registered)."""
+    cs = p.get("campaigns")
+    return (isinstance(cs, list) and 1 <= len(cs) <= 8 and len(set(map(str, cs))) == len(cs) and
+            all(isinstance(x, str) and CAMP.match(x) for x in cs) and isinstance(p.get("name"), str) and
+            bool(CAMP.match(p["name"])) and isinstance(p.get("live", False), bool))
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 CAMP = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 DOC = re.compile(r"^/api/(?:([a-z0-9][a-z0-9-]{0,39})/)?([a-z0-9_-]{1,40})$")
@@ -53,7 +63,12 @@ def token(t):
 
 
 def inbox_home(bindings: str, c: str, deployment: str | None = None):
-    """The home of the registered campaign named c (its key when deployment is set), or None."""
+    """The home of the registered campaign named c (its key when deployment is set), or None. The controller's
+    builder key (D-407) names the builder's directory, <home>/combined, whose inbox the builder service reads."""
+    if c == builder_key(deployment):
+        import yaml
+        with open(bindings) as f:
+            return os.path.join((yaml.safe_load(f) or {})["home"], "combined")
     for x in read_registry(bindings)["campaigns"]:
         if (campaign_key(deployment, x["id"]) if deployment else x["id"]) == c:
             return x.get("home")
@@ -132,6 +147,10 @@ def handler(app: Path, data: Path, bindings: str, deployment: str | None = None)
                 return self.j(400, {"error": "action not on the allowlist, unknown params, or invalid target"})
             if a == "teardown" and p.get("confirm") != tg:
                 return self.j(400, {"error": "teardown needs the job id typed again in params.confirm"})
+            if a == "build-combined" and not combined_ok(p):
+                return self.j(400, {"error": "build-combined needs 1 to 8 campaign ids, a name and live true or false"})
+            if (a == "build-combined") != (c == builder_key(deployment)) or (a == "build-combined" and tg != c):
+                return self.j(400, {"error": "build-combined goes to the controller's builder, and only it"})
             now = time.time()
             RATE[c] = [x for x in RATE.get(c, []) if now - x < 60]
             if len(RATE[c]) >= 10:

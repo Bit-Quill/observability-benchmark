@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""HTML building blocks of the final report and the live page: CSS (light/dark), tables and SVG charts. The look
-is that of the mock report (tools/mockup/build_mock_report.py): self-contained HTML, CSS :target drill-in panels,
-no JavaScript."""
+"""HTML building blocks of the final report and the live page: CSS (light/dark), tables and SVG charts:
+self-contained HTML, CSS :target drill-in panels, no JavaScript."""
 from __future__ import annotations
 
 import math

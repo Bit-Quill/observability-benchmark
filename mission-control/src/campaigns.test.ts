@@ -2,7 +2,7 @@
 // npm test: node --experimental-strip-types --test (no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind, summariesOf, summaryHref, systemLabel, unitOnSide, unitSide } from "./campaigns.ts";
+import { buildState, campaignLabel, combinedCommand, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind, summariesOf, summaryHref, systemLabel, unitOnSide, unitSide } from "./campaigns.ts";
 
 const rows = [
   { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
@@ -78,4 +78,46 @@ test("D-366: the Summaries list names each multi-campaign summary once, newest f
   const got = summariesOf([{ id: "d1-a", summaries: [s1] }, { id: "d1-b", summaries: [s1b, s2, bad] }, { id: "d1-c" }]);
   assert.deepEqual(got.map((x) => [x.name, x.html]), [["all-m", s2.html], ["imp1-w2n", s1.html]]);
   assert.deepEqual(summariesOf([]), []);
+});
+
+test("D-407: build-combined goes to the controller's builder, also for finished campaigns", () => {
+  const rs = [
+    { id: "d1-a", campaign: "a", deployment: "d1", status: "done", active: false, builder: "d1--build" },
+    { id: "d1-b", campaign: "b", deployment: "d1", status: "ended", builder: "d1--build" },
+    { id: "d2-c", campaign: "c", deployment: "d2", status: "running", builder: "d2--build" },
+  ];
+  const ok = combinedCommand(rs, ["d1-a", "d1-b"], "ab-combined");
+  assert.equal(ok.key, "d1--build");
+  assert.deepEqual(ok.params, { campaigns: ["a", "b"], name: "ab-combined", live: false });
+  assert.match(ok.cli, /obench report --combined a b .*--publish ab-combined/);
+});
+
+test("D-407: build-combined is refused with the reason and the CLI line", () => {
+  const rs = [
+    { id: "d1-a", campaign: "a", deployment: "d1", status: "done", builder: "d1--build" },
+    { id: "d1-n", campaign: "n", deployment: "d1", status: "done" },
+    { id: "d2-c", campaign: "c", deployment: "d2", status: "running", builder: "d2--build" },
+  ];
+  assert.match(combinedCommand(rs, [], "x").error || "", /tick/);
+  assert.match(combinedCommand(rs, ["d1-a", "d1-n"], "x").error || "", /builder is not running/);
+  assert.match(combinedCommand(rs, ["d1-a", "d1-n"], "x").cli, /--combined a n/);
+  assert.match(combinedCommand(rs, ["d1-a", "d2-c"], "x").error || "", /different controllers/);
+  assert.match(combinedCommand(rs, ["d1-a"], "Bad Name").error || "", /name/);
+  assert.match(combinedCommand(rs, Array(9).fill("d1-a"), "x").error || "", /at most 8/);
+  assert.match(combinedCommand([{ id: "a", builder: "x--build" }, { id: "b", builder: "y--build" }], ["a", "b"], "x").error || "", /different builders/);
+});
+
+test("D-407: the build state from the builder's document", () => {
+  const doc = {
+    entries: [{ nonce: "n1", result: "rejected", reason: "not registered on this controller: z" }, { nonce: "n2", result: "applied" }, { nonce: "n3", result: "applied" }],
+    current: { nonce: "n3", state: "building", name: "c" },
+    history: [{ nonce: "n2", state: "ready", name: "b", why: "built, checked and published" }],
+  };
+  assert.deepEqual(buildState(doc, null), { state: "" });
+  assert.deepEqual(buildState(doc, "n0"), { state: "queued" });
+  assert.equal(buildState(doc, "n1").state, "rejected");
+  assert.match(buildState(doc, "n1").reason || "", /not registered/);
+  assert.equal(buildState(doc, "n2").state, "ready");
+  assert.equal(buildState(doc, "n3").state, "building");
+  assert.equal(buildState({ entries: [{ nonce: "n4", result: "applied" }], history: [{ nonce: "n4", state: "failed", why: "timed out" }] }, "n4").state, "failed");
 });

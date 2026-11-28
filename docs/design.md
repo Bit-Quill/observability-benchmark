@@ -191,7 +191,7 @@ Moving a pin, before a campaign starts:
 
 | Level | What |
 |---|---|
-| Unit | catalog rendering, equivalence rules (each rule against hand-made answers that must pass and must fail, including ties and `any_n` predicate failures), determinism of literal rotation, generator invariants I-1..I-6 on tier XS, cost calculator, gate evaluation, report build on synthetic data (the mockup generator doubles as a fixture) |
+| Unit | catalog rendering, equivalence rules (each rule against hand-made answers that must pass and must fail, including ties and `any_n` predicate failures), determinism of literal rotation, generator invariants I-1..I-6 on tier XS, cost calculator, gate evaluation, report build on synthetic data (the report tests' own fixtures) |
 | Dry run | `obench run --dry-run` renders the full plan and every query text without AWS |
 | Smoke | tier S on the smallest topology (3 x `or2.xlarge.search` and 3 x `r8g.xlarge`), all steps, 1 round |
 | Full | the headline plan |
