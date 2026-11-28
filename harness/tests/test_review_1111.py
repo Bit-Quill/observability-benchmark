@@ -101,7 +101,7 @@ def test_storage_waits_until_settled():
     r = ingest.wait_settled(read, ["logs"], clock=clk, sleep=clk.sleep, poll_s=5.0, max_s=600.0)
     # poll 3 quiet, poll 4 confirms the same count, poll 5 reads every target at once (D-391)
     assert len(polls) == 5
-    assert r == {"logs": {"settled": True, "settle_wait_s": 15.0}}
+    assert r == {"logs": {"settled": True, "settle_wait_s": 15.0, "settle_count": 12}}     # D-401: its count
 
 
 def test_storage_wait_hits_the_limit_and_reads_anyway():

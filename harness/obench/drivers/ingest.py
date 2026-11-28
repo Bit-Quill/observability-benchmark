@@ -735,7 +735,8 @@ def wait_settled(read, targets: list, *, clock=time.time, sleep=time.sleep, poll
     for t in targets:
         v = got.get(t) or {}
         if v.get("settled"):
-            out[t] = {"settled": True, "settle_wait_s": w}
+            # D-401: the segments (OS-OPT) or active parts (ClickHouse) of the confirmed quiet reading
+            out[t] = {"settled": True, "settle_wait_s": w, "settle_count": v.get("segments")}
         else:
             out[t] = {"settled": False, "settle_wait_s": w,
                       "settle_note": v.get("note") if str(v.get("note") or "").startswith(("not measured",
@@ -798,6 +799,14 @@ def run_storage(ctx) -> dict:
         running = (s.get("stats") or {}).get("merges_current")
         if ctx.system == "os" and s.get("settled") and running:       # D-391: the size reading itself saw a merge
             s.update(settled=False, settle_note="a merge was running at the size reading (%s)" % running)
+        if s.get("settled") and "settle_count" in s:                  # D-401: the same data as the quiet reading
+            now = (s.get("stats") or {}).get("segments_count") if ctx.system == "os" else s.get("parts")
+            unit = "segments" if ctx.system == "os" else "active parts"
+            if now is None or (ctx.system == "os" and running is None):
+                s.update(settled=False, settle_note="the size reading has no %s or merge count" % unit)
+            elif now != s["settle_count"]:
+                s.update(settled=False, settle_note="%s %s at the size reading, %s at the last quiet reading" % (
+                    now, unit, s["settle_count"]))
         if s.get("settled") is False:          # D-384: a reported size is a settled one
             unsettled.append("%s: %s; measure again once the merges end (obench campaign rerun)" % (
                 t, s.get("settle_note") or "not settled"))
