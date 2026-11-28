@@ -98,7 +98,7 @@ prevents it here.
 | F21 | Volume IOPS or throughput limits cap a load. | Throttle metrics recorded; each phase names its bottleneck ([test plan section 9](test-plan.md#9-measurement)). |
 | F22 | Non-GA features enter a configuration. | ClickHouse settings must be `Production` tier (G-11); only GA managed features on OS-OPT. |
 | F23 | The authors pick queries that favour one engine. | Two independently written query sets in the W1 set (P9). |
-| F24 | One layout favours one engine's queries. | The OS-OPT indexes index the same fields as ClickStack's tables and sort in the same key order; the report compares both systems' index sets field by field. |
+| F24 | One layout favours one engine's queries. | The published OS-OPT indexes index the fields ClickStack's tables index, both logs sorts put time first, and both spans sorts are service, span name, time. The report compares both systems' index sets field by field. |
 | F25 | Unequal tuning effort. | The same candidate count per system and a selection rule committed before any trial ([test plan section 6](test-plan.md#6-tuning-tiers)). |
 | F26 | Hidden managed defaults differ from the documentation. | The tracked OS-OPT cluster settings are read before every unit and reported with their source (G-14). |
 | F27 | Harness defects. | Unit tests, rules tested on known answers, quick mode on tiers XS and S before full-size work, and a driver cross-check against an independent HTTP client (TC-CAL-01). |
