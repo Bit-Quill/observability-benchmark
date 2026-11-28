@@ -168,6 +168,14 @@ def storage_block(C, keys):
     return head, tail
 
 
+def live_when(live) -> str:
+    """The time of the stacks' re-read as the page states it: each distinct minute of the readers' own read times
+    (UTC), two at most named, more as a range."""
+    rr = sorted({str(x)[:16].replace("T", " ") for L in (live or {}).values() if not L.get("busy") and not
+                 L.get("error") for x in (L.get("live_read_at") or []) if x})
+    return " and ".join(rr) if len(rr) <= 2 else "%s to %s" % (rr[0], rr[-1][11:])
+
+
 def live_sizes(C):
     """'Checked again on the clusters' (--live): each table now against the run's own reading."""
     if not C.live:
@@ -225,8 +233,8 @@ def live_sizes(C):
             N("live|%s|%s|ratio" % (w, lb), lo / lc, "%s\u00d7" % rhu(lo / lc, 2)), why)
     if not chk:
         return "<h3>Checked again on the clusters</h3><p>Not read: %s.</p>" % "; ".join(skipped)
-    rr = sorted({x[:16].replace("T", " ") for x in reread})
-    when = " and ".join(rr) if len(rr) <= 2 else "%s to %s" % (rr[0], rr[-1][11:])
+    lw = live_when(C.live)
+    when = N("live|read_at", lw, lw)
     stand = ("Every index is the one the run measured (same creation time, shards and document count), and every "
              "table holds the same rows. " if ident_ok else "Differences: %s. " % "; ".join(notes))
     return ('<h3>Checked again on the clusters</h3><p>On %s UTC every OpenSearch domain and ClickHouse cluster was '

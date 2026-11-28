@@ -8,7 +8,11 @@ scoring decisions (scored queries, exclusions, catalog `unscored`, each query's 
 recorded OpenSearch cluster settings and the declared prices. A key it does not know is a difference, so every new
 kind of number needs a recomputation here.
 
-    check(numbers, raw_root, runs, live=None) -> {checked, diffs: [...], keys}
+    check(numbers, raw_root, runs, live=None, files=None) -> {checked, diffs: [...], keys}
+
+With `files` (the page's list of the raw files it read: path -> bytes, SHA-256) every listed file is checked on disk,
+and the file counts on the page are recomputed: a file under an attempt directory the unit's manifest does not count
+is an earlier attempt's. The time of the stacks' re-read is recomputed from the readers' own read times.
 """
 from __future__ import annotations
 
@@ -151,9 +155,53 @@ class Run:
         return {k: (str(v.get("value")), v.get("source")) for k, v in c["timed"]["start"].items()}
 
 
-def value(key, R, live):
+def _files(raw_root, files):
+    """(counted paths, earlier paths, problems): each listed file's size and SHA-256 on disk, and its kind."""
+    import hashlib
+    counted, earlier, bad, cur = [], [], [], {}
+    for rel, meta in sorted((files or {}).items()):
+        p = os.path.join(raw_root, rel)
+        try:
+            with open(p, "rb") as f:
+                b = f.read()
+        except OSError:
+            bad.append({"key": "file " + rel, "why": "missing"})
+            continue
+        if len(b) != meta.get("bytes") or hashlib.sha256(b).hexdigest() != meta.get("sha256"):
+            bad.append({"key": "file " + rel, "why": "size or SHA-256 differs"})
+        m = re.match(r"^([^/]+/conductor/[^/]+/r1-[^/]+)/a([0-9]+)/", rel)
+        if m:
+            mf = os.path.join(raw_root, m.group(1), "manifest.json")
+            if mf not in cur:
+                cur[mf] = _load(mf)["current"]
+            if int(m.group(2)) != cur[mf]:
+                earlier.append(rel)
+                continue
+        counted.append(rel)
+    return counted, earlier, bad
+
+
+def _when(live):
+    ts = set()
+    for L in (live or {}).values():
+        if L.get("busy") or L.get("error"):
+            continue
+        for x in L.get("live_read_at") or []:
+            if x:
+                ts.add(str(x)[:10] + " " + str(x)[11:16])
+    ts = sorted(ts)
+    return " and ".join(ts) if len(ts) <= 2 else ts[0] + " to " + ts[-1][-5:]
+
+
+def value(key, R, live, F=None):
     """The recomputed value of one manifest key, or raise KeyError for a key this check does not know."""
     p = key.split("|")
+    if p[0] == "files" and F is not None:
+        counted, earlier, _ = F
+        return {"counted": len(counted), "earlier": len(earlier),
+                "counted_bytes": sum(_FILES[k]["bytes"] for k in counted)}[p[1]]
+    if key == "live|read_at":
+        return _when(live)
     if p[0] == "live":
         if p[1] in ("chg_worst", "ratio_worst"):
             wc, wr = 0.0, 0.0
@@ -327,13 +375,23 @@ def shown(text, v, key):
     return None
 
 
-def check(numbers, raw_root, runs, live=None):
+_FILES = {}
+
+
+def check(numbers, raw_root, runs, live=None, files=None):
     R = {(r["wl"], r["label"]): Run(raw_root, r) for r in runs}
     diffs, n = [], 0
+    F = None
+    if files is not None:
+        _FILES.clear()
+        _FILES.update(files)
+        F = _files(raw_root, files)
+        diffs += F[2]
+        n += len(files) - len(F[2])
     for x in numbers:
         k, v, t = x["k"], x["v"], x["text"]
         try:
-            w = value(k, R, live)
+            w = value(k, R, live, F)
         except KeyError:
             diffs.append({"key": k, "why": "not recomputed"})
             continue
@@ -341,7 +399,13 @@ def check(numbers, raw_root, runs, live=None):
             diffs.append({"key": k, "why": "%s: %s" % (type(ex).__name__, ex)})
             continue
         n += 1
-        if isinstance(v, str) or not (w == v or abs(w - v) <= 1e-9 * max(1.0, abs(w), abs(v))):
+        if isinstance(v, str) or isinstance(w, str):
+            if v != w or t != w:
+                diffs.append({"key": k, "page": v, "text": t, "recomputed": w})
+            else:
+                n += 1
+            continue
+        if not (w == v or abs(w - v) <= 1e-9 * max(1.0, abs(w), abs(v))):
             diffs.append({"key": k, "page": v, "recomputed": w})
             continue
         n += 1

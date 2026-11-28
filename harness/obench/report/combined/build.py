@@ -43,8 +43,14 @@ def _sw(kind, color="", label=""):
                 'stroke-dasharray="4 3"/></svg>' % c,
         "tick": '<svg width="8" height="14"><line x1="4" y1="1" x2="4" y2="13" stroke="%s" stroke-width="2"/></svg>' % c,
         "bar": '<svg width="20" height="10"><rect x="0" y="2" width="20" height="7" fill="%s"/></svg>' % c,
-        "eb": '<svg width="24" height="12"><line x1="1" y1="6" x2="23" y2="6" stroke="var(--ink2)" stroke-opacity=".6" '
-              'stroke-width="1"/><circle cx="12" cy="6" r="3.5" fill="var(--nd)"/></svg>',
+        # the repeat-run whiskers: a horizontal and a vertical interval line, drawn as the marks' (.eb)
+        "eb": '<svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="var(--ink2)" stroke-opacity=".35" '
+              'stroke-width="1"/><line x1="8" y1="1" x2="8" y2="15" stroke="var(--ink2)" stroke-opacity=".35" '
+              'stroke-width="1"/></svg>',
+        "baro": '<svg width="20" height="10"><rect x="0.6" y="2.6" width="18.8" height="5.8" fill="var(--paper)" '
+                'stroke="var(--ink)" stroke-width="1.2"/></svg>',
+        "cih": '<svg width="12" height="12"><circle cx="6" cy="6" r="3.8" fill="var(--paper)" stroke="%s" '
+               'stroke-width="1.3"/></svg>' % c,
     }[kind]
     return "<span>%s%s</span>" % (svg, label)
 
@@ -57,8 +63,11 @@ def keys(C):
     alt = [j for j in C.jobs if not C.dflt(j)]
     first_wl = C.wls[0]
     second = C.wls[1] if len(C.wls) > 1 else None
+    # the p50/p90/p95/p99 marks on the lines: filled squares on the first workload's, hollow circles on the other's
     pct_rel = _sw("line", "var(--ink)", "one %s run" % first_wl) + \
-        (_sw("dash", "var(--ink2)", "one %s run" % second) if second else "")
+        _sw("sq", "var(--ink)", "%s at p50, p90, p95 and p99" % first_wl) + \
+        ((_sw("dash", "var(--ink2)", "one %s run" % second) +
+          _sw("cih", "var(--ink2)", "%s at p50, p90, p95 and p99" % second)) if second else "")
     pct_first = _sw("diaf", "var(--ink)", "first execution, %s" % first_wl) + \
         (_sw("diah", "var(--ink2)", "first execution, %s" % second) if second else "")
     multi = [w for w in C.wls if len(C.W[w][0]["sto"]["os"]["targets"]) > 1]
@@ -97,7 +106,7 @@ def keys(C):
         key_nc='<div class="key">%s</div>' % _sw("sq", CH, "one ClickHouse query"),
         key_stot='<div class="key">%s</div>' % stot,
         key_sto='<div class="key">%s%s%s</div>' % (_sw("bar", OS, "OpenSearch"), _sw("bar", CH, "ClickHouse"),
-                                                  _sw("bar", ND, "Parquet source files")),
+                                                  _sw("baro", "", "Parquet source files")),
         key_ing='<div class="key">%s%s</div>' % (_sw("bar", OS, "OpenSearch"), _sw("bar", CH, "ClickHouse")),
     )
 
@@ -242,6 +251,23 @@ def asset(name, mode="r"):
 CHECK_MARK = "<!--COMBINED-CHECK-->"
 
 
+def files_text(C, files, earlier):
+    """'428 files (3,690,000 bytes) from the counted attempt of each unit ... and 7 result.json files of earlier
+    attempts of rerun units, used only for the rerun notes'."""
+    N = C.N
+    cnt = [k for k in files if k not in set(earlier)]
+    cb = sum(files[k]["bytes"] for k in cnt)
+    t = ("%s files (%s bytes) holding the manifest of each unit, the <code>requests.parquet</code> and <code>result.json</code> "
+         "of the attempt it counts, and each run's own records") % (
+        N("files|counted", len(cnt), "{:,}".format(len(cnt))), N("files|counted_bytes", cb, "{:,}".format(cb)))
+    if earlier:
+        names = sorted({k.rsplit("/", 1)[-1] for k in earlier})
+        t += "; and %s %s files of earlier attempts of rerun units, used only for the rerun notes" % (
+            N("files|earlier", len(earlier), "{:,}".format(len(earlier))),
+            "<code>%s</code>" % names[0] if len(names) == 1 else "other")
+    return t
+
+
 def render(M, live=None, runs_uri="", built=None):
     """(html, numbers manifest, notes): the page from the model; the check note is the CHECK_MARK placeholder."""
     C = Ctx(M, live)
@@ -257,7 +283,6 @@ def render(M, live=None, runs_uri="", built=None):
     t_nc, t_fl = X.checks_block(C)
     erows, rrows = X.errors_block(C)
     files = M["raw_files"]
-    nbytes = sum(v["bytes"] for v in files.values())
     built = built or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     font = {w: base64.b64encode(asset("vendor/plex-%d.woff2" % w, "rb")).decode() for w in (400, 600)}
     jm = [{k: v for k, v in j.items() if k not in DROP} for j in M["jobs"]]
@@ -315,7 +340,7 @@ def render(M, live=None, runs_uri="", built=None):
                          "settings</a>)."),
         testnames=testnames(C), unscored_dd=unscored_dd(C), runs_uri=e(runs_uri),
         crosscheck="No difference was found.",
-        srcs=srcs, rawlist=rawlist, nfiles="{:,}".format(len(files)), nbytes="{:,}".format(nbytes),
+        srcs=srcs, rawlist=rawlist, files_text=files_text(C, files, M.get("earlier_files") or []),
         built=built, verify=CHECK_MARK)
     return page, C.nb.kv, {"title": title, "notes": notes, "settings": {"diff": C.F["diff"], "split": C.F["split"],
                                                                         "alt": [list(r) for r in C.F["per"]
