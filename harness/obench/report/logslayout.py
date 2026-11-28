@@ -77,7 +77,7 @@ def run_record(run_path: str) -> dict | None:
         np_ = lay == "ch-exact-np"
         out["objects"] = {"index": out["name"], "pipeline": None if np_ else oslayout.chexact_pipeline_name(out["name"])}
         # D-375: ch-exact-np states its own storage and load difference instead of the pipeline's cost
-        layout_texts = (oslayout.CHX_LAYOUT_TEXT, oslayout.NP_FAIRNESS) if np_ else \
+        layout_texts = (oslayout.CHX_GEOMETRY_TEXT, oslayout.NP_FAIRNESS) if np_ else \
             (oslayout.CHX_FAIRNESS, oslayout.CHX_PIPELINE_TEXT)
         out["fairness"] = " ".join(layout_texts + (oslayout.CHX_SEARCH_TEXT, oslayout.CHX_HELPERS_TEXT))
         a = _unit(run_path, "TC-ING-01-os")
