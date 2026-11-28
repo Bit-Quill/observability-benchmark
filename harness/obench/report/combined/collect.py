@@ -355,4 +355,21 @@ def collect(raw: Raw, jobs: list, log=print) -> dict:
         data["jobs"].append(job(raw, j))
         log("collected %s %d queries" % (j["run"], len(data["jobs"][-1]["queries"])))
     data["files"] = raw.used
+    data["earlier_files"] = earlier(raw)
     return data
+
+
+def earlier(raw: Raw) -> list:
+    """The files read from an attempt the unit's manifest does not count (the rerun notes quote them)."""
+    out, cur = [], {}
+    for rel in sorted(raw.used):
+        m = re.match(r"^([^/]+)/conductor/([^/]+)/(r1-[^/]+)/a([0-9]+)/", rel)
+        if not m:
+            continue
+        mf = raw.path(m.group(1), "conductor", m.group(2), m.group(3), "manifest.json")
+        if mf not in cur:
+            with open(mf) as f:
+                cur[mf] = json.load(f)["current"]
+        if int(m.group(4)) != cur[mf]:
+            out.append(rel)
+    return out

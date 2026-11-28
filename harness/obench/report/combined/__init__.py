@@ -157,10 +157,17 @@ def build(campaigns, homes, raw_dir, fetch=True, live=False, live_file=None, tit
         from . import live as live_mod
         L = live_mod.read_all(M["jobs"], homes, log=log)
     buckets = sorted({j["bucket"] for j in jobs})
-    page, kv, info = render(M, L, runs_uri=" and ".join("s3://%s/runs/" % b for b in buckets))
+    now = _dt.datetime.now(_dt.timezone.utc)
+    built = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    page, kv, info = render(M, L, runs_uri=" and ".join("s3://%s/runs/" % b for b in buckets),
+                            built=now.strftime("%Y-%m-%d %H:%M:%S UTC"))
+    from .fmt import Numbers
+    from .storage import live_when
+    nb = Numbers()
+    when = nb.n("live|read_at", live_when(L), live_when(L)) if L else ""
+    kv = kv + nb.kv                      # the note's re-read time is checked with the other numbers
     res = combinedcheck.check(kv, raw_dir, [{k: j[k] for k in ("wl", "label", "stack", "run", "report", "campaign")}
-                                            for j in jobs], live=L)
-    built = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                                            for j in jobs], live=L, files=M["raw_files"])
     man = {"version": 1, "kind": "combined", "built": built, "title": title or info["title"],
            "campaigns": list(dict.fromkeys(campaigns)),
            "runs": [{"campaign": j["campaign"], "workload": j["wl"], "tier": j["tier"], "label": j["label"],
@@ -173,10 +180,10 @@ def build(campaigns, homes, raw_dir, fetch=True, live=False, live_file=None, tit
     if title:
         page = page.replace("<title>%s</title>" % _esc(info["title"]), "<title>%s</title>" % _esc(title), 1)
     note = ("<p><b>Independent check.</b> obench.report.combinedcheck, a second implementation that shares no code "
-            "with the page's generator, recomputed every number on this page from the raw records listed below%s at "
-            "%s: %d values checked, %d differences.</p>") % (
-        " and the stacks' re-read" if L else "", built.replace("T", " ").replace("Z", " UTC"), res["checked"],
-        len(res["diffs"]))
+            "with the page's generator, recomputed every number on this page from the raw records listed below%s. "
+            "It ran when the page was built, %s: %d values checked, %d differences.</p>") % (
+        (" and the stacks' re-read of %s UTC (see <a href=\"#storage\">Checked again on the clusters</a>)" % when)
+        if L else "", built.replace("T", " ").replace("Z", " UTC"), res["checked"], len(res["diffs"]))
     page = page.replace(CHECK_MARK, note)
     return page, man, kv, M, res
 

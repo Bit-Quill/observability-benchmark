@@ -44,7 +44,8 @@ def build(D: dict, reports: dict) -> tuple:
         if not ok:
             problems.append(msg)
 
-    M = {"jobs": [], "inputs": [], "bootstrap": D["bootstrap"], "raw_files": D["files"]}
+    M = {"jobs": [], "inputs": [], "bootstrap": D["bootstrap"], "raw_files": D["files"],
+         "earlier_files": D.get("earlier_files") or []}
     cats = {}
     for J in D["jobs"]:
         rep = reports[J["report"]]

@@ -88,9 +88,9 @@ svg text { font-family: "Plex", system-ui, sans-serif; font-variant-numeric: tab
 .val { fill: var(--ink); font-size: 12.5px; } .val.sm { font-size: 11.5px; fill: var(--ink2); }
 .axl { fill: var(--ink2); font-size: 11.5px; }
 .ptl { fill: var(--ink); font-size: 11px; } .ptl.strong { font-weight: 600; }
-.ci { stroke: var(--nd); stroke-opacity: .55; stroke-width: 7; stroke-linecap: round; }
+.ci { stroke: var(--ink2); stroke-opacity: .45; stroke-width: 7; stroke-linecap: round; }
 .pt.f-ch, .m-ch, .mk.f-ch, .bar.b-ch { fill: var(--ch); } .pt.f-os, .m-os, .mk.f-os, .bar.b-os { fill: var(--os); }
-.mk.f-nd { fill: var(--nd); } .bar.b-pq { fill: var(--nd); }
+.mk.f-nd { fill: var(--nd); } .bar.b-pq { fill: var(--paper); stroke: var(--ink); stroke-width: 1.2; }
 .mk.f-mixed { fill: none; stroke: var(--ink); stroke-width: 1.4; }
 .mk.hollow { fill: none !important; stroke-width: 1.4; }
 .mk.hollow.f-ch { stroke: var(--ch); } .mk.hollow.f-os { stroke: var(--os); } .mk.hollow.f-nd { stroke: var(--nd); }

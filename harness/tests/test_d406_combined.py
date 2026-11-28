@@ -286,6 +286,7 @@ def test_hub_allowlist_adds_only_build_combined():
 
 
 def test_hub_queues_build_combined_for_the_builder_key_once_its_marker_exists(monkeypatch):
+    import boto3  # noqa: F401  loaded first, so test_mc_lambdas.load_fn puts the real module back afterwards
     sys.path.insert(0, str(Path(__file__).parent))
     import test_mc_lambdas as L
     body = {"campaign": "dep1--build", "action": "build-combined", "target": "dep1--build",
@@ -467,3 +468,41 @@ def test_cli_dispatches_combined_and_leaves_summary_alone(monkeypatch):
     assert cli.main(["report", "--combined", "a", "--out", "x"]) == 0
     assert cli.main(["report", "--summary", "r", "--out", "x"]) == 0
     assert seen == [("combined", ["--combined", "a", "--out", "x"]), ("summary", ["--summary", "r", "--out", "x"])]
+
+
+def test_file_counts_and_the_reread_time_are_recomputed_by_the_check(tmp_path):
+    run = "st1-r1"
+    rdir, _, _ = _fixture(tmp_path, run)
+    u = rdir / "r1-TC-STO-01-os"
+    (u / "a2").mkdir()
+    (u / "a2" / "result.json").write_text((u / "a1" / "result.json").read_text())
+    m = json.loads((u / "manifest.json").read_text())
+    m["attempts"].append(dict(m["attempts"][0], attempt=2))
+    m["current"] = 2
+    (u / "manifest.json").write_text(json.dumps(m))
+    raw = collect.Raw(str(tmp_path / "raw"))
+    D = collect.collect(raw, [{"wl": "W1", "tier": "XS", "label": "XS", "stack": "st1", "run": run, "campaign": "c",
+                               "s3": "", "unscored": []}], log=lambda *_: None)
+    assert D["earlier_files"] == ["st1/conductor/%s/r1-TC-STO-01-os/a1/result.json" % run]
+    rp = _report(tmp_path, run, D)
+    runs = [{"wl": "W1", "label": "XS", "stack": "st1", "run": run, "report": rp, "campaign": "c"}]
+    files = D["files"]
+    n_all = len(files)
+    live = {"W1|XS": {"live_read_at": ["2026-01-01T10:20:31Z", "2026-01-01T10:20:40Z"]}}
+    kv = [{"k": "files|counted", "v": n_all - 1, "text": "{:,}".format(n_all - 1)},
+          {"k": "files|earlier", "v": 1, "text": "1"},
+          {"k": "files|counted_bytes", "v": sum(v["bytes"] for k, v in files.items() if "/a1/result.json" not in k
+                                                 or "STO-01-os" not in k),
+           "text": "x"},
+          {"k": "live|read_at", "v": "2026-01-01 10:20", "text": "2026-01-01 10:20"}]
+    kv[2]["text"] = "{:,}".format(kv[2]["v"])
+    res = combinedcheck.check(kv, str(tmp_path / "raw"), runs, live=live, files=files)
+    assert res["diffs"] == []
+    bad = copy.deepcopy(kv)
+    bad[1]["v"], bad[1]["text"] = 0, "0"
+    bad[3]["v"] = bad[3]["text"] = "2026-01-01 10:42"                    # the build time is not the re-read's
+    res = combinedcheck.check(bad, str(tmp_path / "raw"), runs, live=live, files=files)
+    assert {d["key"] for d in res["diffs"]} == {"files|earlier", "live|read_at"}
+    (rdir / "r1-TC-SER-01-os" / "a1" / "result.json").write_text("{}")
+    res = combinedcheck.check(kv, str(tmp_path / "raw"), runs, live=live, files=files)
+    assert any(d["key"].startswith("file ") for d in res["diffs"])
