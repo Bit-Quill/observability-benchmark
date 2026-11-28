@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Final report from a run directory: one self-contained HTML file (report/index.html) plus summary.md and
-report.json. Sections follow the mock report: summary, serial latency per query with drill-in panels, first-run and
+report.json. Sections: summary, serial latency per query with drill-in panels, first-run and
 cold, sweeps, dashboards, alerts, ingest and storage, freshness and queries under ingest, time-range and volume
 scaling, isolation, soak, limits, capability table, answer gate, validity gates, reruns, environment and cost,
 "How this was measured" per test, and Appendix A. Every number comes from the run's raw files."""
