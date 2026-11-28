@@ -34,7 +34,17 @@ except ImportError:
     from publish import campaign_key, read_registry  # type: ignore  # noqa: E402
 
 ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}
+       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"},
+       "build-combined": {"campaigns", "name", "live"}}
+
+
+def combined_ok(p: dict) -> bool:
+    """D-407: build-combined params: 1 to 8 distinct campaign ids, a summaries name, live true or false (the engine
+    checks that each campaign is registered)."""
+    cs = p.get("campaigns")
+    return (isinstance(cs, list) and 1 <= len(cs) <= 8 and len(set(map(str, cs))) == len(cs) and
+            all(isinstance(x, str) and CAMP.match(x) for x in cs) and isinstance(p.get("name"), str) and
+            bool(CAMP.match(p["name"])) and isinstance(p.get("live", False), bool))
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 CAMP = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 DOC = re.compile(r"^/api/(?:([a-z0-9][a-z0-9-]{0,39})/)?([a-z0-9_-]{1,40})$")
@@ -132,6 +142,8 @@ def handler(app: Path, data: Path, bindings: str, deployment: str | None = None)
                 return self.j(400, {"error": "action not on the allowlist, unknown params, or invalid target"})
             if a == "teardown" and p.get("confirm") != tg:
                 return self.j(400, {"error": "teardown needs the job id typed again in params.confirm"})
+            if a == "build-combined" and not combined_ok(p):
+                return self.j(400, {"error": "build-combined needs 1 to 8 campaign ids, a name and live true or false"})
             now = time.time()
             RATE[c] = [x for x in RATE.get(c, []) if now - x < 60]
             if len(RATE[c]) >= 10:

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+@font-face {{ font-family: "Plex"; font-weight: 400; font-display: swap; src: url(data:font/woff2;base64,{font400}) format("woff2"); }}
+@font-face {{ font-family: "Plex"; font-weight: 600; font-display: swap; src: url(data:font/woff2;base64,{font600}) format("woff2"); }}
+{css}
+</style>
+</head>
+<body class="mode-rel">
+<a class="skip" href="#answer">Skip to the results</a>
+<header class="top">
+  <h1>{title_h1}</h1>
+  <p class="scope">{scope}</p>
+  <dl class="scope2">
+{scope_dl}
+  </dl>
+</header>
+<nav class="bar" aria-label="View and sections">
+  <div class="sw" role="group" aria-label="How to compare">
+    <button type="button" data-mode="rel" aria-pressed="true">Relative <span>%</span></button>
+    <button type="button" data-mode="abs" aria-pressed="false">Absolute <span>ms</span></button>
+  </div>
+  <p class="swhelp v-rel">OpenSearch time relative to ClickHouse: +100% means OpenSearch takes twice as long, &minus;50% half as long.</p>
+  <p class="swhelp v-abs">Milliseconds: each system's own times, and OpenSearch minus ClickHouse (positive means OpenSearch is slower).</p>
+  <ul class="nav">
+    <li><a href="#answer">Answer</a></li><li><a href="#storage">Storage</a></li><li><a href="#queries">Every query</a></li><li><a href="#views">Two views</a></li><li><a href="#certainty">Certainty</a></li><li><a href="#settings">Settings</a></li><li><a href="#tails">Tails</a></li><li><a href="#size">Size and range</a></li><li><a href="#checks">Checks</a></li><li><a href="#load">Load and storage</a></li><li><a href="#errors">Errors</a></li><li><a href="#numbers">All numbers</a></li><li><a href="#method">Method</a></li>
+  </ul>
+</nav>
+<main>
+<section id="answer">
+  <h2>The answer</h2>
+  <div class="two">{answers}</div>
+</section>
+
+<section id="storage">
+  <h2>Storage: OpenSearch against ClickHouse</h2>
+  {storage}
+  <h3>Disk used after the load</h3>{key_sto}<div class="chart" id="c-sto"></div><p class="cap">Log scale. At the right: OpenSearch / ClickHouse.</p>
+  {storage2}
+</section>
+
+<section id="queries">
+  <h2>Every query in every run</h2>
+  <p class="lead v-rel">Each cell is one query in one run: OpenSearch time relative to ClickHouse, from the two medians. Orange: ClickHouse faster. Green: OpenSearch faster. Grey with &asymp;: no measurable difference. Stronger colour means a larger gap.</p>
+  <p class="lead v-abs">Each cell is one query in one run: the median OpenSearch time minus the median ClickHouse time, in ms. Orange: ClickHouse faster. Green: OpenSearch faster. Grey with &asymp;: no measurable difference. Stronger colour means a larger gap.</p>
+  <p class="cap">The verdict is the same in both views. Under each run's name is its noise limit: a gap inside it is "no measurable difference" even when the interval excludes "equal", {mx_example} The strip at the right of a row shows the verdict in each run, in run order. Select a row to see every execution, the estimate with its interval and the query texts. Dashed cells are timed but not scored in that run: <b>ref</b> a reference or companion query, <b>fail</b> a query with failed executions (the value comes from the executions that succeeded), <b>ans</b> a query whose answers differed in TC-VAL-01.</p>
+  <div class="legend"><span><i class="lg s-ch"></i>ClickHouse faster</span><span><i class="lg s-nd"></i>no measurable difference</span><span><i class="lg s-os"></i>OpenSearch faster</span><span><i class="lg s-none"></i>not scored in that run</span></div>
+{mx_blocks}
+</section>
+
+<section id="views">
+  <h2>Why both views matter</h2>
+  <p>{quad_p}</p>
+  <div class="ctrl"><label>Run <select class="run"></select></label></div>
+  <div class="key"><span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" fill="var(--ch)"/></svg>ClickHouse faster</span><span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--os)"/></svg>OpenSearch faster</span><span><svg width="12" height="12"><path d="M6 0l6 6-6 6-6-6z" fill="var(--nd)"/></svg>no measurable difference</span><span><svg width="22" height="12"><rect x="0" y="2" width="22" height="8" fill="var(--nd)" fill-opacity=".25"/></svg>noise limit</span></div>
+  <div class="chart" id="c-quad"></div>
+  <p class="cap qnote"></p>
+  <p class="cap">Each mark is one scored query. Across: OpenSearch's median minus ClickHouse's median, in ms (scaled so that 1, 10, 100 and 1,000 ms are equally spaced). Up: OpenSearch time relative to ClickHouse. Squares: ClickHouse faster; circles: OpenSearch faster; diamonds: no measurable difference.</p>
+</section>
+
+<section id="certainty">
+  <h2>How sure the results are</h2>
+  <p>A query counts as faster on one system only when two things hold: the 95% bootstrap interval of its ratio excludes "equal", and the gap is larger than the run's noise limit. The noise limit is the larger of 5% and the run-to-run drift that each system shows against itself (TC-AA-01: {aan} run twice back to back, the 90th percentile of the per-query drift). Otherwise the result is "no measurable difference".</p>
+  <h3>Noise of each system against itself</h3>
+  {key_aa}
+  <div class="chart" id="c-aa"></div>
+  <p class="cap v-rel">TC-AA-01 runs {aan} twice, back to back, on each system. Each mark is one query's drift between the two passes. The black tick is each system's 90th percentile; the red line, the run's noise limit (the larger tick, at least 5%).</p>
+  <p class="cap v-abs">Each mark is one query's drift between two back-to-back passes on the same system, in ms (log scale). The black tick is each system's 90th percentile. The noise limit is a share of each query's ClickHouse median, so in ms it differs per query; each query panel shows it.</p>
+{rep_section}
+</section>
+
+<section id="settings">
+  <h2>OpenSearch settings in each run</h2>
+  {settings}
+</section>
+
+<section id="tails">
+  <h2>Tails and first runs</h2>
+  {key_pct}
+  <div class="chart" id="c-pct"></div>
+  <p class="cap v-rel">Each line is one run{pct_lines}: the overall result computed from each query's p50 (its median), p90, p95 and p99 of the timed executions, and from its first execution (TC-SER-02: each query once, with parameter values never used before on that dataset). Log scale.</p>
+  <p class="cap v-abs">One panel per run: each system's typical query time (the geometric mean over the scored queries) at p50, p90, p95, p99 and the first execution. Circles: OpenSearch; squares: ClickHouse. Log scale.</p>
+  {tailsread}
+  <p class="note">A query has at most 20 timed executions (see Method), so p95 and p99 lie between its two slowest executions; read them as a sign of the tail, not as a measured 1-in-100 latency.</p>
+</section>
+
+<section id="size">
+  <h2>Data size and time range</h2>
+  {key_sc}
+{sc_blocks}
+  <h3>{win_head}</h3>
+  <div class="ctrl"><label>Run <select class="run"></select></label></div>
+  {key_win}
+  <div class="chart pmw" id="c-win"></div>
+  <p class="cap v-abs">Median of 10 timed executions per window; circles OpenSearch, squares ClickHouse; log scale. Each title is the query's catalog text; this test changes only its time window. A cell whose answer would reach the result cap is skipped on both systems.</p>
+  <p class="cap v-rel">OpenSearch time relative to ClickHouse at each window, from the two medians, without the noise test; log scale. Each title is the query's catalog text; this test changes only its time window. A cell whose answer would reach the result cap is skipped on both systems.</p>
+</section>
+
+<section id="checks">
+  <h2>Checks that could change the picture</h2>
+  <h3>ClickHouse with its query condition cache off (TC-SER-04)</h3>
+  {nc}
+  {key_nc}
+  <div class="chart" id="c-nc"></div>
+  <p class="cap">Each mark is one scored query: ClickHouse's median with the cache off, relative to (or minus) its median with the cache on.</p>
+  <h3>Fixed cost of a request (TC-CAL-02)</h3>
+  {floors}
+</section>
+
+<section id="load">
+  <h2>Load, storage and answers</h2>
+  <h3>Rows loaded per second</h3>{key_ing}<div class="chart" id="c-ing"></div><p class="cap">Log scale. Disk sizes are under <a href="#storage">Storage</a>.</p>
+  <div class="tw"><table class="t"><thead><tr><th scope="col">Run</th><th scope="col" class="num">Rows</th><th scope="col" class="num">OpenSearch rows/s</th><th scope="col" class="num">ClickHouse rows/s</th><th scope="col" class="num">OpenSearch disk</th><th scope="col" class="num">ClickHouse disk</th><th scope="col" class="num">OS / CH</th><th scope="col" class="num">Parquet source</th><th scope="col">Answer checks (TC-VAL-01, TC-VAL-02)</th></tr></thead><tbody>{loadrows}</tbody></table></div>
+  {loadread}
+  <p class="cap">OpenSearch disk is the store size of the benchmark's indexes; ClickHouse disk is the bytes on disk of its tables on all nodes. 1 GB = 10<sup>9</sup> bytes. Where OpenSearch was measured again after its segment merges finished, the table shows that measurement (see Errors and reruns). "Within tolerance" is an approximate function (distinct count, percentile) inside its allowed error.</p>
+</section>
+
+<section id="errors">
+  <h2>Errors, exclusions and reruns</h2>
+  <h3>Failed executions in the latency tests</h3>
+  <div class="tw"><table class="t"><thead><tr><th scope="col">Run</th><th scope="col">Query</th><th scope="col">System</th><th scope="col">Test</th><th scope="col" class="num">Failed</th><th scope="col">Kind</th><th scope="col">Time to failure</th><th scope="col">Reason</th></tr></thead><tbody>{errrows}</tbody></table></div>
+  <p class="cap">A query with a failed timed execution is left out of that run's scores. For an HTTP error the reason is the engine's own text from its answer; a timeout means the client received no answer within the 60 s limit. The query panels mark each failure on the time axis.</p>
+  <h3>Units run more than once</h3>
+  <div class="tw"><table class="t"><thead><tr><th scope="col">Run</th><th scope="col">Unit</th><th scope="col">Attempts</th><th scope="col">Note</th></tr></thead><tbody>{rerunrows}</tbody></table></div>
+  <p class="cap">Only the last attempt of a unit counts, and every result on this page comes from it. The notes quote an earlier attempt only to show what changed.</p>
+</section>
+
+<section id="numbers">
+  <h2>All numbers</h2>
+  <div class="ctrl"><label>Run <select class="run" id="all-run"></select></label></div>
+  <div class="tw" id="c-all"></div>
+</section>
+
+<section id="method">
+  <h2>Method</h2>
+  <dl class="setup">
+    <dt>Systems</dt><dd>OpenSearch {os_ver} ({os_sw}), a managed domain. ClickHouse {ch_ver}. Load clients: {clients}. Hardware and prices are under the title; the same in all {nruns} runs. {settings_method}</dd>
+    <dt>Hot latency</dt><dd>TC-SER-01: {sp}. Latency is measured on the client, from the start of the request to the last byte of the answer. Each query's literal values rotate between executions.</dd>
+    <dt>Relative</dt><dd>Ratio = OpenSearch median / ClickHouse median of the timed executions. Percent = (ratio &minus; 1) &times; 100. The charts use a log scale for ratios, so +100% (OpenSearch twice as slow) and &minus;50% (twice as fast) lie the same distance from "equal".</dd>
+    <dt>Absolute</dt><dd>Difference = OpenSearch median &minus; ClickHouse median, in ms. A typical query time is the geometric mean of a system's per-query medians; the two give the same ratio as the overall result. "One pass" is the sum of the medians, the cost of running every scored query once; summarizing costs, not only ratios, follows Hoefler and Belli's rule 4.</dd>
+    <dt>Intervals</dt><dd>Percentile bootstrap, 10,000 resamples of each system's executions. The ratio intervals are the runs' own: this page reproduces them exactly, with the same random seeds. The difference interval comes from the same resamples, so the two views always agree on whether an interval excludes "equal". The overall interval is the run report's.</dd>
+    <dt>Verdict</dt><dd>Faster when the interval excludes "equal" and |ratio &minus; 1| is above the noise limit (the larger of 5% and each system's A/A p90 drift). In ms the same limit is that fraction of the ClickHouse median, so the verdict does not depend on the view. This is an equivalence-style rule: the noise limit plays the role of the smallest effect worth reporting.</dd>
+    <dt>Deciles</dt><dd>In the absolute view, a query panel shows the difference at each tenth of the executions (10th to 90th percentile, a "shift function"), with 2,000-resample percentile intervals (numpy default_rng seeded with the CRC-32 of "&lt;run id&gt;:&lt;query&gt;"; a 2,000 by n index draw for OpenSearch, then one for ClickHouse; linear percentiles), to show whether OpenSearch is slower by a constant amount or mostly in its slow executions.</dd>
+    <dt>Test names</dt><dd>{testnames}</dd>
+    <dt>Scored queries</dt><dd>{unscored_dd} A query is also left out of a run's score when a timed execution failed or its answers differed in the main answer check (TC-VAL-01). {val2}</dd>
+  </dl>
+  <h3>Sources for the presentation</h3>
+  <ul class="src">
+    <li>Estimation plots, every data point with the effect size and its bootstrap interval: Ho et al., <a href="https://www.biorxiv.org/content/10.1101/377978v2">Moving beyond P values: data analysis with estimation graphics</a> (Nature Methods, 2019).</li>
+    <li>A smallest effect of interest instead of only "significant": Lakens, <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5502906/">Equivalence Tests: A Practical Primer</a> (2017).</li>
+    <li>Comparing two distributions at several quantiles: Wilcox and Rousselet, <a href="https://arxiv.org/abs/2305.12366">A quantile shift approach</a>, and the <a href="https://github.com/GRousselet/rogme">rogme</a> shift function.</li>
+    <li>Show latency distributions, not only averages: Gregg, <a href="https://www.brendangregg.com/FrequencyTrails/mean.html">What the mean really means</a>.</li>
+    <li>Summarize costs, not only ratios: Hoefler and Belli, <a href="https://spcl.inf.ethz.ch/Publications/.pdf/hoefler-scientific-benchmarking.pdf">Scientific Benchmarking of Parallel Computing Systems</a> (SC15), rule 4.</li>
+    <li>Ratios on a log scale make faster and slower symmetric: <a href="https://aakinshin.net/posts/hl-ratio/">Akinshin, ratio estimator</a>.</li>
+    <li>Response-time limits a user perceives (0.1 s, 1 s, 10 s): Nielsen, <a href="https://www.nngroup.com/articles/response-times-3-important-limits/">Response Times: The 3 Important Limits</a>.</li>
+  </ul>
+</section>
+
+<section id="data">
+  <h2>Where the numbers come from</h2>
+  <p>Every latency, interval and verdict on this page is computed from the raw records of the test units: {nfiles} files ({nbytes} bytes) under <code>{runs_uri}</code>, the counted attempt of each unit (<code>requests.parquet</code>, <code>result.json</code>, <code>manifest.json</code>). Before the page was written, each value that the runs' merged reports also hold was compared with them: execution lists, medians, p90 and p99, first runs, ratios, intervals, verdicts, overall results, storage, load rates and answer counts. {crosscheck} Query titles and texts, answer-check outcome lists, hardware, versions and list prices come from each run's recorded configuration and catalog in its merged report, not from timed records; list prices are the declared on-demand prices.</p>
+  {verify}
+  <details><summary>The merged reports compared with (SHA-256)</summary><div class="tw"><table class="t"><tbody>{srcs}</tbody></table></div></details>
+  <details><summary>Every raw file read (path under the runs prefix, bytes, SHA-256)</summary><div class="tw"><table class="t small"><tbody>{rawlist}</tbody></table></div></details>
+  <p class="cap">Built {built}.</p>
+</section>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+<dialog id="drawer" aria-label="Query details"><button type="button" class="close" aria-label="Close">Close</button><div class="body"></div></dialog>
+<script id="model" type="application/json">{model}</script>
+<script id="sets" type="application/json">{sets}</script>
+<script>{d3}</script>
+<script>{app}</script>
+</body>
+</html>
