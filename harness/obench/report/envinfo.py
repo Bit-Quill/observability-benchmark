@@ -551,6 +551,9 @@ def os_live(run_path) -> dict:
             rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367, D-375
         if (env.get("os_spans_layout") or {}).get("layout") in ("improved", "improved-np"):
             rec["spans_layout"] = env["os_spans_layout"]                                     # D-382
+        if env.get("workload") == "w2":                                                      # D-400
+            from .. import caches
+            rec["w2"] = {"create_settings": caches.create_settings(env)}
         st = settled_store(run_path)
         if st:
             rec["settled_store"] = st
@@ -654,13 +657,30 @@ def _is_spans_index(index, spans) -> bool:
     return re.sub(r"-r\d+$", "", index) == "obench-spans"
 
 
-def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=None) -> dict:
+def _w2_diff(index, live, repo_root, w2, lock) -> dict:
+    """D-400: the W2 index against the body TC-ING-01 sent: w2schema.os_body() with the run's cache policy; a run
+    that recorded another sha256 for the W2 file gets `other_version`, as a W1 index does (D-248, D-251)."""
+    import hashlib
+    from .. import w2schema
+    d = w2schema.os_body()
+    d["settings"].update((w2 or {}).get("create_settings") or {})
+    rel = "w2/obench-w2-index.json"
+    rec = ((lock or {}).get("schema_files") or {}).get("opensearch/" + rel)
+    other = rec if rec and hashlib.sha256(w2schema.os_file_text().encode("utf-8")).hexdigest() != rec else None
+    ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+    changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+    return _diff_rest(d, live, "w2", rel, changed, sorted(k for k in ls if k not in ts), other)
+
+
+def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=None, w2=None) -> dict:
     """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
     `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
     file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
     what the service set on its own, for the record. `lock` (the run's versions.lock.json): when the run recorded
     another sha256 for the file than this tree's (D-248, D-251), `other_version` holds the recorded hash and the
     differences are against this tree's file, not the one the index was created from."""
+    if w2 is not None and re.match(r"^obench-w2-", index):
+        return _w2_diff(index, live, repo_root, w2, lock)                  # D-400: the W2 index of a W2 run
     if layout not in ("typed", "legacy"):
         return {"template": None, "layout": layout}
     if spans and _is_spans_index(index, spans):
@@ -801,7 +821,7 @@ def _live_index_rows(rec, repo_root, rnd=None, lock=None):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
         td = template_diff(ix, d, repo_root, rec.get("layout"), lock, rec.get("logs_layout"),
-                           rec.get("spans_layout"))                                     # the run's layouts
+                           rec.get("spans_layout"), rec.get("w2"))                      # the run's layouts
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
         if td.get("other_version"):       # D-248, D-251: created from another version of the file; no mismatch is claimed
