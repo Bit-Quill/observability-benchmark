@@ -66,17 +66,40 @@ SINGLE_ROWS = {
 }
 
 
+# D-375: on ch-exact-np the six attribute arrays are mapped but no pipeline fills them, the service name attribute is
+# indexed and the session id is not (schemas/opensearch/chexact/obench-logs-chexact-np-index.json)
+NP_ATTR = "keyword, multi_value, indexed, but empty: the layout runs no ingest pipeline (D-375)"
+NP_DIFFERS = "differs: ClickHouse keeps this index; OpenSearch stores and indexes nothing here"
+NP_ROWS = {
+    "LogAttributes['session.id']": ("LogAttributes['session.id']", "idx_session_id: text(tokenizer = 'array') on the "
+                                    "materialized column", "attributes.session.id", "keyword, index: false",
+                                    "differs: ClickHouse keeps this index; no query reads it"),
+}
+NP_SERVICE_ROW = ("ResourceAttributes['service.name']", "no index (the same value is ServiceName, ORDER BY key 2)",
+                  "resource.attributes.service.name", "keyword, indexed",
+                  "differs: indexed on OpenSearch only; the OpenSearch texts filter this field where ClickHouse "
+                  "filters ServiceName")
+
+
 def rows(layout: str = "daily") -> tuple:
-    if layout != "ch-exact":
+    if layout not in ("ch-exact", "ch-exact-np"):
         return ROWS
-    return tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+    out = tuple(SINGLE_ROWS.get(r[0], r) for r in ROWS)
+    if layout == "ch-exact-np":
+        out = tuple((a, b, c, NP_ATTR, NP_DIFFERS) if c.endswith(("_attr_keys", "_attr_items")) else (a, b, c, d, e)
+                    for a, b, c, d, e in out)
+        out = tuple(NP_ROWS.get(r[0], r) for r in out)
+        i = [r[0] for r in out].index("ServiceName") + 1
+        out = out[:i] + (NP_SERVICE_ROW,) + out[i:]
+    return out
 
 
 def html(concise: bool = False, layout: str = "daily") -> str:
     rows_ = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
               escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in rows(layout)]
-    what = ("the ch-exact mapping in one logs index (D-367)" if layout == "ch-exact"
-            else "the daily layout's ch-exact mapping")
+    what = {"ch-exact": "the ch-exact mapping in one logs index (D-367)",
+            "ch-exact-np": "the ch-exact mapping in one logs index with no ingest pipeline (D-375)"}.get(
+        layout, "the daily layout's ch-exact mapping")
     note = ('<p class="note"><b>What each system indexes (D-313).</b> ClickHouse: the ClickStack logs table '
             '(otel_logs_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: %s. Rows marked differs '
             'are where the two do not index the same thing.</p>' % what)
@@ -123,12 +146,43 @@ SPANS_ROWS = (
 )
 
 
-def spans_html(concise: bool = False) -> str:
+# D-377: on improved-np the four attribute arrays are mapped but no pipeline fills them, http.route is indexed, and
+# span_name.text and the rum.sessionId index are gone (schemas/opensearch/improved/obench-spans-improved-np-index.json)
+SPANS_NP_ATTR = "keyword, multi_value, indexed, but empty: the layout runs no ingest pipeline (D-377)"
+SPANS_NP_ROWS = {
+    "SpanName": ("SpanName", "ORDER BY key 2; idx_lower_span_name: text(tokenizer = 'splitByNonAlpha') on lower(SpanName)",
+                 "span_name", "index sort key 2; keyword, index: false; no text sub-field",
+                 "differs: ClickHouse keeps idx_lower_span_name; no query reads it"),
+    "ResourceAttributes['rum.sessionId']": (
+        "ResourceAttributes['rum.sessionId']", "idx_rum_session_id: text(tokenizer = 'array') on the materialized column",
+        "resource_attributes.rum.sessionId", "keyword, index: false",
+        "differs: ClickHouse keeps this index; no query reads it"),
+}
+SPANS_NP_ROUTE = ("SpanAttributes['http.route']", "no index of its own; the ClickStack texts filter "
+                  "has(SpanAttributeItems, 'http.route=...') through idx_span_attr_items",
+                  "span_attributes.http.route", "keyword, indexed",
+                  "differs: ClickHouse reaches the route through its items index, OpenSearch indexes this one key")
+
+
+def spans_rows(layout: str = "improved") -> tuple:
+    if layout != "improved-np":
+        return SPANS_ROWS
+    out = tuple((a, b, c, SPANS_NP_ATTR, NP_DIFFERS) if c.endswith(("_attr_keys", "_attr_items")) else (a, b, c, d, e)
+                for a, b, c, d, e in SPANS_ROWS)
+    out = tuple(SPANS_NP_ROWS.get(r[0], r) for r in out)
+    i = [r[0] for r in out].index("ResourceAttributes[k], SpanAttributes[k] (other keys)")
+    return out[:i] + (SPANS_NP_ROUTE,) + out[i:]
+
+
+def spans_html(concise: bool = False, layout: str = "improved") -> str:
+    """The spans field table of the Improved layout or of improved-np (D-377)."""
     rows = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
-             escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in SPANS_ROWS]
+             escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in spans_rows(layout)]
+    what = ("the Improved spans index with no ingest pipeline (D-377)" if layout == "improved-np"
+            else "the Improved spans index")
     note = ('<p class="note"><b>Spans: what each system indexes (D-320).</b> ClickHouse: the ClickStack traces table '
-            '(otel_traces_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: the Improved spans index. '
-            'Rows marked differs are where the two do not index the same thing.</p>')
+            '(otel_traces_local: ORDER BY, PARTITION BY, skip and text indexes). OpenSearch: %s. '
+            'Rows marked differs are where the two do not index the same thing.</p>' % what)
     return note + '<div style="overflow-x:auto">%s</div>' % table(
         ["ClickHouse column", "ClickHouse indexing", "OpenSearch field", "OpenSearch (Improved) indexing", "same?"],
         rows)

@@ -383,5 +383,7 @@ def test_read_os_sends_only_gets():
             return 200, [{"index": c["index"], "store.size": c["store.size"]} for c in CAT]
     r = sizes.read_os({}, {"logs": "obench-logs-r1", "spans": "obench-spans-r1"}, http=H(),
                       count=lambda ix: 1, cw={"value": None, "note": "x"})
-    assert {m for m, _ in sent} == {"GET"} and len(sent) == 5
+    # D-383: plus one _settings read per target for its compression
+    assert {m for m, _ in sent} == {"GET"} and len(sent) == 7
+    assert sum(1 for _, p in sent if "/_settings?" in p) == 2
     assert r["targets"]["spans"]["store_bytes"] == 10000000456

@@ -1,0 +1,107 @@
+{
+ "_comment": "the W2 OpenSearch index mappings before D-376 (schemas/opensearch/w2/obench-w2-index.json at 514ab63), for the D-379 reuse test",
+ "mappings": {
+  "dynamic": "strict",
+  "properties": {
+   "timestamp": {
+    "type": "date_nanos"
+   },
+   "level": {
+    "type": "keyword",
+    "index": false
+   },
+   "message": {
+    "type": "text",
+    "analyzer": "w2_split"
+   },
+   "host": {
+    "type": "keyword",
+    "index": false
+   },
+   "stream": {
+    "type": "keyword",
+    "index": false
+   },
+   "namespace": {
+    "type": "keyword",
+    "index": false
+   },
+   "pod": {
+    "type": "keyword"
+   },
+   "container": {
+    "type": "keyword",
+    "index": false
+   },
+   "node": {
+    "type": "keyword",
+    "index": false
+   },
+   "app": {
+    "type": "keyword",
+    "index": false
+   },
+   "app_version": {
+    "type": "keyword",
+    "index": false
+   },
+   "pod_ip": {
+    "type": "ip"
+   },
+   "trace_id": {
+    "type": "keyword"
+   },
+   "span_id": {
+    "type": "keyword"
+   },
+   "request_id": {
+    "type": "keyword",
+    "index": false
+   },
+   "http_method": {
+    "type": "keyword",
+    "index": false
+   },
+   "http_path": {
+    "type": "keyword",
+    "index": false
+   },
+   "http_status": {
+    "type": "integer"
+   },
+   "latency_ms": {
+    "type": "double"
+   },
+   "bytes": {
+    "type": "long"
+   },
+   "client_ip": {
+    "type": "ip"
+   },
+   "tls_fingerprint": {
+    "type": "keyword",
+    "index": false
+   },
+   "user_id": {
+    "type": "keyword",
+    "index": false
+   },
+   "session_id": {
+    "type": "keyword",
+    "index": false
+   },
+   "region": {
+    "type": "keyword",
+    "index": false
+   },
+   "zone": {
+    "type": "keyword",
+    "index": false
+   },
+   "cluster": {
+    "type": "keyword",
+    "index": false
+   }
+  }
+ }
+}

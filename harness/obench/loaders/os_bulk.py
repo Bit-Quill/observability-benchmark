@@ -56,6 +56,29 @@ def spec(target: str) -> tuple:
     return W2_TARGET if target == "w2" else TARGETS[target]
 
 
+CREATED_FILE = "created-indices.json"     # D-390: each created index with its settings check
+CREATED_READS, CREATED_READ_PAUSE_S = 5, 2.0     # D-396: reads of a new index's settings that answers 404
+
+
+def run_targets(env: dict) -> dict:
+    """D-379: {target: name key} of the OS-OPT indexes a run of the env's workload reads: the W2 index on W2, the
+    logs and spans indexes otherwise."""
+    if (env or {}).get("workload") == "w2":
+        return {"w2": W2_TARGET[0]}
+    return {t: k for t, (k, _, _) in TARGETS.items()}
+
+
+def runs_no_pipeline(env: dict, target: str) -> bool:
+    """D-379: the target's layout has no ingest pipeline (ch-exact-np logs, D-375; improved-np spans, D-377), so a live
+    index.default_pipeline on it means the index was created from another layout."""
+    from .. import oslayout, osspans
+    if target == "logs":
+        return oslayout.of(env) == "ch-exact-np"
+    if target == "spans":
+        return osspans.of(env) == "improved-np"
+    return False
+
+
 def layout(env: dict, manifest: dict | None = None) -> str:
     """The index layout a load uses (D-164, obench.osmapping): the dataset manifest's when given, which must agree
     with the run's (env); else the run's, and a run that names none raises (osmapping.run_layout)."""
@@ -76,10 +99,10 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     if target == "w2":
         from .. import w2schema
         body = w2schema.os_body()
-    elif target == "spans" and osspans.of(env) == "improved":       # D-320: the Improved spans index file
-        body = osspans.body(names(env)["os_spans"])
-    elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367: the ch-exact logs index file
-        body = oslayout.chexact_body(names(env)["os_logs"])
+    elif target == "spans" and osspans.is_improved(env):            # D-320, D-377: the Improved spans index file
+        body = osspans.body(names(env)["os_spans"], osspans.of(env))
+    elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375: the ch-exact logs index file
+        body = oslayout.chexact_body(names(env)["os_logs"], oslayout.of(env))
     else:
         body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
@@ -640,10 +663,10 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
         if target == "w2":                            # D-308: the W2 body of obench.w2schema
             from .. import w2schema
             want = w2schema.os_body()
-        elif target == "spans" and osspans.of(env) == "improved":       # D-320
-            want = osspans.body(idx)
-        elif target == "logs" and oslayout.of(env) == "ch-exact":       # D-367
-            want = oslayout.chexact_body(idx)
+        elif target == "spans" and osspans.is_improved(env):            # D-320, D-377
+            want = osspans.body(idx, osspans.of(env))
+        elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375
+            want = oslayout.chexact_body(idx, oslayout.of(env))
         else:
             want = oslayout.daily_index_body(env, lg) if (target == "logs" and lg) else osmapping.body(target, layout(env))
         r = oscomposite.check(want, live, int(lim) if lim else None, composite=oscomposite.is_composite(st))
@@ -678,8 +701,8 @@ def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
                            % (lay, "; ".join(tbad)[:800]))
     from .. import osspans
     bodies = {s: osmapping.body(s, lay) for s in sigs}
-    if "spans" in bodies and osspans.of(env or {}) == "improved":       # D-320: the keys the Improved index holds
-        bodies["spans"] = osspans.body(names(env)["os_spans"])
+    if "spans" in bodies and osspans.is_improved(env or {}):            # D-320, D-377: the keys the Improved index holds
+        bodies["spans"] = osspans.body(names(env)["os_spans"], osspans.of(env))
     res = layoutcheck.check(ds, sigs, bodies)
     bad = layoutcheck.failures(res)
     if bad:
@@ -724,16 +747,21 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             continue
         from .. import caches, osspans
         d = caches.explain(settings_diff(index_body(env, target).get("settings") or {}, live, skip))
-        if target == "spans" and osspans.of(env) == "improved":        # D-320: its pipeline as the file gives it
+        if target == "spans" and osspans.has_pipeline(env):            # D-320: its pipeline as the file gives it
             ps = osspans.pipeline_status(o, idx)
             if ps != "same":
                 d.append({"setting": "pipeline " + osspans.pipeline_name(idx), "want": "as in schemas/opensearch/"
                           "improved/", "live": ps})
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: its pipeline as the file gives it
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367: its pipeline as the file gives it
             ps = oslayout.chexact_pipeline_status(o, idx)
             if ps != "same":
                 d.append({"setting": "pipeline " + oslayout.chexact_pipeline_name(idx), "want": "as in "
                           "schemas/opensearch/chexact/", "live": ps})
+        if runs_no_pipeline(env, target):        # D-379, D-395: neither pipeline setting may name a pipeline
+            for key in ("index.default_pipeline", "index.final_pipeline"):
+                live_pipeline = live.get(key)
+                if live_pipeline not in (None, "_none"):
+                    d.append({"setting": key, "want": None, "live": live_pipeline})
         out[idx] = {"target": target, "status": "differs" if d else "same", "diff": d}
         ok = ok and not d
     return {"ok": ok, "indices": out}
@@ -773,14 +801,29 @@ class OsLoader:
         if code == 200:
             return {"index": idx, "created": False}
         from .. import osspans
-        if target == "spans" and osspans.of(env) == "improved":        # D-320: the pipeline before its index
+        if target == "spans" and osspans.has_pipeline(env):            # D-320: the pipeline before its index (none on improved-np, D-377)
             osspans.ensure_pipeline(o, idx)
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367: the pipeline before its index
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367: the pipeline before its index (none on ch-exact-np, D-375)
             oslayout.ensure_chexact_pipeline(o, idx)
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
-        return {"index": idx, "created": True}
+        # D-390: the effective settings of the new index, before any bulk: the service may drop or rewrite one;
+        # D-396: they must be read (an index that does not answer yet is read again, CREATED_READS times)
+        import time
+        for k in range(CREATED_READS):
+            chk = settings_check(env, {target: idx}, o)
+            if (chk["indices"].get(idx) or {}).get("status") != "absent":
+                break
+            time.sleep(CREATED_READ_PAUSE_S)
+        status = (chk["indices"].get(idx) or {}).get("status")
+        if chk["ok"] and status != "same":
+            raise RuntimeError("D-396: the settings of the new index %s could not be read (%s); no bulk is sent"
+                               % (idx, status))
+        if not chk["ok"]:
+            raise RuntimeError("D-390: %s was created with other settings than its body; no bulk is sent: %s"
+                               % (idx, settings_problem(chk)))
+        return {"index": idx, "created": True, "settings_check": chk}
 
     def place_shards(self, env: dict, dataset_manifest: dict, targets: list, indexes: list, ad: str):
         """D-274: create the round's indexes, check their shard placement before any bulk (obench.shardplace.check,
@@ -788,8 +831,9 @@ class OsLoader:
         the load)."""
         from .. import shardplace
         lay = None if list(targets) == ["w2"] else layout(env, dataset_manifest)    # D-308: W2 has no W1 layout
-        for t in targets:
-            self.ensure_index(env, t, layout_=lay)
+        recs = [self.ensure_index(env, t, layout_=lay) for t in targets]
+        from ..rundir import write_json
+        write_json(os.path.join(ad, CREATED_FILE), recs)                            # D-390
         o = os_http(env)
         from .. import oslayout
         # D-299: the daily logs alias holds only its write index before the load (the day indices are created by the
@@ -863,8 +907,8 @@ class OsLoader:
             return {"index": idx, "status": 200, "daily": oslayout.drop(os_http(env), idx)}
         code, j = os_http(env).json("DELETE", f"/{idx}")
         from .. import osspans
-        if target == "spans" and osspans.of(env) == "improved":        # D-320
+        if target == "spans" and osspans.has_pipeline(env):            # D-320
             return {"index": idx, "status": code, "pipeline": osspans.drop_pipeline(os_http(env), idx)}
-        if target == "logs" and oslayout.of(env) == "ch-exact":        # D-367
+        if target == "logs" and oslayout.has_attr_pipeline(env):       # D-367
             return {"index": idx, "status": code, "pipeline": oslayout.drop_chexact_pipeline(os_http(env), idx)}
         return {"index": idx, "status": code}

@@ -198,6 +198,21 @@ def _reason(e) -> str:
     return "%s: %s" % (type(e).__name__, re.sub(r"\b\d{12}\b", "<account>", t)[:200])
 
 
+OS_COMPRESSION_KEYS = ("index.codec", "index.parquet.compression_type", "index.parquet.compression_level")
+
+
+def os_compression(answer: dict, ix: str) -> dict:
+    """D-383: the compression settings of one index from its `_settings?flat_settings&include_defaults` answer:
+    {key: {value, source}} for OS_COMPRESSION_KEYS (source `settings` or `default`; an absent key is left out)."""
+    rec = (answer or {}).get(ix) or {}
+    out = {}
+    for sec, src in (("defaults", "default"), ("settings", "settings")):     # the index's own value wins
+        for k, v in ((rec.get(sec) or {}) if isinstance(rec.get(sec), dict) else {}).items():
+            if k in OS_COMPRESSION_KEYS:
+                out[k] = {"value": v, "source": src}
+    return out
+
+
 def read_os(env: dict, targets: dict, http=None, count=None, cw=None) -> dict:
     """One OS-OPT unit's reading: {"targets": {target: os_index record}, "domain": os_domain record}.
     `targets` is {target: index}; `count(index)` -> rows or None; every call is a GET."""
@@ -228,6 +243,12 @@ def read_os(env: dict, targets: dict, http=None, count=None, cw=None) -> dict:
     for t, ix in targets.items():
         out[t] = (os_alias(ix, mem[ix], cat, stats, segs, count(ix)) if ix in mem
                   else os_index(ix, cat, stats, segs, count(ix)))
+        first = (mem.get(ix) or [ix])[0]
+        try:                     # D-383: what the sizes were compressed with; never fails the reading
+            out[t]["compression"] = os_compression(
+                get("/%s/_settings?flat_settings=true&include_defaults=true" % first), first)
+        except Exception as e:  # noqa: BLE001
+            out[t]["compression"] = {"error": str(e)[:200]}
     alloc = get("/_cat/allocation?format=json&bytes=b&h=shards,disk.indices,node")
     cat_all = get("/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,store.size")
     dom = os_domain(alloc, cat_all, conc, cw if cw is not None else _cw_remote(env))
@@ -297,6 +318,12 @@ def read_ch(env: dict, system: str, targets: dict, ch=None) -> dict:
         except Exception:  # noqa: BLE001  an unreadable count is a failed figure, recorded by ch_table
             n = None
         out[t] = ch_table("%s.%s" % (db, local), per, tabs, n)
+        try:                     # D-383: each column's codec (empty: the server's default, LZ4 here)
+            cr = h.query("SELECT compression_codec, count() FROM system.columns WHERE database = '%s' AND table = '%s' "
+                         "GROUP BY compression_codec ORDER BY compression_codec" % (db, local), timeout_s=120)
+            out[t]["compression"] = {"columns": {(c or "default"): int(k) for c, k in cr["rows"]}}
+        except Exception as e:  # noqa: BLE001
+            out[t]["compression"] = {"error": str(e)[:200]}
     crow = h.query("SELECT shard_num, replica_num, host_name FROM system.clusters WHERE cluster = '%s' "
                    "ORDER BY shard_num, replica_num" % cl, timeout_s=120)["rows"]
     return {"targets": out, "cluster": ch_cluster(crow, cl), "read_at": _utc()}

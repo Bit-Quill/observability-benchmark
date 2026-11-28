@@ -74,6 +74,12 @@ def dist_ddl(db: str, cluster: str) -> str:
             % (db, TABLE, db, TABLE, _ident(cluster), db, TABLE, SHARD_KEY))
 
 
+def os_file_text() -> str:
+    """The W2 OS-OPT schema file as it is in this tree (its sha256 is the one a run records, D-383)."""
+    with open(OS_FILE, encoding="utf-8") as f:
+        return f.read()
+
+
 def os_file() -> dict:
     with open(OS_FILE, encoding="utf-8") as f:
         return json.load(f)

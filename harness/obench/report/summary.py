@@ -291,6 +291,7 @@ def run_model(x: dict) -> dict:
                 ing_os=(ing.get("os") or {}).get("mean_rows_per_s"), ing_ch=(ing.get("ch") or {}).get("mean_rows_per_s"),
                 sto_os=(sto.get("os_disk") or {}).get("total"), sto_ch=(sto.get("ch_disk") or {}).get("total"),
                 sto_pq=(sto.get("parquet") or {}).get("total"), aa=aa, thr=thr,
+                sto_pending=storage_pending(d),            # D-392, D-398: kept, left out of the range
                 val1=(pt.get("TC-VAL-01") or {}).get("1") or {}, gates=((d.get("tests") or {}).get("gates") or {})
                 .get("counts") or {}, cats=(d.get("merged") or {}).get("categories") or {},
                 sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat,
@@ -561,12 +562,20 @@ class Page:
                                                     a["key"])) for a in rs)))
             w("<li><b>%s queries where OpenSearch is faster:</b> %s.</li>" % (e(wl), "; ".join(
                 "%s: %s" % (e(a["label"]), claim("oslist", ids(a["v"]["os"]), a["key"])) for a in rs)))
-        sto = [a["sto_os"] / a["sto_ch"] for a in self.R if a["sto_os"] and a["sto_ch"]]
+        sto = [a["sto_os"] / a["sto_ch"] for a in self.R if a["sto_os"] and a["sto_ch"] and not a["sto_pending"]]
+        pending = [a for a in self.R if a["sto_os"] and a["sto_ch"] and a["sto_pending"]]
+        # D-387: say where the setup section states what each system indexes and compresses differently
+        differs = any(k in ("OpenSearch layout", "Compression") for a in self.R for k, _ in setup_of(a)["lines"])
         ing = [a["ing_ch"] / a["ing_os"] for a in self.R if a["ing_os"] and a["ing_ch"]]
-        if sto and ing:
-            w("<li><b>Storage and load:</b> OpenSearch uses %s to %s the disk space of ClickHouse. ClickHouse loads %s "
-              "to %s more rows per second.</li>" % (claim("sto_lo", "%.2f×" % min(sto)), claim("sto_hi", "%.2f×" % max(sto)),
-                                                     claim("ing_lo", "%.1f×" % min(ing)), claim("ing_hi", "%.1f×" % max(ing))))
+        pend = (" Storage pending a settled measurement (left out of this range): %s." % "; ".join(
+            "%s (%s)" % (e(self.name(a)), e(", ".join(a["sto_pending"]))) for a in pending)) if pending else ""
+        if (sto or pending) and ing:
+            disk = ("OpenSearch uses %s to %s the disk space of ClickHouse." % (
+                claim("sto_lo", "%.2f×" % min(sto)), claim("sto_hi", "%.2f×" % max(sto)))) if sto else ""
+            w("<li><b>Storage and load:</b> %s ClickHouse loads %s to %s more rows per second.%s%s</li>" % (
+                disk, claim("ing_lo", "%.1f×" % min(ing)), claim("ing_hi", "%.1f×" % max(ing)), pend,
+                ' What each system indexes and how it compresses differ as listed under <a href="#setup">Setup</a>.'
+                if differs else ""))
         for a, b in self.pairs:
             x = self.AB[(a["key"], b["key"])]
             if x["ratio"]["p90"] is None:
@@ -972,7 +981,8 @@ class Page:
                   "{:,.0f}".format(a["ing_os"]) if a["ing_os"] else "–", "{:,.0f}".format(a["ing_ch"]) if a["ing_ch"] else "–",
                   "%.1f×" % (a["ing_ch"] / a["ing_os"]) if a["ing_os"] and a["ing_ch"] else "–", e(le),
                   f1(a["sto_os"], 1, 1e9), f1(a["sto_ch"], 1, 1e9),
-                  "%.2f×" % (a["sto_os"] / a["sto_ch"]) if a["sto_os"] and a["sto_ch"] else "–", f1(a["sto_pq"], 1, 1e9),
+                  ("%.2f×" % (a["sto_os"] / a["sto_ch"]) + (" (pending)" if a["sto_pending"] else ""))
+                  if a["sto_os"] and a["sto_ch"] else "–", f1(a["sto_pq"], 1, 1e9),
                   "%.0f" % (a["sto_os"] / a["rows"]) if a["sto_os"] and a["rows"] else "–",
                   c1.get("match", 0), c1.get("approx", 0), c1.get("mismatch", 0), (" (%s)" % ", ".join(mm)) if mm else "",
                   e(sf), g.get("done", 0), sum(g.values())))
@@ -984,9 +994,9 @@ class Page:
                 ns.append("%s: %s" % (e(self.name(a)), "; ".join("%s (%s)" % (q, e(str(a["reasons"].get(q) or "")[:200]))
                                                                  for q in qs)))
         w('<p class="small">Rows: every row loaded (W1 counts logs plus spans). Load rates are each system\'s mean over the '
-          'whole load. Disk is the stored size after the load settled. Answer checks compare every query\'s answer on '
+          'whole load. Disk is the stored size %s. Answer checks compare every query\'s answer on '
           'both systems; ≈ is an approximate function inside its tolerance.%s</p>' % (
-              (" Not scored because of the answer check: " + "; ".join(ns) + ".") if ns else ""))
+              settled_text(self.R), (" Not scored because of the answer check: " + "; ".join(ns) + ".") if ns else ""))
 
     def setup(self):
         w = self.w
@@ -1155,6 +1165,39 @@ def rawblock(name, r, key, q, side):
                                                                      e(str(r.get("sha256"))), key, q, side, e(pv)))
 
 
+def unsettled_targets(doc: dict) -> list:
+    """D-387: ["OS-OPT logs", ...] of the TC-STO-01 readings of round 1 that had not settled when read."""
+    sto1 = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
+    out = []
+    for k, r in sorted((sto1.get("read") or {}).items()):
+        for t, v in sorted((r.get("targets") or {}).items()):
+            if (v or {}).get("settled") is False:
+                out.append("%s %s" % ("OS-OPT" if k == "os" else "CH", t))
+    return out
+
+
+def storage_pending(doc: dict) -> list:
+    """D-392, D-398: why a run's round-1 storage is not yet a comparable figure: the targets that had not settled
+    and, when the storage reading recorded any error (a failed unit: rows against the manifest, an unreadable size,
+    ...), "storage unit failed: <first error>"; [] when it is one."""
+    sto1 = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
+    out = ["%s not settled" % t for t in unsettled_targets(doc)]
+    other = [x for x in (sto1.get("errors") or []) if "not settled" not in x and "merging again" not in x
+             and "a merge was running" not in x]
+    if other:
+        out.append("storage unit failed: %s" % other[0][:200])
+    return out
+
+
+def settled_text(R: list) -> str:
+    """D-387: "after the load settled", or which runs' readings had not settled."""
+    bad = ["%s (%s)" % (a["label"] if "label" in a else a["run"], ", ".join(u)) for a in R
+           for u in [unsettled_targets(a["doc"])] if u]
+    if not bad:
+        return "after the load settled"
+    return "after the load settled, except in %s, read before the merges ended" % "; ".join(bad)
+
+
 def setup_of(a) -> dict:
     """The setup lines of a run, from its hardware and versions records."""
     d = a["doc"]
@@ -1179,6 +1222,25 @@ def setup_of(a) -> dict:
         lines.append(("ClickHouse", "%s, %d × %s, %s GB per node (%s IOPS, %s MB/s).%s" % (
             (v.get("ch_versions") or ["?"])[0], len(ch["hosts"]), "/".join(map(str, it)), dd.get("gb"), dd.get("iops"),
             dd.get("throughput"), (" List price $%.2f/h." % cost["ch"]) if cost.get("ch") else "")))
+    # D-387: what the two systems index and compress differently, and the slice count, as the runs recorded them
+    lay = ((sysd.get("os_logs_layout") or {}).get(a["run"]) or next(iter((sysd.get("os_logs_layout") or {}).values()),
+                                                                      {}) or {})
+    if lay.get("label") or lay.get("layout"):
+        from .. import oslayout, osspans
+        diffs = [oslayout.NP_FAIRNESS] if lay.get("layout") == "ch-exact-np" else []
+        diffs += [osspans.NP_FAIRNESS] if lay.get("spans_layout") == "improved-np" else []
+        lines.append(("OpenSearch layout", "%s.%s" % (lay.get("label") or "logs: %s" % lay.get("layout"),
+                                                      (" " + " ".join(diffs)) if diffs else "")))
+    sto1 = ((((d.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
+    from .storage import compression_line
+    comp = compression_line(sto1) if sto1 else ""
+    if comp:
+        lines.append(("Compression", comp.replace("Compression as read with the sizes: ", "As read with the sizes: ")))
+    csr = (sysd.get("os_cluster_settings") or {}).get(a["run"])
+    if csr:
+        from .clustersettings import cell
+        lines.append(("OpenSearch slices", "search.concurrent.max_slice_count %s." % cell(csr, "search.concurrent."
+                                                                                            "max_slice_count")))
     cl = hw.get("clients") or []
     if cl:
         lines.append(("Clients and place", "%d × %s per stack, %s (%s)." % (
