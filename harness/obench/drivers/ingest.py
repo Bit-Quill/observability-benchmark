@@ -156,6 +156,11 @@ def settle_reader(env: dict, system: str):
                 code, j = o.json("GET", "/%s/_stats/merge,segments" % _os_index(env, t), timeout_s=60)
                 if code != 200:
                     raise RuntimeError("index stats HTTP %s" % code)
+                sh = (j or {}).get("_shards") or {}
+                if sh.get("failed") or (sh.get("total") is not None and sh.get("successful") != sh.get("total")):
+                    # D-397: counters of some shards only are no reading of the index
+                    raise RuntimeError("index stats from %s of %s shards (%s failed)" % (
+                        sh.get("successful"), sh.get("total"), sh.get("failed")))
                 tot = ((j.get("_all") or {}).get("total") or {})
                 cur, cnt = (tot.get("merges") or {}).get("current"), (tot.get("segments") or {}).get("count")
                 if cur is None or cnt is None:          # D-391: a reading without the counters is not a quiet one

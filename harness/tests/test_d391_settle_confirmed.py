@@ -73,3 +73,19 @@ def test_a_merge_at_the_size_reading_makes_the_target_unsettled(monkeypatch):
     r = ingest.run_storage(Ctx("os"))
     assert r["status"] == "fail" and r["targets"]["logs"]["settled"] is False
     assert "a merge was running at the size reading (2)" in r["errors"][0]
+
+
+def test_d397_stats_from_some_shards_only_are_not_a_reading(monkeypatch):
+    from obench.backends import ppl
+
+    class H:
+        def json(self, m, p, b=None, **k):
+            return 200, {"_shards": {"total": 6, "successful": 3, "failed": 3},
+                         "_all": {"total": {"merges": {"current": 0}, "segments": {"count": 12}}}}
+    monkeypatch.setattr(ppl, "os_http", lambda env: H())
+    monkeypatch.setattr(ingest, "_os_index", lambda env, t: "ix")
+    with pytest.raises(RuntimeError, match="index stats from 3 of 6 shards .3 failed"):
+        ingest.settle_reader({}, "os")(["logs"])
+    out = ingest.wait_settled(ingest.settle_reader({}, "os"), ["logs"], clock=Clock(), sleep=lambda s: None,
+                              poll_s=1, max_s=5)
+    assert out["logs"]["settled"] is False and out["logs"]["settle_note"].startswith("not measured")
