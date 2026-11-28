@@ -716,7 +716,7 @@ def run_storage(ctx) -> dict:
     ds = dataset(ctx.env, p.get("tier") or ctx.plan.tier)
     ctx.env["_dataset_manifest"] = ds["manifest"]
     settle = storage_settle(ctx.env, ctx.system, targets, p)
-    errors = []
+    errors, unsettled = [], []
     try:
         rec = backends.storage(ctx.env, ctx.system, list(targets))
     except Exception as e:  # noqa: BLE001  an unreadable size fails the unit, with its reason
@@ -743,8 +743,9 @@ def run_storage(ctx) -> dict:
         if s.get("bytes") is None:
             errors.append("%s: size not readable" % t)
         if s.get("settled") is False:          # D-384: a reported size is a settled one
-            errors.append("%s: %s; measure again once the merges end (obench campaign rerun)" % (
+            unsettled.append("%s: %s; measure again once the merges end (obench campaign rerun)" % (
                 t, s.get("settle_note") or "not settled"))
+            errors.append(unsettled[-1])
         errors += ["%s: %s" % (t, e) for e in s.get("errors") or []]
         out[t] = s
     chk = sizes.checks("os" if ctx.system == "os" else "ch", {"targets": out, "domain": rec.get("domain")}, dsz,
@@ -759,4 +760,6 @@ def run_storage(ctx) -> dict:
             res[k] = rec[k]
     if errors:
         res["errors"] = list(dict.fromkeys(errors))
+    if unsettled and set(errors) == set(unsettled):
+        res["unsettled_only"] = True           # D-388: the halt rule does not count it (conductor.is_test_result)
     return res
