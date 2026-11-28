@@ -4,7 +4,8 @@ A repeatable, reproducible benchmark of **Amazon OpenSearch Service with the Opt
 ("OS-OPT") against **open-source ClickHouse** ("CH", latest stable GA release from GitHub) on the same hardware,
 for observability personas (SRE/on-call, developer/APM, analyst/capacity), with data we generate ourselves.
 
-**Status: DRAFT.** Nothing in this repository is a benchmark result. The mock report and mock whitepaper under
+**Status: DRAFT.** Measured results pages are under [results/](results/), each with a README that says which
+campaigns and code produced it and how to regenerate it (D-409). The mock report and mock whitepaper under
 `mockups/` use synthetic numbers only.
 
 ## Document map
@@ -21,6 +22,7 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
 | [docs/decisions.md](docs/decisions.md) | Numbered decisions (D-xx) with alternatives and reasons |
 | [docs/third-party.md](docs/third-party.md), [NOTICE](NOTICE) | Third-party software, versions and licences |
+| [results/p1-os39-np2/](results/p1-os39-np2/) | Combined summary of the p1-os39-np2 (W1) and p1-os39-np2-w2 (W2) campaigns, from their raw records |
 | [mockups/report/index.html](mockups/report/index.html) | Mock final report (synthetic numbers, per-query drill-in) |
 | [mockups/whitepaper.md](mockups/whitepaper.md) | Mock whitepaper / blog-style paper (synthetic numbers) |
 
@@ -45,6 +47,7 @@ it. The pilot recorded no performance numbers.
 | `deploy/` | `up.sh`, `account-add.sh`, `down.sh` (one-command environment, `oneclick.py`), `mc-hub.sh`, `mc-up.sh`, `mc-allow.sh`, `mc.sh` (Mission Control) |
 | `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
 | `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
+| `results/` | measured results pages, one folder per campaign set, each with a README (D-409) |
 | `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
 | `skills/`, `AGENTS.md` | skills for coding agents (deploy, operate, results, develop) and the agent guide |
 | `tools/` | `check_all.sh` (every check), `run_status.py` (one-line status of a campaign or of a run's units), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py`, `tpproof.sh` |
