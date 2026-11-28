@@ -82,6 +82,7 @@ def test_the_w2_spec():
         assert cli.load_plan(str(ROOT / j.plan))[0].workload == "w2"
         assert not j.teardown and not j.needs
         assert j.run_needs == ([] if tier == "XS" else ["p1-np1-w2-xs"])      # XS checks D-376 first
+        assert j.params.get("run_signal") == (None if tier == "XS" else "np1-w2-go")   # released after review
     xs = next(j for j in s.jobs if j.id == "p1-np1-w2-xs")
     assert d["estimate_h"] == xs.estimate_h + max(j.estimate_h for j in s.jobs if j.run_needs)
     txt = W2.read_text()
