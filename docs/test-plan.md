@@ -113,7 +113,8 @@ index block caches of both systems stay on. The report lists both systems' cache
 Cluster settings. The benchmark sets no OS-OPT cluster setting; G-14 records the tracked settings with their source
 before every OS-OPT unit. Every run expects `search.concurrent.max_slice_count` equal to the data nodes' processor
 count (16 on `or2.4xlarge.search`) and halts before its first unit otherwise; the domain's owner sets it. The shard
-pre-filter `analytics.query.pre_filter_shard_size` is the domain's own value, read before every OS-OPT unit.
+pre-filter `analytics.query.pre_filter_shard_size` is the domain's own value, read before the run and before every timed
+OS-OPT unit.
 
 Schema differences. The OS-OPT indexes have one typed field per attribute key, where ClickHouse reads `Map` columns.
 Files arrive in time order on both systems, so time filters can prune on both. The verbatim AWS OpenTelemetry index
