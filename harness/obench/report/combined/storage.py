@@ -129,7 +129,7 @@ def extra_block(C) -> str:
             '<th scope=col class=num>OS / CH, live segments only</th></tr></thead><tbody>%s</tbody></table></div>'
             '<p class=cap>ClickHouse is the same in both ratios: <code>bytes_on_disk</code> of its active parts. "Both '
             'tables" counts the live segments of every table of the run.</p>') % rows
-    if C.live:
+    if C.live and any((C.live.get("%s|%s" % (a[0]["wl"], a[0]["label"])) or {}).get("os_shards") for a in aff):
         lines = []
         for j, tt, s, g, x in aff:
             L = C.live.get("%s|%s" % (j["wl"], j["label"])) or {}
