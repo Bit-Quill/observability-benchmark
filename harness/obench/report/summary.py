@@ -291,7 +291,7 @@ def run_model(x: dict) -> dict:
                 ing_os=(ing.get("os") or {}).get("mean_rows_per_s"), ing_ch=(ing.get("ch") or {}).get("mean_rows_per_s"),
                 sto_os=(sto.get("os_disk") or {}).get("total"), sto_ch=(sto.get("ch_disk") or {}).get("total"),
                 sto_pq=(sto.get("parquet") or {}).get("total"), aa=aa, thr=thr,
-                sto_pending=unsettled_targets(d),          # D-392: readings not settled: kept, left out of the range
+                sto_pending=storage_pending(d),            # D-392, D-398: kept, left out of the range
                 val1=(pt.get("TC-VAL-01") or {}).get("1") or {}, gates=((d.get("tests") or {}).get("gates") or {})
                 .get("counts") or {}, cats=(d.get("merged") or {}).get("categories") or {},
                 sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat,
@@ -981,7 +981,7 @@ class Page:
                   "{:,.0f}".format(a["ing_os"]) if a["ing_os"] else "–", "{:,.0f}".format(a["ing_ch"]) if a["ing_ch"] else "–",
                   "%.1f×" % (a["ing_ch"] / a["ing_os"]) if a["ing_os"] and a["ing_ch"] else "–", e(le),
                   f1(a["sto_os"], 1, 1e9), f1(a["sto_ch"], 1, 1e9),
-                  ("%.2f×" % (a["sto_os"] / a["sto_ch"]) + (" (pending: not settled)" if a["sto_pending"] else ""))
+                  ("%.2f×" % (a["sto_os"] / a["sto_ch"]) + (" (pending)" if a["sto_pending"] else ""))
                   if a["sto_os"] and a["sto_ch"] else "–", f1(a["sto_pq"], 1, 1e9),
                   "%.0f" % (a["sto_os"] / a["rows"]) if a["sto_os"] and a["rows"] else "–",
                   c1.get("match", 0), c1.get("approx", 0), c1.get("mismatch", 0), (" (%s)" % ", ".join(mm)) if mm else "",
@@ -1173,6 +1173,19 @@ def unsettled_targets(doc: dict) -> list:
         for t, v in sorted((r.get("targets") or {}).items()):
             if (v or {}).get("settled") is False:
                 out.append("%s %s" % ("OS-OPT" if k == "os" else "CH", t))
+    return out
+
+
+def storage_pending(doc: dict) -> list:
+    """D-392, D-398: why a run's round-1 storage is not yet a comparable figure: the targets that had not settled
+    and, when the storage reading recorded any error (a failed unit: rows against the manifest, an unreadable size,
+    ...), "storage unit failed: <first error>"; [] when it is one."""
+    sto1 = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
+    out = ["%s not settled" % t for t in unsettled_targets(doc)]
+    other = [x for x in (sto1.get("errors") or []) if "not settled" not in x and "merging again" not in x
+             and "a merge was running" not in x]
+    if other:
+        out.append("storage unit failed: %s" % other[0][:200])
     return out
 
 

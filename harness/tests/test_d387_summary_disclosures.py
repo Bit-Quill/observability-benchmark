@@ -62,6 +62,18 @@ def test_d392_an_unsettled_run_is_left_out_of_the_storage_range_and_marked_pendi
     b, _ = _with_setup(make_report(tmp_path / "b", "camp", "M-B", "M", "W1", "runb", 3.0, 2), unsettled=True)
     page, man = summary.build([str(a), str(b)])
     assert "Storage pending a settled measurement (left out of this range)" in page
-    assert "(pending: not settled)" in page
+    assert "(pending)" in page and "OS-OPT logs not settled" in page
     from obench.report import summarycheck
     assert summarycheck.check(page, [str(a), str(b)])["diffs"] == []     # the independent check agrees
+
+
+def test_d398_a_failed_storage_reading_is_pending_too(tmp_path):
+    from obench.report import summarycheck
+    a, _ = _with_setup(make_report(tmp_path / "a", "camp", "M-A", "M", "W1", "runa", 1.0, 1))
+    b, doc = _with_setup(make_report(tmp_path / "b", "camp", "M-B", "M", "W1", "runb", 3.0, 2))
+    doc["tests"]["per_test"]["TC-STO-01"]["summary"]["1"]["errors"] = ["OS-OPT: w2: rows 9, manifest 10"]
+    (b / "campaign-report.json").write_text(json.dumps(doc))
+    assert summary.storage_pending(doc) == ["storage unit failed: OS-OPT: w2: rows 9, manifest 10"]
+    page, _ = summary.build([str(a), str(b)])
+    assert "storage unit failed: OS-OPT: w2: rows 9, manifest 10" in page and "(pending)" in page
+    assert summarycheck.check(page, [str(a), str(b)])["diffs"] == []
