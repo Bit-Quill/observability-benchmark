@@ -157,7 +157,10 @@ def settle_reader(env: dict, system: str):
                 if code != 200:
                     raise RuntimeError("index stats HTTP %s" % code)
                 tot = ((j.get("_all") or {}).get("total") or {})
-                out[t] = (int((tot.get("merges") or {}).get("current", 0)), int((tot.get("segments") or {}).get("count", 0)))
+                cur, cnt = (tot.get("merges") or {}).get("current"), (tot.get("segments") or {}).get("count")
+                if cur is None or cnt is None:          # D-391: a reading without the counters is not a quiet one
+                    raise RuntimeError("index stats without merges.current or segments.count")
+                out[t] = (int(cur), int(cnt))
             return out
         return read
     from ..backends.chhttp import ChHttp
@@ -698,7 +701,30 @@ def wait_settled(read, targets: list, *, clock=time.time, sleep=time.sleep, poll
     """TC-STO-01: poll the settle reading (watch_settled's) from now until every target is settled or max_s.
     -> {target: {"settled": bool, "settle_wait_s": s, ["settle_note": "not settled after N s"]}}."""
     t0 = clock()
-    got = watch_settled(read, targets, {t: t0 for t in targets}, clock=clock, sleep=sleep, poll_s=poll_s, max_s=max_s)
+    resumed = {}
+    while True:
+        left = max(0.0, max_s - (clock() - t0))
+        got = watch_settled(read, targets, {t: t0 for t in targets}, clock=clock, sleep=sleep, poll_s=poll_s,
+                            max_s=left)
+        if not all((got.get(t) or {}).get("settled") for t in targets):
+            break
+        # D-391: one more reading of every target at once: each one still quiet with the count it settled at, else
+        # a target that went quiet early merged again, and the wait starts over (within max_s)
+        try:
+            now = read(list(targets))
+        except Exception as e:  # noqa: BLE001
+            got = {t: {"settled": False, "note": "not measured: %s: %s" % (type(e).__name__, str(e)[:200])}
+                   for t in targets}
+            break
+        resumed = {t: now.get(t) for t in targets
+                   if (now.get(t) or (None, None))[0] != 0 or (now.get(t) or (None, None))[1] != got[t].get("segments")}
+        if not resumed:
+            break
+        if clock() - t0 >= max_s:
+            for t in resumed:
+                got[t] = {"settled": False, "note": "merging again after it was quiet"}
+            break
+        sleep(poll_s)
     w = round(max(0.0, clock() - t0), 3)          # the delay before the storage read (the same for every target)
     out = {}
     for t in targets:
@@ -707,7 +733,8 @@ def wait_settled(read, targets: list, *, clock=time.time, sleep=time.sleep, poll
             out[t] = {"settled": True, "settle_wait_s": w}
         else:
             out[t] = {"settled": False, "settle_wait_s": w,
-                      "settle_note": v.get("note") if str(v.get("note") or "").startswith("not measured")
+                      "settle_note": v.get("note") if str(v.get("note") or "").startswith(("not measured",
+                                                                                            "merging again"))
                       else "not settled after %.0f s" % w}
     return out
 
@@ -763,6 +790,9 @@ def run_storage(ctx) -> dict:
             s["secondary_share_of_disk"] = sizes.ratio(s.get("secondary_indices_compressed_bytes"), s.get("bytes"))
         if s.get("bytes") is None:
             errors.append("%s: size not readable" % t)
+        running = (s.get("stats") or {}).get("merges_current")
+        if ctx.system == "os" and s.get("settled") and running:       # D-391: the size reading itself saw a merge
+            s.update(settled=False, settle_note="a merge was running at the size reading (%s)" % running)
         if s.get("settled") is False:          # D-384: a reported size is a settled one
             unsettled.append("%s: %s; measure again once the merges end (obench campaign rerun)" % (
                 t, s.get("settle_note") or "not settled"))
