@@ -263,8 +263,9 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # entry it links (before it: 30bd20e8a977... and 942061443f15..., D-346)
 # D-404 the two no-pipeline schema files (their hashes, verbatim text and descriptions) and the D-404 entry with the
 # entries it links (before it: e678f32f2be3... and 66f8902eeec3..., D-375 and D-377)
-PRE_D179 = {"clean": "df89ea253182c91e425c46f629f8849092902e49bdf9055430a248b61362616e",   # D-404
-            "invalid-without-records": "4bf63bdcfdc19be9acb0f383b772408a505313f5fe4f88fe9f6c6358dc31c2f1"}
+# the method documents' rewrite: the test-plan and test-purpose texts in the panels and explainer entries
+PRE_D179 = {"clean": "d13fc506b8a31729d30b83a02eed26471a151826323dcb78dfad72fdf3a1848d",
+            "invalid-without-records": "4416476001a8d0fbd809c10827875c85cd46f70e4274a43eb85f300b94128635"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
@@ -289,7 +290,8 @@ def test_a_campaign_without_failed_merges_differs_from_before_only_in_the_g21_de
         with gzip.open(REF / case / (f + ".gz"), "rt", encoding="utf-8") as fh:
             assert text == fh.read(), f                     # the references, rebuilt with the D-179 descriptions
     assert hashlib.sha256(IDCUT.sub("", CUT.sub("", got["index.html"])).encode()).hexdigest() == PRE_D179[case]
-    assert len(CUT.findall(got["index.html"])) == 8
+    # G-07 and G-21; the simplified gate texts cite none of the decisions whose entries CUT also removes
+    assert len(CUT.findall(got["index.html"])) == 2
     assert json.loads(got["campaign-report.json"])["tests"].get("merge_failures") is None
     assert P.ingest_merges({"headline": "x"}, {"merge_failures": None}) == {"headline": "x"}
 
