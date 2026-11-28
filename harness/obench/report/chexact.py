@@ -66,8 +66,9 @@ SINGLE_ROWS = {
 }
 
 
-# D-375: on ch-exact-np the six attribute arrays are mapped but no pipeline fills them, the service name attribute is
-# indexed and the session id is not (schemas/opensearch/chexact/obench-logs-chexact-np-index.json)
+# D-375: on ch-exact-np the six attribute arrays are mapped but no pipeline fills them and the session id is not
+# indexed; D-404: the service name attribute is not indexed either
+# (schemas/opensearch/chexact/obench-logs-chexact-np-index.json)
 NP_ATTR = "keyword, multi_value, indexed, but empty: the layout runs no ingest pipeline (D-375)"
 NP_DIFFERS = "differs: ClickHouse keeps this index; OpenSearch stores and indexes nothing here"
 NP_ROWS = {
@@ -75,10 +76,7 @@ NP_ROWS = {
                                     "materialized column", "attributes.session.id", "keyword, index: false",
                                     "differs: ClickHouse keeps this index; no query reads it"),
 }
-NP_SERVICE_ROW = ("ResourceAttributes['service.name']", "no index (the same value is ServiceName, ORDER BY key 2)",
-                  "resource.attributes.service.name", "keyword, indexed",
-                  "differs: indexed on OpenSearch only; the OpenSearch texts filter this field where ClickHouse "
-                  "filters ServiceName")
+# D-404: no service name row: the field is index: false as on ch-exact, and the ch-exact table says the same
 
 
 def rows(layout: str = "daily") -> tuple:
@@ -89,8 +87,6 @@ def rows(layout: str = "daily") -> tuple:
         out = tuple((a, b, c, NP_ATTR, NP_DIFFERS) if c.endswith(("_attr_keys", "_attr_items")) else (a, b, c, d, e)
                     for a, b, c, d, e in out)
         out = tuple(NP_ROWS.get(r[0], r) for r in out)
-        i = [r[0] for r in out].index("ServiceName") + 1
-        out = out[:i] + (NP_SERVICE_ROW,) + out[i:]
     return out
 
 
@@ -146,8 +142,9 @@ SPANS_ROWS = (
 )
 
 
-# D-377: on improved-np the four attribute arrays are mapped but no pipeline fills them, http.route is indexed, and
-# span_name.text and the rum.sessionId index are gone (schemas/opensearch/improved/obench-spans-improved-np-index.json)
+# D-377: on improved-np the four attribute arrays are mapped but no pipeline fills them, and span_name.text and the
+# rum.sessionId index are gone; D-404: http.route is index: false
+# (schemas/opensearch/improved/obench-spans-improved-np-index.json)
 SPANS_NP_ATTR = "keyword, multi_value, indexed, but empty: the layout runs no ingest pipeline (D-377)"
 SPANS_NP_ROWS = {
     "SpanName": ("SpanName", "ORDER BY key 2; idx_lower_span_name: text(tokenizer = 'splitByNonAlpha') on lower(SpanName)",
@@ -158,10 +155,7 @@ SPANS_NP_ROWS = {
         "resource_attributes.rum.sessionId", "keyword, index: false",
         "differs: ClickHouse keeps this index; no query reads it"),
 }
-SPANS_NP_ROUTE = ("SpanAttributes['http.route']", "no index of its own; the ClickStack texts filter "
-                  "has(SpanAttributeItems, 'http.route=...') through idx_span_attr_items",
-                  "span_attributes.http.route", "keyword, indexed",
-                  "differs: ClickHouse reaches the route through its items index, OpenSearch indexes this one key")
+# D-404: no http.route row: it is index: false as the Improved template maps every other key (the "other keys" row)
 
 
 def spans_rows(layout: str = "improved") -> tuple:
@@ -169,9 +163,7 @@ def spans_rows(layout: str = "improved") -> tuple:
         return SPANS_ROWS
     out = tuple((a, b, c, SPANS_NP_ATTR, NP_DIFFERS) if c.endswith(("_attr_keys", "_attr_items")) else (a, b, c, d, e)
                 for a, b, c, d, e in SPANS_ROWS)
-    out = tuple(SPANS_NP_ROWS.get(r[0], r) for r in out)
-    i = [r[0] for r in out].index("ResourceAttributes[k], SpanAttributes[k] (other keys)")
-    return out[:i] + (SPANS_NP_ROUTE,) + out[i:]
+    return tuple(SPANS_NP_ROWS.get(r[0], r) for r in out)
 
 
 def spans_html(concise: bool = False, layout: str = "improved") -> str:

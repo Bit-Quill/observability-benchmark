@@ -24,8 +24,9 @@ def _leaf(mappings, path):
 
 
 CASES = [
-    ("logs ch-exact-np", lambda: oslayout.chexact_body("obench-logs-r1", "ch-exact-np"), "resource.attributes.service.name", "index"),
-    ("spans improved-np", lambda: osspans.body("obench-spans-i1", "improved-np"), "span_attributes.http.route", "index"),
+    # D-404: service.name and http.route are index: false in the np files, so the cases use trace ids
+    ("logs ch-exact-np", lambda: oslayout.chexact_body("obench-logs-r1", "ch-exact-np"), "traceId", "index"),
+    ("spans improved-np", lambda: osspans.body("obench-spans-i1", "improved-np"), "trace_id", "index"),
     ("w2", w2schema.os_body, "client_ip", "doc_values"),
     ("w2", w2schema.os_body, "pod_ip", "doc_values"),
 ]
