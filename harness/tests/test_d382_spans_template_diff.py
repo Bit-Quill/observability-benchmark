@@ -69,3 +69,24 @@ def test_d394_a_template_field_with_another_parameter_still_differs():
     td = template_diff("obench-spans-i1", live, str(REPO), "typed", None, None,
                        {"layout": "improved-np", "name": "obench-spans-i1"})
     assert "span_attributes.browser.language" in td["mapping_diff"]
+
+
+def test_d399_a_live_mapping_that_leaves_a_true_default_out_matches():
+    from obench import oslayout
+    b = oslayout.chexact_body("obench-logs-r1", "ch-exact-np")
+    m = copy.deepcopy(b["mappings"])
+
+    def strip(props):
+        for v in props.values():
+            if isinstance(v, dict):
+                if v.get("index") is True:
+                    v.pop("index")
+                strip(v.get("properties") or {})
+    strip(m["properties"])
+    td = template_diff("obench-logs-r1", {"settings": copy.deepcopy(b["settings"]), "mapping": m}, str(REPO), "typed",
+                       None, {"layout": "ch-exact-np", "name": "obench-logs-r1"})
+    assert td["mapping_diff"] == {}
+    m["properties"]["severity"]["properties"]["text"]["index"] = False          # a real change still shows
+    td = template_diff("obench-logs-r1", {"settings": copy.deepcopy(b["settings"]), "mapping": m}, str(REPO), "typed",
+                       None, {"layout": "ch-exact-np", "name": "obench-logs-r1"})
+    assert "severity.text.index" in td["mapping_diff"]

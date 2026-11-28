@@ -743,6 +743,8 @@ def _diff_rest(d, live, layout, name, changed, added, other) -> dict:
         for p, v in a.items():
             if p == "type" and v == "object" and b.get(p) is None:
                 continue                         # D-394: a live object node leaves its type implicit
+            if p in ("index", "doc_values") and str(v).lower() == "true" and b.get(p) is None:
+                continue                         # D-399: the live mapping leaves a true default out, as G-22 reads it
             if not _same(v, b.get(p)):
                 mdiff["%s.%s" % (f, p)] = (v, b.get(p))
         madd += ["%s.%s=%s" % (f, p, json.dumps(v)) for p, v in b.items() if p not in a]
