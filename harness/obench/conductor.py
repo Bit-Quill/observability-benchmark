@@ -549,16 +549,21 @@ class Conductor:
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
                          and knee_search_failed(result))
+        # D-388: a storage reading that failed only because a target had not settled is measured again later
+        unsettled = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
+                         and step.test.type == "storage" and result.get("unsettled_only"))
         stop = load_stop_of(ad) if step.test.type == "ingest" and status in ("failed", "invalid") else None
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
                                 **({"saturation_failed": True} if sat_fail else {}),
                                 **({"knee_failed": True} if knee_fail else {}),
+                                **({"storage_unsettled": True} if unsettled else {}),
                                 **({"load_stop": stop} if stop else {}))
         with self.lock:
             self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail, **({"load_stop": stop} if stop else {})}
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail, "storage_unsettled": unsettled,
+                **({"load_stop": stop} if stop else {})}
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
@@ -865,10 +870,11 @@ def knee_search_failed(result: dict) -> bool:
 
 def is_test_result(att: dict) -> bool:
     """A failed or invalid unit (a unit result or an attempt record) that is a result of the test, not a fault of the
-    run: a D-77 failure (the system was not saturated) or a D-79 knee search without a knee, with no blocking gate
-    failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
+    run: a D-77 failure (the system was not saturated), a D-79 knee search without a knee or, D-388, a storage reading
+    taken before a target settled (measured again with `obench campaign rerun`), with no blocking gate failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
     failed D-77, so the halt rule counts it."""
-    return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+    return bool((att.get("saturation_failed") or att.get("knee_failed") or att.get("storage_unsettled"))
+                and not att.get("gates_failed"))
 
 
 def recount(run, st: dict) -> None:
@@ -901,7 +907,7 @@ def unit_result_of(att: dict, unit: str) -> dict:
     return {"unit": unit, "status": att.get("status"), "gates_failed": att.get("gates_failed") or [],
             "result_status": att.get("result_status"), "error": att.get("error"),
             "saturation_failed": bool(att.get("saturation_failed")), "knee_failed": bool(att.get("knee_failed")),
-            "attempt": att.get("attempt")}
+            "storage_unsettled": bool(att.get("storage_unsettled")), "attempt": att.get("attempt")}
 
 
 def _ended_in_events(run) -> dict:

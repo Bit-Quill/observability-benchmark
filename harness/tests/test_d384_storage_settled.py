@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-384: TC-STO-01 fails when a target had not settled when its sizes were read; the sizes are kept."""
+"""D-384: TC-STO-01 fails when a target had not settled when its sizes were read; the sizes are kept. D-388: such a
+failure alone does not count toward the halt rule."""
 from obench.drivers import ingest
 
 
@@ -37,3 +38,23 @@ def test_a_settled_target_passes(monkeypatch):
 
 def test_no_settle_reading_is_not_a_failure(monkeypatch):
     assert _run(monkeypatch, {})["status"] == "ok"            # the fake backend waits for nothing
+
+
+def test_d388_an_unsettled_only_failure_is_flagged_and_not_counted_by_the_halt_rule(monkeypatch):
+    from obench import conductor
+    r = _run(monkeypatch, {"logs": {"settled": False, "settle_note": "not settled after 600 s"}})
+    assert r["unsettled_only"] is True
+    assert conductor.is_test_result({"status": "invalid", "storage_unsettled": True, "gates_failed": []})
+    assert not conductor.is_test_result({"status": "invalid", "storage_unsettled": True, "gates_failed": ["G-04"]})
+    assert not conductor.is_test_result({"status": "invalid", "result_status": "fail"})
+
+
+def test_d388_another_error_beside_unsettled_still_counts(monkeypatch):
+    from obench import backends
+    r = _run(monkeypatch, {"logs": {"settled": False, "settle_note": "not settled after 600 s"}})
+    assert r["unsettled_only"] is True
+    monkeypatch.setattr(backends, "storage", lambda env, system, targets: {
+        "targets": {"logs": {"bytes": None, "rows": 10}}, "read_at": "t"})
+    from obench.drivers import ingest
+    r2 = ingest.run_storage(Ctx("os"))
+    assert r2["status"] == "fail" and "unsettled_only" not in r2
