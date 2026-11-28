@@ -105,6 +105,15 @@ def test_an_input_change_rebuilds_and_only_that_campaign(tmp_path, s3, calls):
     assert calls[0] == ["c2"] and "skipped" in r["campaigns"]["c1"]
 
 
+def written(p, text, seconds=7200):
+    """Write file `p` with a modification time `seconds` ago: settled from its first publish on (SETTLE_S), so a
+    later cycle rebuilds only what changed after it."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    t = time.time() - seconds
+    os.utime(p, (t, t))
+
+
 def test_a_new_file_in_the_reports_or_a_summary_rebuilds(tmp_path, s3, calls):
     b, h = two_campaigns(tmp_path)
     for x in h.values():
@@ -112,29 +121,55 @@ def test_a_new_file_in_the_reports_or_a_summary_rebuilds(tmp_path, s3, calls):
     mp = P.MultiPublisher(str(b), "hubb", str(tmp_path / "out"), deployment="d1")
     mp.cycle()
     calls[0].clear()
-    d = h["c1"] / "www" / "reports" / "c1-merged"
-    d.mkdir(parents=True)
-    (d / "index.html").write_text("<html></html>")
+    written(h["c1"] / "www" / "reports" / "c1-merged" / "index.html", "<html></html>")
     mp.cycle()
     assert calls[0] == ["c1"]
     calls[0].clear()
-    s = tmp_path / "root" / "www" / "summaries" / "both"
-    s.mkdir(parents=True)
-    (s / "summary.json").write_text("{}")
+    written(tmp_path / "root" / "www" / "summaries" / "both" / "summary.json", "{}")
     mp.cycle()
     assert sorted(calls[0]) == ["c1", "c2"]          # a multi-campaign summary can list either campaign
     calls[0].clear()
-    r = tmp_path / "root" / "stacks" / "r1"
-    r.mkdir(parents=True)
-    (r / "env.json").write_text("{}")                # a leased stack's files in the controller home
+    written(tmp_path / "root" / "stacks" / "r1" / "env.json", "{}")   # a leased stack's files in the controller home
     mp.cycle()
     assert sorted(calls[0]) == ["c1", "c2"]
     calls[0].clear()
-    ov = tmp_path / "root" / "overlays" / "recovery"
-    ov.mkdir(parents=True)
-    (ov / "c2.json").write_text("{}")                # a recovery record of c2 only
+    written(tmp_path / "root" / "overlays" / "recovery" / "c2.json", "{}")   # a recovery record of c2 only
     mp.cycle()
     assert calls[0] == ["c2"]
+    calls[0].clear()
+    mp.cycle()
+    assert calls[0] == []                            # every file settled: nothing rebuilt
+
+
+def test_the_builder_key_is_on_every_index_row_of_a_first_cycle(tmp_path, s3, calls, monkeypatch):
+    # D-405 with D-407: a first cycle writes the index after each campaign, and every one of those rows names the
+    # combined-summary builder while its heartbeat is fresh
+    b, h = two_campaigns(tmp_path)
+    age(h["c1"], 7200)
+    monkeypatch.setattr(P.MultiPublisher, "publish_builder", lambda self, rows, ids: "d1--build")
+    mp = P.MultiPublisher(str(b), "hubb", str(tmp_path / "out"), deployment="d1")
+    seen = []
+    put = mp.index.put
+    mp.index.put = lambda name, doc: seen.append([r.get("builder") for r in doc["campaigns"]]) or put(name, doc)
+    mp.cycle()
+    assert seen == [["d1--build"], ["d1--build", "d1--build"]]
+    monkeypatch.setattr(P.MultiPublisher, "publish_builder", lambda self, rows, ids: None)
+    seen.clear()
+    mp.cycle()
+    assert seen == [[None, None]]                    # a stale builder: no row names it
+
+
+def test_a_builder_error_never_stops_the_campaigns(tmp_path, s3, calls, monkeypatch):
+    b, h = two_campaigns(tmp_path)
+
+    def boom(self, rows, ids):
+        raise ValueError("a registered campaign is named d1--build")
+    monkeypatch.setattr(P.MultiPublisher, "publish_builder", boom)
+    mp = P.MultiPublisher(str(b), "hubb", str(tmp_path / "out"), deployment="d1")
+    r = mp.cycle()
+    assert sorted(calls[0]) == ["c1", "c2"] and any(e.startswith("builder ValueError") for e in r["errors"])
+    idx = json.loads(s3.objs["data/index/d1.json"])
+    assert [x["id"] for x in idx["campaigns"]] == ["d1-c1", "d1-c2"] and all("builder" not in x for x in idx["campaigns"])
 
 
 def test_a_publish_with_errors_is_retried(tmp_path, s3, calls):
