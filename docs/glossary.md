@@ -21,7 +21,7 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | Stack | One deployed topology: an OS-OPT domain, 3 ClickHouse hosts, clients A and B. | [design](design.md) |
 | Plan | A file in `plans/`: the tests, parameters, rounds and systems of a run; it can extend another. | [test plan 7](test-plan.md#7-test-cases) |
 | Run | One execution of a plan on one stack (`runs/<id>/`). | [design](design.md) |
-| Conductor | The run state machine on client A: steps, gates, archive. | [design](design.md) section 3 |
+| Conductor | The run state machine on a client: steps, gates, archive. | [design](design.md) section 3 |
 | Round | One fresh load of a tier and the plan's tests on it. | [test plan 10](test-plan.md#10-statistics) |
 | Unit | One test on one system in one round (`r1-TC-SER-01-os`); a rerun adds an attempt. | [design](design.md) |
 | Post-plan | A second run on the same stack and load after the round's plan (`plans/throughput.yaml`). | [test plan 7](test-plan.md#7-test-cases) |
