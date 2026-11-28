@@ -210,3 +210,4 @@ table.sto td[rowspan], table.sto th[rowspan] { vertical-align: top; }
 table.wide th.gh { text-align: center; border-bottom: 1px solid var(--rule); }
 table.wide .g0 { border-left: 1px solid var(--rule); padding-left: 10px; }
 table.wide td.rt { font-weight: 600; }
+.xmark { font-size: 10px; color: var(--ink2); margin-left: 1px; }

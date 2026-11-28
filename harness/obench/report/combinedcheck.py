@@ -25,6 +25,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 import numpy as np
 
+# D-408: an OpenSearch index (or, at the re-read, a primary shard) is named when its store exceeds its live segments
+# by more than this many bytes
+EXTRA_LIMIT = 10 ** 7
 VERDICT = {"lower latency: ch": "ch", "lower latency: os": "os", "no measurable difference": "nd"}
 SFX = {"os": "os", "ch": "cs"}
 
@@ -150,6 +153,10 @@ class Run:
     def prows(self, t):
         return (self.sto["os"].get("dataset") or {})[t]["manifest_rows"]
 
+    def os_seg(self, t):
+        v = self.sto["os"]["targets"][t]
+        return v["pri_store_bytes"], v["segments"]["primary"]["bytes"]
+
     def settings(self):
         c = list(((self.rep.get("systems") or {}).get("os_cluster_settings") or {}).values())[0]
         return {k: (str(v.get("value")), v.get("source")) for k, v in c["timed"]["start"].items()}
@@ -202,6 +209,30 @@ def value(key, R, live, F=None):
                 "counted_bytes": sum(_FILES[k]["bytes"] for k in counted)}[p[1]]
     if key == "live|read_at":
         return _when(live)
+    if key in ("sto|os_extra_min", "sto|shard_extra_min"):
+        return EXTRA_LIMIT
+    if key == "sto|os_extra_other_max":
+        return max(s - g for x in R.values() for t in x.sto["os"]["targets"] for s, g in [x.os_seg(t)]
+                   if s - g <= EXTRA_LIMIT)
+    if p[0] == "live" and p[1] == "os_extra_other_max":
+        out = []
+        for (wl, lb), x in R.items():
+            L = (live or {}).get("%s|%s" % (wl, lb)) or {}
+            for t, shards in (L.get("os_shards") or {}).items():
+                s, g = x.os_seg(t)
+                if s - g > EXTRA_LIMIT:
+                    continue
+                out.append(L["os"][t]["pri_store_bytes"] - sum(z["seg_bytes"] for z in shards))
+        return max(out)
+    if p[0] == "live" and len(p) == 5 and p[3] in ("os_extra", "extra_shards", "uncommitted_shards"):
+        L = live["%s|%s" % (p[1], p[2])]
+        shards = L["os_shards"][p[4]]
+        if p[3] == "os_extra":
+            return L["os"][p[4]]["pri_store_bytes"] - sum(z["seg_bytes"] for z in shards)
+        pick = ([z["shard"] for z in shards if z["store"] - z["seg_bytes"] > EXTRA_LIMIT] if p[3] == "extra_shards"
+                else [z["shard"] for z in shards if z["segments"] and z["uncommitted"] == z["segments"]])
+        pick = [str(z) for z in sorted(pick)]
+        return "none" if not pick else pick[0] if len(pick) == 1 else ", ".join(pick[:-1]) + " and " + pick[-1]
     if p[0] == "live":
         if p[1] in ("chg_worst", "ratio_worst"):
             wc, wr = 0.0, 0.0
@@ -321,6 +352,12 @@ def value(key, R, live, F=None):
         return x.prows(p[3])
     if k == "os_segments":
         return x.sto["os"]["targets"][p[3]]["stats"]["segments_count"]
+    if k == "sto" and p[3] in ("os_live", "os_extra", "ratio_live"):
+        t, ts = p[4], list(x.sto["os"]["targets"])
+        g = sum(x.os_seg(z)[1] for z in ts) if t == "both" else x.os_seg(t)[1]
+        o = x.total("os") if t == "both" else x.tbytes("os", t)
+        c = x.total("ch") if t == "both" else x.tbytes("ch", t)
+        return {"os_live": g, "os_extra": o - g, "ratio_live": g / c}[p[3]]
     if k == "sto":
         m = p[3]
         t = p[4] if len(p) > 4 else None
