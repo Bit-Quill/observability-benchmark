@@ -1,7 +1,7 @@
 # MOCKUP - SYNTHETIC DATA
 
 > **This is a mock whitepaper.** It shows the structure, tone and level of detail of the planned paper. Every result
-> number below is synthetic, taken from the mock report (`mockups/report/index.html`, generator seed 20261106), and
+> number below is synthetic, taken from a mock report (generator seed 20261106, since removed; D-410), and
 > marked `[SYN]`. Nothing here is a measurement or a finding about either product.
 
 # Observability on the same hardware: Amazon OpenSearch Service with the Optimized engine and open-source ClickHouse
