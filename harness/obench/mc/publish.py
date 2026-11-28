@@ -2387,6 +2387,50 @@ class Publisher:
                                    "round_start_kind": "actual" if start_t == started else "estimate"}
 
     # ---------------------------------------------------------------- H-30 overlay (obench.rederive_d77)
+    INPUT_DIRS = ("state", "www", "stacks")      # D-405: the campaign home's directories its documents are built from
+
+    def input_fingerprint(self) -> tuple:
+        """D-405: (digest, newest) of every local input this campaign's documents are built from. The files are
+        those under the campaign home's state/, www/ and stacks/, the controller's stacks/ (an engine instance reads
+        a leased stack's files there) and multi-campaign summaries (www/summaries), and the campaign's overlay files
+        (recovery, post-plans, G-06 and H-30 verdicts), each by
+        path, size and modification time; `newest` is the latest modification time among them. The digest also
+        covers the registry entry's active flag and poll time, the registered campaign ids (they decide which
+        campaign owns a merged report directory) and the truth check's verdict for the campaign (its problems with
+        digits removed, not the time of the check). A running engine rewrites its status file on every poll, so a
+        live campaign's digest changes every cycle."""
+        h, newest = hashlib.sha256(), 0.0
+        cid = str(self.entry.get("id") or "")
+
+        def add(p):
+            nonlocal newest
+            try:
+                s = os.stat(p)
+            except OSError:
+                h.update(("-%s\0" % p).encode())
+                return
+            h.update(("%s\0%d\0%d\0" % (p, s.st_size, s.st_mtime_ns)).encode())
+            newest = max(newest, s.st_mtime)
+
+        roots = [Path(self.home) / d for d in self.INPUT_DIRS] + [Path(self.root_home) / "www" / "summaries"]
+        if Path(self.root_home) != Path(self.home):
+            roots.append(Path(self.root_home) / "stacks")        # env_of: a leased stack's env.json and records
+        for r in roots:
+            for dp, dns, fns in os.walk(r):
+                dns.sort()
+                for f in sorted(fns):
+                    add(os.path.join(dp, f))
+        ov = Path(self.root_home) / "overlays"
+        for p in (self.recovery_path(), self.secondary_path(), ov / "g06" / ("%s.json" % cid),
+                  ov / "h30" / ("%s.json" % cid)):
+            add(p)
+        t = read_json(self.truth_path) if getattr(self, "truth_path", None) else None
+        verdict = {k: (t or {}).get(k) for k in ("ok", "problems", "pending")} if isinstance(t, dict) else None
+        h.update(re.sub(r"\d+", "#", json.dumps(verdict, sort_keys=True, default=str)).encode())
+        h.update(json.dumps([self.entry.get("active"), self.entry.get("last_poll_at"),
+                             list(self.campaign_ids)], default=str).encode())
+        return h.hexdigest(), newest
+
     def overlay_path(self) -> Path:
         """The offline verdict overlay: overlays/g06/<campaign>.json (G-06 re-derivations, D-85/D-87/D-89, with the
         H-30 records carried over) when it exists, else overlays/h30/<campaign>.json."""
@@ -3392,6 +3436,12 @@ class MultiPublisher:
     function refuses a campaign without it."""
 
     OTHERS_EVERY_S = 600          # how often the other deployments' index files are read (key collisions)
+    # D-405: a campaign whose inputs (Publisher.input_fingerprint) have not changed since its last good publish is not
+    # rebuilt, once that publish began SETTLE_S after the newest input change (time-derived views such as conductor
+    # liveness have settled by then); one such campaign per cycle, the longest unpublished, is rebuilt anyway after
+    # REFRESH_S (figures computed from the current time, e.g. the spend of stacks kept up, move that slowly)
+    SETTLE_S = 1800
+    REFRESH_S = 6 * 3600
 
     def __init__(self, bindings, bucket, out, explain_static=None, deployment=None, final=False):
         if deployment is not None and (not DEPLOYMENT.match(str(deployment)) or deployment == "hub"):
@@ -3405,6 +3455,18 @@ class MultiPublisher:
         self._others = (0.0, {})
         self._closed = set()      # keys whose controls marker this process has removed
         self._placeholder = set()  # hub keys published for the bindings' campaign before the engine registered one
+        self._cycled = False      # D-405: a first cycle writes the index after each campaign it publishes
+
+    def skip_reason(self, p, fp, newest) -> str | None:
+        """D-405: why campaign publisher `p` need not rebuild its documents this cycle, or None when it must: never
+        in a final publish, before its first good publish (no errors, every document uploaded), when its inputs
+        changed since that publish, or when that publish began less than SETTLE_S after the newest input change."""
+        last = getattr(p, "_pub", None)
+        if self.final or fp is None or not last or not last["ok"] or last["fp"] != fp or p._unsent:
+            return None
+        if last["at"] - newest < self.SETTLE_S:
+            return None
+        return "inputs unchanged since %s" % iso(newest)
 
     def key(self, cid) -> str:
         return campaign_key(self.deployment, cid) if self.deployment else cid
@@ -3457,7 +3519,7 @@ class MultiPublisher:
     def cycle(self):
         t0 = time.time()
         reg = read_registry(self.bindings)
-        res, rows, errors = {}, [], []
+        res, errors = {}, []
         try:
             others = self.claimed_elsewhere()
         except Exception as e:  # noqa: BLE001  the other index files are checked again next cycle
@@ -3478,7 +3540,8 @@ class MultiPublisher:
                 self._placeholder.discard(k)
             except Exception as e:  # noqa: BLE001  retried next cycle
                 errors.append("placeholder %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
-        for c in reg["campaigns"]:
+        items = []
+        for i, c in enumerate(reg["campaigns"]):
             try:
                 k = self.key(c["id"])
             except ValueError as e:
@@ -3510,9 +3573,46 @@ class MultiPublisher:
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
             p.campaign_ids = tuple(x["id"] for x in reg["campaigns"])
             try:
-                res[c["id"]] = p.cycle()
-            except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
-                res[c["id"]] = {"errors": ["%s: %s" % (type(e).__name__, str(e)[:200])]}
+                fp = p.input_fingerprint()
+            except Exception as e:  # noqa: BLE001  inputs that cannot be read: the campaign is rebuilt
+                fp = (None, time.time())
+                errors.append("inputs of %s: %s: %s" % (c["id"], type(e).__name__, str(e)[:200]))
+            items.append((i, c, k, p, fp))
+        # D-405: unchanged campaigns are not rebuilt (skip_reason); the longest unpublished of them is after REFRESH_S
+        skip = {k: self.skip_reason(p, *fp) for _, _, k, p, fp in items}
+        due = [(p._pub["at"], k) for _, _, k, p, _ in items if skip[k] and time.time() - p._pub["at"] >= self.REFRESH_S]
+        if due:
+            skip[min(due)[1]] = None
+        leases = reg["leases"]
+        if self.deployment:
+            leases = []
+            for le in reg["leases"]:
+                le = dict(le)
+                try:
+                    le["leased_to_key"] = self.key(le.get("leased_to"))
+                except (ValueError, TypeError):
+                    le["leased_to_key"] = None
+                leases.append(le)
+        first = not self._cycled and not self.final
+        done = {}
+        try:        # D-407; before the campaigns, so that every index written this cycle (D-405) names the builder
+            bkey = self.publish_builder([], {c["id"] for c in reg["campaigns"]})
+        except Exception as e:  # noqa: BLE001  retried next cycle; never stops the campaign documents
+            bkey = None
+            errors.append("builder %s: %s" % (type(e).__name__, str(e)[:200]))
+        # the campaign whose inputs changed last first: after a (re)start, the live campaigns' documents and their
+        # index rows are published before the long rebuild of the finished ones (the index is written after each)
+        for i, c, k, p, fp in sorted(items, key=lambda x: (-x[4][1], x[0])):
+            if skip[k]:
+                res[c["id"]] = {"skipped": skip[k], "published_at": iso(p._pub["at"]), "seconds": 0.0}
+            else:
+                t1 = time.time()
+                try:
+                    res[c["id"]] = p.cycle()
+                except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
+                    res[c["id"]] = {"errors": ["%s: %s" % (type(e).__name__, str(e)[:200])]}
+                p._pub = {"fp": fp[0], "at": t1,
+                          "ok": fp[0] is not None and not res[c["id"]].get("errors") and not p._unsent}
             st = read_json(p.status_path) or {}
             jobs = st.get("jobs") or []
             row = {"id": k, "active": c.get("active", True), "engine_unit": c.get("engine_unit"),
@@ -3525,6 +3625,8 @@ class MultiPublisher:
             open_ = bool(self.bucket) and not self.final and \
                 self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)
             row["controls"] = open_
+            if bkey:
+                row["builder"] = bkey
             if self.deployment:
                 status = campaign_state(jobs, c.get("active", True), self.final)
                 ends = [str(j.get("ended")) for j in jobs if j.get("ended")]
@@ -3534,24 +3636,19 @@ class MultiPublisher:
                 self.set_controls(p, k, open_)
             except Exception as e:  # noqa: BLE001  retried next cycle
                 errors.append("controls marker %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
-            rows.append(row)
-        try:
-            self.publish_builder(rows, {c["id"] for c in reg["campaigns"]})
-        except Exception as e:  # noqa: BLE001  retried next cycle; never stops the campaign documents
-            errors.append("builder %s: %s" % (type(e).__name__, str(e)[:200]))
+            done[i] = row
+            if first and len(done) < len(items):
+                self.write_index([done[x] for x in sorted(done)], leases, reg["registry"])
+        self.write_index([done[x] for x in sorted(done)], leases, reg["registry"])
+        self._cycled = True
+        return {"campaigns": res, "seconds": round(time.time() - t0, 2), "errors": errors or None}
+
+    def write_index(self, rows, leases, registry):
+        """The campaign list: this deployment's index file in a hub, else data/campaigns.json. `generated` is the
+        time it is written (the hub marks a deployment whose index is older than 15 minutes stale)."""
         live = [r for r in rows if r["active"]] or rows
         default = max(live, key=lambda r: (r["running"] > 0, r["last_poll_at"] or ""))["id"] if live else None
-        leases = reg["leases"]
-        if self.deployment:
-            leases = []
-            for le in reg["leases"]:
-                le = dict(le)
-                try:
-                    le["leased_to_key"] = self.key(le.get("leased_to"))
-                except (ValueError, TypeError):
-                    le["leased_to_key"] = None
-                leases.append(le)
-        doc = {"generated": now, "campaigns": rows, "default": default, "leases": leases, "registry": reg["registry"]}
+        doc = {"generated": iso(), "campaigns": rows, "default": default, "leases": leases, "registry": registry}
         if self.deployment:
             doc.update(deployment=self.deployment, final=self.final)
             self.index.put(self.deployment, doc)
@@ -3560,7 +3657,6 @@ class MultiPublisher:
                 dict(r, controls=r["status"] != "ended") for r in rows]), default=str, sort_keys=True))
         else:
             self.index.put("campaigns", doc)
-        return {"campaigns": res, "seconds": round(time.time() - t0, 2), "errors": errors or None}
 
     def publish_builder(self, rows, ids) -> str | None:
         """D-407: the controller's combined-summary builder, when its heartbeat (<home>/combined/www/builds.json) is
