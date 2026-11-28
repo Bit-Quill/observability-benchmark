@@ -57,6 +57,7 @@ def spec(target: str) -> tuple:
 
 
 CREATED_FILE = "created-indices.json"     # D-390: each created index with its settings check
+CREATED_READS, CREATED_READ_PAUSE_S = 5, 2.0     # D-396: reads of a new index's settings that answers 404
 
 
 def run_targets(env: dict) -> dict:
@@ -807,8 +808,18 @@ class OsLoader:
         code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
-        # D-390: the effective settings of the new index, before any bulk: the service may drop or rewrite one
-        chk = settings_check(env, {target: idx}, o)
+        # D-390: the effective settings of the new index, before any bulk: the service may drop or rewrite one;
+        # D-396: they must be read (an index that does not answer yet is read again, CREATED_READS times)
+        import time
+        for k in range(CREATED_READS):
+            chk = settings_check(env, {target: idx}, o)
+            if (chk["indices"].get(idx) or {}).get("status") != "absent":
+                break
+            time.sleep(CREATED_READ_PAUSE_S)
+        status = (chk["indices"].get(idx) or {}).get("status")
+        if chk["ok"] and status != "same":
+            raise RuntimeError("D-396: the settings of the new index %s could not be read (%s); no bulk is sent"
+                               % (idx, status))
         if not chk["ok"]:
             raise RuntimeError("D-390: %s was created with other settings than its body; no bulk is sent: %s"
                                % (idx, settings_problem(chk)))
