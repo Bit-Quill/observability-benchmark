@@ -489,6 +489,23 @@ def load_groups(targets: list, scored: list | None = None) -> list:
     return [(g, flag) for g, flag in ((g1, True), (g2, False)) if g]
 
 
+def confirm_dropped(env: dict, dropped: list, http=None) -> None:
+    """D-389: every OS-OPT index (or daily alias) a fresh load dropped is gone before the load creates it again: a
+    DELETE answered other than 200 or 404, or an index that still answers HEAD 200, raises, so the bulk never writes
+    into the index of an earlier run."""
+    from ..backends.ppl import os_http
+    o = http or os_http(env)
+    for rec in dropped or []:
+        idx, code = (rec or {}).get("index"), (rec or {}).get("status")
+        if not idx:
+            continue
+        head, _ = o.json("HEAD", "/%s" % idx)
+        if head == 404:
+            continue
+        raise RuntimeError("D-389: %s still exists after its drop (DELETE HTTP %s, HEAD HTTP %s); the fresh load "
+                           "does not write into it: delete it, then restart the job" % (idx, code, head))
+
+
 def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored: list | None = None) -> dict:
     env = env or ctx.env
     ds = dataset(env, tier)
@@ -499,6 +516,9 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     if drop and env.get("kind") != "fake":
         # the targets of a round have fixed names; drop leftovers of an earlier run so the load starts empty
         dropped = [drop(env, t) for t in targets]
+        from ..loaders.os_bulk import OsLoader
+        if isinstance(loader, OsLoader):
+            confirm_dropped(env, dropped)            # D-389: no bulk goes to an index that survived its drop
     else:
         dropped = []
     ls = env.get("loader") or {}
