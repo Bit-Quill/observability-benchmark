@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-377: the improved-np spans layout (the Improved spans index with no ingest pipeline and http.route indexed)."""
+"""D-377: the improved-np spans layout (the Improved spans index with no ingest pipeline; D-404: http.route listed with
+index: false)."""
 import copy
 import json
 from pathlib import Path
@@ -15,11 +16,11 @@ NP = {"os_attr_layout": "typed", "os_spans_layout": {"layout": "improved-np", "n
 IMP_ENV = dict(NP, os_spans_layout={"layout": "improved", "name": "obench-spans-i1"})
 
 
-def test_np_file_is_the_improved_file_without_the_pipeline_and_with_the_route_indexed():
+def test_np_file_is_the_improved_file_without_the_pipeline_and_with_the_route_unindexed():
     a = json.loads((IMP / "obench-spans-improved-index.json").read_text())
     b = json.loads((IMP / "obench-spans-improved-np-index.json").read_text())
     sa = b["mappings"]["properties"]["span_attributes"]["properties"]
-    assert sa.pop("http.route") == {"type": "keyword", "ignore_above": 8191}
+    assert sa.pop("http.route") == {"type": "keyword", "ignore_above": 8191, "index": False}      # D-404
     # no span_name.text, rum.sessionId not indexed
     pa = a["mappings"]["properties"]
     assert pa["span_name"].pop("fields") == {"text": {"type": "text", "analyzer": "ch_split_non_alpha", "norms": False}}
@@ -46,7 +47,8 @@ def test_index_body_has_no_pipeline_and_keeps_the_caches_policy():
     assert "index.default_pipeline" not in b["settings"]
     assert b["settings"]["index.queries.cache.enabled"] is False and b["settings"]["index.requests.cache.enable"] is False
     assert b["settings"]["index.parquet.compression_type"] == "ZSTD"
-    assert b["mappings"]["properties"]["span_attributes"]["properties"]["http.route"]["type"] == "keyword"
+    assert b["mappings"]["properties"]["span_attributes"]["properties"]["http.route"] == {
+        "type": "keyword", "ignore_above": 8191, "index": False}                                      # D-404
     imp = os_bulk.index_body(dict(IMP_ENV, os_index_caches="off"), "spans")
     assert imp["settings"]["index.default_pipeline"] == "obench-spans-i1-improved"
 
@@ -98,11 +100,12 @@ def test_reports_name_the_layout_the_empty_arrays_and_the_route(tmp_path):
     rows = dict((r[2], r) for r in chexact.spans_rows("improved-np"))
     for f in ("resource_attr_keys", "resource_attr_items", "span_attr_keys", "span_attr_items"):
         assert rows[f][3].endswith("empty: the layout runs no ingest pipeline (D-377)") and rows[f][4].startswith("differs")
-    assert rows["span_attributes.http.route"][3] == "keyword, indexed"
+    assert "span_attributes.http.route" not in rows        # D-404: in the "other keys" row, as on improved
     assert rows["span_name"][3].endswith("no text sub-field") and rows["span_name"][4].startswith("differs")
     assert rows["resource_attributes.rum.sessionId"][3] == "keyword, index: false"
     assert chexact.spans_rows("improved") == chexact.SPANS_ROWS
-    assert len(chexact.spans_rows("improved-np")) == len(chexact.SPANS_ROWS) + 1
+    assert len(chexact.spans_rows("improved-np")) == len(chexact.SPANS_ROWS)
+    assert "is not indexed (D-404)" in osspans.NP_FAIRNESS
     assert "with no ingest pipeline (D-377)" in chexact.spans_html(layout="improved-np")
     assert "with no ingest pipeline" not in chexact.spans_html()
     env = {"os_logs_layout": {"layout": "ch-exact-np", "name": "obench-logs-r1"}, "os_spans_layout": NP["os_spans_layout"]}
@@ -111,7 +114,7 @@ def test_reports_name_the_layout_the_empty_arrays_and_the_route(tmp_path):
     assert r["spans_layout"] == "improved-np" and r["label"] == "logs: ch-exact single, no pipeline, spans: improved, no pipeline"
     for c in (False, True):
         h = logslayout.html({"run": r}, concise=c)
-        assert "the Improved spans index with no ingest pipeline (D-377)" in h and "span_attributes.http.route" in h
+        assert "the Improved spans index with no ingest pipeline (D-377)" in h
     files = concise.os_schema_files([str(tmp_path)])
     assert files["spans"] == "improved/obench-spans-improved-np-index.json"
 

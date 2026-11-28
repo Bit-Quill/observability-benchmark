@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-375: the ch-exact-np logs layout (the ch-exact index with no ingest pipeline, the service name attribute indexed
-and the session id not)."""
+"""D-375: the ch-exact-np logs layout (the ch-exact index with no ingest pipeline and the session id not indexed; D-404:
+the service name attribute index: false, as in the ch-exact file)."""
 import copy
 import json
 from pathlib import Path
@@ -16,13 +16,15 @@ NP = {"os_attr_layout": "typed", "os_logs_layout": {"layout": "ch-exact-np", "na
 CHX_ENV = dict(NP, os_logs_layout={"layout": "ch-exact", "name": "obench-logs-r1"})
 
 
-def test_np_file_is_the_ch_exact_file_without_the_pipeline_and_two_index_flags():
+def test_np_file_is_the_ch_exact_file_without_the_pipeline_and_with_session_id_unindexed():
     a = json.loads((CHX / "obench-logs-chexact-index.json").read_text())
     b = json.loads((CHX / "obench-logs-chexact-np-index.json").read_text())
-    # service.name indexed, session.id not
+    # session.id not indexed; D-404: service.name index: false in both files
     ra = a["mappings"]["properties"]["resource"]["properties"]["attributes"]["properties"]
+    rb = b["mappings"]["properties"]["resource"]["properties"]["attributes"]["properties"]
     la = a["mappings"]["properties"]["attributes"]["properties"]
-    assert ra["service.name"].pop("index") is False and "index" not in la["session.id"]
+    assert ra["service.name"]["index"] is False and rb["service.name"]["index"] is False
+    assert "index" not in la["session.id"]
     la["session.id"]["index"] = False
     assert b["mappings"] == a["mappings"]
     assert "index.default_pipeline" not in b["settings"]
@@ -108,9 +110,9 @@ def test_reports_name_the_layout_and_the_empty_arrays(tmp_path):
         assert rows[f][3].endswith("empty: the layout runs no ingest pipeline (D-375)") and rows[f][4].startswith("differs")
     assert dict((r[2], r) for r in chexact.rows("ch-exact"))["resource_attr_keys"][4] == "same"
     assert rows["attributes.session.id"][3] == "keyword, index: false" and rows["attributes.session.id"][4].startswith("differs")
-    assert rows["resource.attributes.service.name"][3] == "keyword, indexed"
-    assert rows["resource.attributes.service.name"][4].startswith("differs: indexed on OpenSearch only")
-    assert len(chexact.rows("ch-exact-np")) == len(chexact.rows("ch-exact")) + 1
+    assert "resource.attributes.service.name" not in rows                 # D-404: as on ch-exact, no row of its own
+    assert len(chexact.rows("ch-exact-np")) == len(chexact.rows("ch-exact"))
+    assert "is not indexed either (D-404)" in oslayout.NP_FAIRNESS
     assert "no ingest pipeline (D-375)" in chexact.html(layout="ch-exact-np")
     (tmp_path / "env.json").write_text(json.dumps({"os_logs_layout": NP["os_logs_layout"],
                                                    "os_spans_layout": {"layout": "improved"}}))

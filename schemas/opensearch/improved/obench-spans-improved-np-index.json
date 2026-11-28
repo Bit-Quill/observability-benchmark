@@ -364,7 +364,8 @@
           },
           "http.route": {
             "type": "keyword",
-            "ignore_above": 8191
+            "ignore_above": 8191,
+            "index": false
           },
           "kafka.record.queue_time_ms": {
             "type": "long"

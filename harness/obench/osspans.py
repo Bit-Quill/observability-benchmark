@@ -18,8 +18,9 @@ The Improved index, used as its file gives it except for names:
 
 D-377: `improved-np` is the Improved layout with no ingest pipeline, indexing only the fields the queries filter on:
 the index is created from schemas/opensearch/improved/obench-spans-improved-np-index.json (the Improved file without
-`index.default_pipeline`, with `span_attributes.http.route` listed as an indexed keyword, no `span_name.text` and
-`resource_attributes.rum.sessionId` not indexed),
+`index.default_pipeline`, with no `span_name.text` and `resource_attributes.rum.sessionId` not indexed;
+D-404: `span_attributes.http.route` is listed with `index: false`, because an indexed filter field makes the scan take
+a Lucene path that loses the time-range pruning),
 and no pipeline is created. The four attribute key and item arrays stay in the
 mapping and stay empty. The query texts are the Improved layout's.
 
@@ -49,8 +50,9 @@ NP_FAIRNESS = (
     "The improved-np spans layout runs no ingest pipeline (D-377): the four attribute key and item arrays are in the "
     "mapping but stay empty, while ClickHouse keeps its attribute key and item text indexes; span_name has no text "
     "sub-field and resource_attributes.rum.sessionId is not indexed, while ClickHouse keeps idx_lower_span_name and "
-    "idx_rum_session_id; no query reads any of these on either system. span_attributes.http.route is indexed on OS-OPT "
-    "only: ClickHouse filters the route through its SpanAttributeItems text index.")
+    "idx_rum_session_id; no query reads any of these on either system. span_attributes.http.route is not indexed "
+    "(D-404): the OS-OPT texts filter it as a Parquet column, which keeps the scan's time-range pruning, while "
+    "ClickHouse filters the route through its SpanAttributeItems text index.")
 
 
 def of(env: dict) -> str:

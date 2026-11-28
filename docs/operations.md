@@ -408,8 +408,8 @@ Removing it by hand (a scratch load, never a campaign's): `DELETE <name>`, then 
 
 `params.os_logs_layout: {layout: ch-exact-np, name: <logs name>}` (D-375) is the same index created from
 `schemas/opensearch/chexact/obench-logs-chexact-np-index.json`, which has no `index.default_pipeline`: TC-ING-01
-creates no pipeline, and the six attribute key and item arrays stay empty; `resource.attributes.service.name` is
-indexed and `attributes.session.id` is not. Removing it by hand: `DELETE <name>`.
+creates no pipeline, and the six attribute key and item arrays stay empty; neither `attributes.session.id` nor (D-404)
+`resource.attributes.service.name` is indexed. Removing it by hand: `DELETE <name>`.
 
 ### The Improved spans index and the cache policy (D-320..D-323)
 
@@ -417,7 +417,7 @@ indexed and `attributes.session.id` is not. Removing it by hand: `DELETE <name>`
 (`schemas/opensearch/improved/`) under its own name, through the ingest pipeline `<spans name>-improved`, which
 TC-ING-01 creates before the index. `{layout: improved-np, name: <spans name>}` (D-377) creates it from
 `obench-spans-improved-np-index.json` instead: no pipeline, the four attribute arrays empty, `span_attributes.http.route`
-indexed, no `span_name.text`, `resource_attributes.rum.sessionId` not indexed. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
+`index: false` (D-404), no `span_name.text`, `resource_attributes.rum.sessionId` not indexed. `params.os_index_caches: "off"` (quote it: YAML reads a bare `off` as false) sets
 both OpenSearch index caches false on every index the job creates; `params.os_cache_convert: true` converts every
 OpenSearch index the job reuses before D-249 checks it: `POST <index>/_close`, `PUT <index>/_settings` with both caches
 false, `POST <index>/_open`, wait for green, then the documents, store size, segment count, sort, every other setting
