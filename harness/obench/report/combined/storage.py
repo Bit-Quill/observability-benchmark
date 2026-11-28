@@ -236,9 +236,8 @@ def live_sizes(C):
 SLICE_DOC = ('The slice count limits how many slices OpenSearch splits a shard\'s segments into for one search; each '
              'slice runs on its own thread (<a href="https://opensearch.org/blog/boost-vector-search-with-css/">'
              'OpenSearch blog</a>). AWS documents 2 as the service default: "By default, OpenSearch Service uses a '
-             'count of 2 slices with the max slice count mechanism" (<a href="https://docs.aws.amazon.com/'
-             'opensearch-service/latest/developerguide/concurrent-segment-search.html">Concurrent segment search in '
-             'Amazon OpenSearch Service</a>).')
+             'count of 2 slices with the max slice count mechanism" (Amazon OpenSearch Service Developer Guide, '
+             '"Concurrent segment search in Amazon OpenSearch Service").')
 
 
 def settings_block(C):
