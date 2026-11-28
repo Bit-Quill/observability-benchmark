@@ -295,9 +295,10 @@ campaign signal --bindings /opt/obench-campaign/instances/<name>/bindings.yaml <
 Mission Control needs no step: the publisher reads the registry on every cycle and publishes each registered
 campaign under its own key `<deployment>-<name>` from the campaign's own home and bindings (`obench.mc.publish`,
 `MultiPublisher` and `Publisher.own_bindings`), so the new campaign's tab appears after the engine's first poll
-without a restart. The command prints whether `obench-mc-publisher` is active. The merged report is built in the
-instance home (section 6.2). Stop the campaign with `sudo systemctl disable --now obench-campaign@<name>`; its
-stacks stay up.
+without a restart (it is published first, in the order of the newest change to each campaign's files, D-405). A
+campaign whose files have not changed is not rebuilt, so a cycle covers mainly the running campaigns. The command
+prints whether `obench-mc-publisher` is active. The merged report is built in the instance home (section 6.2). Stop
+the campaign with `sudo systemctl disable --now obench-campaign@<name>`; its stacks stay up.
 
 **Own code tree (`--tree <commit>`, D-173).** By default an instance runs from the shared tree
 `/opt/obench-campaign/src`, so installing a newer commit there changes the code of every campaign that runs from it,
