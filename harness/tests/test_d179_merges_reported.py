@@ -264,8 +264,8 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-404 the two no-pipeline schema files (their hashes, verbatim text and descriptions) and the D-404 entry with the
 # entries it links (before it: e678f32f2be3... and 66f8902eeec3..., D-375 and D-377)
 # the method documents' rewrite: the test-plan and test-purpose texts in the panels and explainer entries
-PRE_D179 = {"clean": "d13fc506b8a31729d30b83a02eed26471a151826323dcb78dfad72fdf3a1848d",
-            "invalid-without-records": "4416476001a8d0fbd809c10827875c85cd46f70e4274a43eb85f300b94128635"}
+PRE_D179 = {"clean": "93942584eb3315eca2151442544b45e3e432b8ef3877dec42d954946c480b674",
+            "invalid-without-records": "788ba3b9c7a6217540915a37193fbe6d8162e40e8dc88d6b186de986e114925a"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
