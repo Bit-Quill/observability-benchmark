@@ -1192,9 +1192,14 @@ def storage_html(doc: dict) -> str:
     from . import storage as sto
     from .html import table
     tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
-    return ('<p class="mut sm">What the stored data takes on each system, read after the data settled. The figures '
+    from .summary import unsettled_targets
+    bad = unsettled_targets(doc)                       # D-387: say so when a reading had not settled
+    when = ("read after the data settled" if not bad else
+            "read at the settle limit, before the merges ended, for %s (the others after the data settled)"
+            % ", ".join(bad))
+    return ('<p class="mut sm">What the stored data takes on each system, %s. The figures '
             'come from the systems\' own statistics, in exact bytes, shown in GB (10^9 bytes). "On disk" counts '
-            'every stored copy. The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % FULL
+            'every stored copy. The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % (when, FULL)
             + sto.html(sm, table, tier=tiers[0] if len(tiers) == 1 else None, cls="mut sm",
                        mark=lambda r: mf_mark(doc, [r])))
 

@@ -44,6 +44,13 @@ FILES = {"index": "obench-spans-improved-index.json", "pipeline": "obench-spans-
 ATTR_MAPS = (("resource_attributes", "resource_attr_keys", "resource_attr_items"),
              ("span_attributes", "span_attr_keys", "span_attr_items"))
 LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline"}
+# D-387: what the improved-np spans index does not index that ClickHouse does, and the reverse (the summary page)
+NP_FAIRNESS = (
+    "The improved-np spans layout runs no ingest pipeline (D-377): the four attribute key and item arrays are in the "
+    "mapping but stay empty, while ClickHouse keeps its attribute key and item text indexes; span_name has no text "
+    "sub-field and resource_attributes.rum.sessionId is not indexed, while ClickHouse keeps idx_lower_span_name and "
+    "idx_rum_session_id; no query reads any of these on either system. span_attributes.http.route is indexed on OS-OPT "
+    "only: ClickHouse filters the route through its SpanAttributeItems text index.")
 
 
 def of(env: dict) -> str:
