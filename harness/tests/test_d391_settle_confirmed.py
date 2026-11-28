@@ -89,3 +89,38 @@ def test_d397_stats_from_some_shards_only_are_not_a_reading(monkeypatch):
     out = ingest.wait_settled(ingest.settle_reader({}, "os"), ["logs"], clock=Clock(), sleep=lambda s: None,
                               poll_s=1, max_s=5)
     assert out["logs"]["settled"] is False and out["logs"]["settle_note"].startswith("not measured")
+
+
+def _storage(monkeypatch, system, settle, record):
+    from obench import backends
+    from obench.loaders import sizes
+    from test_d384_storage_settled import Ctx
+    monkeypatch.setattr(ingest, "dataset", lambda env, tier: {"manifest": {}})
+    monkeypatch.setattr(ingest, "storage_settle", lambda env, s, targets, p: settle)
+    monkeypatch.setattr(backends, "storage", lambda env, s, targets: {"targets": {"logs": record}, "read_at": "t"})
+    monkeypatch.setattr(sizes, "dataset_sizes", lambda ds, sigs, local=True: {
+        "logs": {"manifest_bytes": 50, "manifest_count": 10}})
+    monkeypatch.setattr(sizes, "checks", lambda *a, **k: [])
+    return ingest.run_storage(Ctx(system))
+
+
+QUIET = {"logs": {"settled": True, "settle_wait_s": 20.0, "settle_count": 5}}
+
+
+@pytest.mark.parametrize("system,record,note", [
+    ("os", {"bytes": 100, "rows": 10, "stats": {"merges_current": 0, "segments_count": 3}},
+     "3 segments at the size reading, 5 at the last quiet reading"),
+    ("cs", {"bytes": 100, "rows": 10, "parts": 3}, "3 active parts at the size reading, 5 at the last quiet reading"),
+    ("os", {"bytes": 100, "rows": 10, "stats": {}}, "the size reading has no segments or merge count"),
+    ("cs", {"bytes": 100, "rows": 10}, "the size reading has no active parts or merge count")])
+def test_d401_a_count_that_changed_or_is_missing_at_the_size_reading_is_unsettled(monkeypatch, system, record, note):
+    r = _storage(monkeypatch, system, QUIET, record)
+    assert r["status"] == "fail" and r["targets"]["logs"]["settled"] is False
+    assert r["targets"]["logs"]["settle_note"] == note and r["unsettled_only"] is True
+
+
+@pytest.mark.parametrize("system,record", [
+    ("os", {"bytes": 100, "rows": 10, "stats": {"merges_current": 0, "segments_count": 5}}),
+    ("cs", {"bytes": 100, "rows": 10, "parts": 5})])
+def test_d401_the_same_count_passes(monkeypatch, system, record):
+    assert _storage(monkeypatch, system, QUIET, record)["status"] == "ok"
