@@ -101,23 +101,38 @@ export function summariesOf(rows: Row[]): Row[] {
   return [...seen.values()].sort((a, b) => String(b.built || "").localeCompare(String(a.built || "")));
 }
 
-// D-407: the "Build combined summary" command of the Compare view. The selected campaigns (1 to 8, one controller)
-// are built by the engine of the first selected campaign that still reads commands: a finished campaign's engine has
-// exited and reads none, so with no such campaign the build is the CLI's on the controller. Returns the command or
-// why it cannot be sent, and the CLI line either way.
+// D-407: the "Build combined summary" command of the Compare view. It goes to the controller's combined-summary
+// builder, an always-running service on the controller (not a campaign engine, which exits once its campaign is
+// done): the publisher puts its key (`builder`, "<deployment>--build") on every campaign row while the builder runs.
+// The ticked campaigns (1 to 8) must share one builder, i.e. run on one controller. Returns the command or why it
+// cannot be sent, and the CLI line either way.
 export const SUMMARY_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const COMBINED_MAX = 8;
 
-export function combinedCommand(rows: Row[], sel: string[], name: string, tunnel: boolean):
-  { key?: string; target?: string; params?: Row; error?: string; cli: string } {
+export function combinedCommand(rows: Row[], sel: string[], name: string):
+  { key?: string; params?: Row; error?: string; cli: string } {
   const chosen = sel.map((id) => (rows || []).find((r) => r.id === id)).filter((r): r is Row => !!r);
   const own = chosen.map((r) => String(r.campaign || r.id));
   const cli = `obench report --combined ${own.join(" ") || "<campaign> ..."} --out <dir> --bindings <controller bindings> --publish ${SUMMARY_NAME.test(name) ? name : "<name>"}`;
   if (!chosen.length) return { error: "tick the campaigns to combine", cli };
   if (chosen.length > COMBINED_MAX) return { error: `at most ${COMBINED_MAX} campaigns`, cli };
   if (new Set(chosen.map((r) => r.deployment || "")).size > 1) return { error: "the campaigns run on different controllers; a combined summary covers one controller's campaigns", cli };
+  const keys = new Set(chosen.map((r) => r.builder || ""));
+  if (keys.has("")) return { error: "the controller's combined-summary builder is not running (it is not listed for every ticked campaign); build it on the controller with the command below", cli };
+  if (keys.size > 1) return { error: "the ticked campaigns name different builders", cli };
   if (!SUMMARY_NAME.test(name)) return { error: "name: 1 to 40 of a-z 0-9 '-', starting with a letter or digit", cli };
-  const eng = chosen.find((r) => !controlsOff(r, tunnel) && r.active !== false && !["done", "ended"].includes(r.status));
-  if (!eng) return { error: "no selected campaign has a running engine (a finished campaign's engine has exited and reads no commands); build it on the controller with the command below", cli };
-  return { key: eng.id, target: String(eng.campaign || eng.id), params: { campaigns: own, name, live: false }, cli };
+  return { key: [...keys][0], params: { campaigns: own, name, live: false }, cli };
+}
+
+// The state of the last build-combined command sent from this tab, from the builder's document (builds.json):
+// "queued" until the builder records it, then "rejected" (with the reason), "building", "ready" or "failed".
+export function buildState(doc: Row | null | undefined, nonce: string | null | undefined): { state: string; reason?: string; name?: string } {
+  if (!nonce) return { state: "" };
+  const e = ((doc?.entries || []) as Row[]).find((x) => x.nonce === nonce);
+  if (!e) return { state: "queued" };
+  if (e.result !== "applied") return { state: e.result || "rejected", reason: e.reason };
+  const all = [doc?.current, ...(((doc?.history || []) as Row[]).slice().reverse())];
+  const b = all.find((x) => x && x.nonce === nonce);
+  if (!b) return { state: "applied", reason: e.reason };
+  return { state: b.state, reason: b.why, name: b.name };
 }

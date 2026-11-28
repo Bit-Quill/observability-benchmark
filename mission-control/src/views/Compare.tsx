@@ -6,10 +6,11 @@
 // already serves, same origin. The selection is kept in the URL hash; Download saves the same page as one
 // self-contained HTML file.
 // D-407: "Build combined summary" sends the build-combined command for the ticked campaigns (after a confirmation)
-// to the engine of the first of them that still reads commands; its state comes from the audit log of that campaign
-// and the link from the campaign list once the publisher lists the summary. With no such engine it shows the CLI line.
+// to the controller's combined-summary builder (the `builder` key the campaign rows carry while it runs); its state
+// comes from the builder's document (builds.json) and the link from the campaign list once the publisher lists the
+// summary. Without a running builder it shows the CLI line.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { campaignLabel, combinedCommand, orderCampaigns, summariesOf, summaryHref } from "../campaigns";
+import { buildState, campaignLabel, combinedCommand, orderCampaigns, summariesOf, summaryHref } from "../campaigns";
 import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -48,35 +49,36 @@ export function CombinedBuild({ index, sel, ctl }: { index: Doc | null; sel: str
   const [name, setName] = useState("");
   const [ask, setAsk] = useState(false);
   const [sent, setSent] = useState<{ key: string; name: string; at: number } | null>(null);
-  const cmd = combinedCommand(rows, sel, name, ctl.tunnel);
-  const audit = useDoc(sent ? `${sent.key}/audit` : null);
+  const cmd = combinedCommand(rows, sel, name);
+  const builds = useDoc(sent ? `${sent.key}/builds` : null);
   const last = ctl.sent.find((s) => s.action === "build-combined");
-  const entry = ((audit.data?.entries || []) as Doc[]).find((e) => last?.nonce && e.nonce === last.nonce);
-  const state = !last ? null : last.error ? `refused by the API (${last.error})` : entry ? `${entry.result}${entry.reason ? ` (${entry.reason})` : ""}` : "queued";
-  const made = sent ? summariesOf(rows).find((s) => s.name === sent.name && Date.parse(s.built || "") >= sent.at - 60_000) : null;
+  const st = last?.error ? { state: "refused by the API", reason: last.error } : buildState(builds.data, last?.nonce);
+  const made = sent && st.state === "ready" ? summariesOf(rows).find((s) => s.name === sent.name && Date.parse(s.built || "") >= sent.at - 120_000) : null;
   if (!ctl.ready || !ctl.enabled) return null;
+  const cls = ["ready", "applied", "building"].includes(st.state) ? "" : st.state === "queued" ? "warn" : "bad";
   return (
     <div className="cmpbar">
       <span className="k">combined summary of the ticked campaigns</span>
       <input aria-label="summary name" placeholder="name (a-z 0-9 -)" value={name} onChange={(e) => setName(e.target.value.trim())} />
       <button disabled={!!cmd.error} title={cmd.error || ""} onClick={() => setAsk(true)}>Build combined summary</button>
       {cmd.error && sel.length > 0 && <span className="warn">{cmd.error}</span>}
-      {cmd.error && /running engine/.test(cmd.error) && <code className="mono">{cmd.cli}</code>}
-      {state && <span className={/applied/.test(state) ? "" : /queued/.test(state) ? "warn" : "bad"}>build-combined {sent?.name}: <b>{state}</b></span>}
+      {cmd.error && /not running/.test(cmd.error) && <code className="mono">{cmd.cli}</code>}
+      {st.state && <span className={cls} title={st.reason || ""}>build-combined {sent?.name}: <b>{st.state}</b>{st.reason && st.state !== "ready" ? ` (${st.reason})` : ""}</span>}
+      {st.state === "ready" && !made && <span className="k">waiting for the publisher to list it</span>}
       {made && summaryHref(made) && <a href={summaryHref(made)!} target="_blank" rel="noopener noreferrer" title={`built ${utc(made.built)}`}>{made.name}</a>}
       <Modal visible={ask} onDismiss={() => setAsk(false)} header={`Build combined summary: ${name}`}
         footer={<Box float="right"><SpaceBetween direction="horizontal" size="xs">
           <Button variant="link" onClick={() => setAsk(false)}>Cancel</Button>
           <Button variant="primary" disabled={!!cmd.error} onClick={() => {
             if (cmd.key) {
-              ctl.send({ action: "build-combined", target: cmd.target!, params: cmd.params!, label: "build-combined" }, cmd.key);
+              ctl.send({ action: "build-combined", target: cmd.key, params: cmd.params!, label: "build-combined" }, cmd.key);
               setSent({ key: cmd.key, name, at: Date.now() });
             }
             setAsk(false);
           }}>Send command</Button></SpaceBetween></Box>}>
         <SpaceBetween size="s">
           <div>Build the combined summary of {(cmd.params?.campaigns || []).join(", ")} from their raw unit records on the controller and publish it as {name}. It replaces a summary of the same name.</div>
-          <div className="k">Sent to the engine of {cmd.target}, which validates the command, runs the build in the background (one at a time) and records the result in its audit log. The link appears here when the publisher lists the summary.</div>
+          <div className="k">Sent to the controller's combined-summary builder ({cmd.key}), which validates the command, runs one build at a time in the background and records the result. Finished campaigns can be combined: no campaign engine is involved. The link appears here when the publisher lists the summary.</div>
         </SpaceBetween>
       </Modal>
     </div>

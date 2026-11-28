@@ -325,12 +325,13 @@ def settings_block(C):
         before = all((u.get("completed_at") or "~") <= (C.by[r]["started"] or "") for r in upd
                      for u in F["per"][r]["upd"])
         same = sorted(upd) == sorted(altr)
-        notes.append("%s %s domain%s with a service software update on record%s." % (
-            "These are also the only" if same and altr else "The only",
-            NUMW(len(upd)) if not (same and altr) else NUMW(len(upd)),
-            "s" if len(upd) > 1 else "", ", each before its run" if before else ""))
-        if not (same and altr):
-            notes[-1] = notes[-1][:-1] + ": %s." % words_list(["%s %s" % r for r in upd])
+        if same and altr:
+            notes.append("These are also the only %s domain%s with a service software update on record%s." % (
+                NUMW(len(upd)), "s" if len(upd) > 1 else "", ", each before its run" if before else ""))
+        else:
+            notes.append("Only %s domain%s %s a service software update on record%s: %s." % (
+                NUMW(len(upd)), "s" if len(upd) > 1 else "", "have" if len(upd) > 1 else "has",
+                ", each before its run" if before else "", words_list(["%s %s" % r for r in upd])))
     for k in F["diff"]:
         if k in F["split"]:
             continue
