@@ -5,7 +5,8 @@ is untrusted input:
 
 - **Schema:** a JSON object of at most 4 KB with `action`, `target`, `nonce` and `requested_at` (strings) and
   optional `params` (object) and `requested_by_ip` (string); no other keys.
-- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease, teardown. Nothing else runs.
+- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease, teardown, build-combined.
+  Nothing else runs.
 - **Target and state:** the job or stack exists in this campaign and is in a state the action allows; `teardown`
   needs `params.confirm` equal to the target and is refused for leased stacks.
 - **Replay:** a nonce is applied once; a command older than `max_age_s` (1 h) is refused.
@@ -13,6 +14,14 @@ is untrusted input:
 Each command is applied by writing an operator signal (or, for run-test and stop, by acting on the job), and
 `{command, source, result, reason, applied_at}` (result applied, rejected, or failed when applying it raised) is
 appended to `<home>/state/audit.jsonl` (append-only) and published as `www/audit.json`.
+
+`build-combined` (D-407): target is this engine's campaign; params `campaigns` (1 to 8 campaign ids, each in the
+controller's registry), `name` (the summaries name rule) and optional `live` (true or false), nothing else. The
+engine starts `obench report --combined ... --publish NAME` as a detached child under `timeout`
+(`combined_timeout_s`, default 3600), one build at a time; the engine loop never waits for it. Its state is
+`state.combined_build` ({nonce, name, campaigns, live, pid, started, ended, rc, log}), and an event records its
+start and its end. A stopped engine reads no command: for a finished campaign whose engine has exited, build from
+the CLI on the controller instead.
 """
 from __future__ import annotations
 
@@ -21,12 +30,17 @@ import re
 import time
 from pathlib import Path
 
-ALLOWED = ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown")
+ALLOWED = ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown",
+           "build-combined")
 KEYS = {"action", "target", "params", "requested_at", "requested_by_ip", "nonce"}
 RX_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 RX_NONCE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 RX_TEST = re.compile(r"^[A-Z][A-Z0-9-]{1,30}$")
 TIERS = ("XS", "S", "M", "L")
+RX_CAMP = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+RX_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+COMBINED_KEYS = {"campaigns", "name", "live"}
+COMBINED_MAX = 8
 MAX_BYTES = 4096
 
 
@@ -176,6 +190,8 @@ def apply(eng, c: dict) -> str:
         for s in sigs:
             _signal(eng, "%s@%s" % (s, tag))
         return "start signal written"
+    if a == "build-combined":
+        return start_combined(eng, c)
     if a == "teardown":
         if prm.get("confirm") != t:
             raise Rejected("teardown needs params.confirm equal to the job id")
@@ -183,6 +199,100 @@ def apply(eng, c: dict) -> str:
             raise Rejected("teardown from commands is not enabled for %s (leased stacks are never torn down)" % t)
         raise Rejected("teardown from commands is not implemented")
     raise Rejected("action not handled")
+
+
+def combined_params(eng, c: dict) -> tuple:
+    """(campaigns, name, live) of a build-combined command, validated, or Rejected."""
+    prm = c.get("params") or {}
+    if c["target"] != eng.spec.name:
+        raise Rejected("build-combined targets this engine's campaign %s" % eng.spec.name)
+    extra = set(prm) - COMBINED_KEYS
+    if extra:
+        raise Rejected("unknown params %s" % sorted(extra)[:5])
+    camps = prm.get("campaigns")
+    if not isinstance(camps, list) or not 1 <= len(camps) <= COMBINED_MAX:
+        raise Rejected("campaigns must list 1 to %d campaign ids" % COMBINED_MAX)
+    if not all(isinstance(x, str) and RX_CAMP.match(x) for x in camps) or len(set(camps)) != len(camps):
+        raise Rejected("campaigns must be distinct campaign ids")
+    name = prm.get("name")
+    if not isinstance(name, str) or not RX_NAME.match(name):
+        raise Rejected("name: 1 to 40 of a-z 0-9 '-', starting with a letter or digit")
+    live = prm.get("live", False)
+    if not isinstance(live, bool):
+        raise Rejected("live must be true or false")
+    from . import registry
+    reg = {x.get("id"): x for x in (registry.read(eng).get("campaigns") or [])}
+    missing = [x for x in camps if x not in reg or not reg[x].get("home")]
+    if missing:
+        raise Rejected("not registered on this controller: %s" % ", ".join(missing))
+    for x in camps:
+        if not (Path(reg[x]["home"]) / "state" / "campaign-state.json").is_file():
+            raise Rejected("campaign %s has no state on this controller" % x)
+    return camps, name, live, {x: reg[x]["home"] for x in camps}
+
+
+def _alive(pid) -> bool:
+    import os
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def start_combined(eng, c: dict) -> str:
+    """Start the build as a detached child (one at a time); returns at once."""
+    import os
+    import shlex
+    import subprocess
+    import sys
+    camps, name, live, homes = combined_params(eng, c)
+    cur = eng.state.get("combined_build") or {}
+    if cur.get("pid") and cur.get("rc") is None and _alive(cur["pid"]):
+        raise Rejected("a combined summary build (%s) is running" % cur.get("name"))
+    from . import registry
+    root = str(registry.path(eng).parent)
+    out = eng.home / "combined" / name
+    out.mkdir(parents=True, exist_ok=True)
+    log, rcf = out / "build.log", out / "build.rc"
+    rcf.unlink(missing_ok=True)
+    timeout = int(eng.bind.get("combined_timeout_s") or 3600)
+    argv = [sys.executable, "-m", "obench.cli", "report", "--combined", *camps, "--out", str(out),
+            "--homes", *("%s=%s" % (x, homes[x]) for x in camps), "--publish", name, "--home", root]
+    if live:
+        argv.append("--live")
+    sh = "timeout %d %s > %s 2>&1; echo $? > %s" % (timeout, " ".join(shlex.quote(x) for x in argv),
+                                                     shlex.quote(str(log)), shlex.quote(str(rcf)))
+    p = subprocess.Popen(["sh", "-c", sh], cwd=str(Path(eng.src) / "harness"), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=dict(os.environ, PYTHONPATH=str(Path(eng.src) / "harness")))
+    eng.state["combined_build"] = {"nonce": c["nonce"], "name": name, "campaigns": camps, "live": live, "pid": p.pid,
+                                   "started": _iso(), "ended": None, "rc": None, "log": str(log),
+                                   "timeout_s": timeout}
+    eng.event(None, "combined_build", "combined summary %s started for %s (pid %d)" % (name, ", ".join(camps), p.pid))
+    return "build of combined summary %s started (pid %d)" % (name, p.pid)
+
+
+def poll_combined(eng) -> None:
+    """Record the end of a running build: its exit code (0 built and published, 2 check differences, 124 timed
+    out), or 'lost' when the child is gone without one."""
+    cur = eng.state.get("combined_build") or {}
+    if not cur.get("pid") or cur.get("rc") is not None:
+        return
+    rcf = Path(cur["log"]).with_name("build.rc")
+    if rcf.is_file():
+        try:
+            cur["rc"] = int(rcf.read_text().strip() or -1)
+        except ValueError:
+            cur["rc"] = -1
+    elif not _alive(cur["pid"]):
+        cur["rc"] = "lost"
+    else:
+        return
+    cur["ended"] = _iso()
+    ok = cur["rc"] == 0
+    eng.event(None, "combined_build", "combined summary %s %s (rc %s)" % (
+        cur["name"], "built and published" if ok else "failed", cur["rc"]), "info" if ok else "warn")
 
 
 def handle(eng, raw: bytes, source: str) -> str:
@@ -214,6 +324,10 @@ def handle(eng, raw: bytes, source: str) -> str:
 
 
 def poll(eng):
+    try:
+        poll_combined(eng)
+    except Exception as e:  # noqa: BLE001  a build record never stops the commands
+        eng.log("combined build: %s: %s" % (type(e).__name__, e))
     inbox = eng.home / "inbox"
     if inbox.exists():
         done = inbox / "processed"
