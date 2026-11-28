@@ -54,3 +54,12 @@ def test_g14_compares_the_resolved_value(tmp_path, monkeypatch, live, ok):
     assert (r["status"] == "pass") is ok, r["detail"]
     assert r["expected"] == {"search.concurrent.max_slice_count": "8"}
     assert r["expected_from"]["search.concurrent.max_slice_count"].startswith("CPU/2 with 16")
+
+
+def test_a_coordinating_only_node_is_not_a_data_node():
+    nodes = {"nodes": dict(NODES["nodes"], c={"roles": [], "os": {"allocated_processors": 4}})}
+    assert hooks.resolve_expected({"search.concurrent.max_slice_count": "CPU"}, Http(nodes=nodes))[0] == {
+        "search.concurrent.max_slice_count": "16"}
+    no_roles = {"nodes": {"a": {"os": {"allocated_processors": 8}}, "b": {"os": {"allocated_processors": 16}}}}
+    assert hooks.resolve_expected({"search.concurrent.max_slice_count": "CPU"}, Http(nodes=no_roles))[0] == {
+        "search.concurrent.max_slice_count": "8"}

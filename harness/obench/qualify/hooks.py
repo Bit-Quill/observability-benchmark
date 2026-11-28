@@ -98,10 +98,12 @@ def data_node_processors(http) -> int | None:
     if code != 200 or not isinstance(j, dict):
         return None
     counts = []
-    for n in (j.get("nodes") or {}).values():
+    nodes = list((j.get("nodes") or {}).values())
+    has_roles = any("roles" in n for n in nodes)          # an answer without roles: every node counts
+    for n in nodes:
         roles = n.get("roles") or []
-        if roles and not any(str(r).startswith("data") for r in roles):
-            continue
+        if has_roles and not any(str(r).startswith("data") for r in roles):
+            continue                                       # a manager or a coordinating-only node (roles [])
         os_ = n.get("os") or {}
         c = os_.get("allocated_processors") or os_.get("available_processors")
         if isinstance(c, int) and c > 0:
