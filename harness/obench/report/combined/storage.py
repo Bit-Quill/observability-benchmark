@@ -2,6 +2,7 @@
 """The combined summary page (D-406), part 3: storage, the re-read on the clusters, OpenSearch settings."""
 from __future__ import annotations
 
+from . import extra as X
 from . import settings as S
 from .fmt import e, fbytes_chg, fgb, frows, frows_short, fpct, ms1, rhu, words_list
 from .page import TNAME, pairs_of, same_config, trange
@@ -75,8 +76,100 @@ def stack_spread(C):
                 gbk(b, "ch")))
 
 
+DAG = '<sup class=xmark title="counts store space no live segment uses (see below)">\u2020</sup>'
+
+
+def extra_block(C) -> str:
+    """D-408: the OpenSearch indexes whose store exceeds their live segments by more than X.EXTRA_MIN, with the live
+    segment size and the OpenSearch / ClickHouse ratio counting only live segments; with --live, what the re-read
+    shows about those shards. Empty when no index exceeds it."""
+    N = C.N
+    aff = X.affected(C.jobs)
+    if not aff:
+        return ""
+    others = [x for j in C.jobs for tt, (_, _, x) in X.per_index(j).items()
+              if not any(a[0] is j and a[1] == tt for a in aff)]
+    rows, runs = "", []
+    for j in C.jobs:
+        mine = [a for a in aff if a[0] is j]
+        if not mine:
+            continue
+        w, lb = j["wl"], j["label"]
+        runs.append("%s %s" % (w, lb))
+        P = X.per_index(j)
+        items = [(a[1], a[2], a[3], a[4]) for a in mine]
+        if len(j["sto"]["os"]["targets"]) > 1:
+            items.append(("both", j["sto"]["os"]["total"], sum(g for _, g, _ in P.values()),
+                          j["sto"]["os"]["total"] - sum(g for _, g, _ in P.values())))
+        for i, (tt, s, g, x) in enumerate(items):
+            ch = j["sto"]["ch"]["total"] if tt == "both" else j["sto"]["ch"]["targets"][tt]
+            k = "%s|%s|sto|%%s|%s" % (w, lb, tt)
+            on = j["sto"]["os"]["total"] if tt == "both" else j["sto"]["os"]["targets"][tt]
+            rows += ("<tr%s>%s<td>%s</td><td class=num>%s</td><td class=num>%s</td><td class=num>%s</td>"
+                     "<td class=num>%s</td><td class=num>%s</td></tr>") % (
+                " class=tot" if tt == "both" else "",
+                ("<th scope=row class=nw rowspan=%d>%s %s</th>" % (len(items), w, lb)) if i == 0 else "",
+                "both tables" if tt == "both" else TNAME.get(tt, tt),
+                N(k % "os", on, fgb(on)), N(k % "os_live", g, fgb(g)), N(k % "os_extra", x, fgb(x)),
+                N(k % "ratio", on / ch, "%s\u00d7" % rhu(on / ch, 2)),
+                N(k % "ratio_live", g / ch, "%s\u00d7" % rhu(g / ch, 2)))
+    mx = max(others) if others else 0
+    tabs = words_list(["the %s %s %s index" % (a[0]["wl"], a[0]["label"], TNAME.get(a[1], a[1])) for a in aff])
+    out = ('<h3>OpenSearch space that no live segment uses</h3><p>Each run\'s storage test records, for every '
+           'OpenSearch index, its primaries\' store size (<code>_cat/indices</code>) and the bytes of its live primary '
+           'segments (<code>_cat/segments</code>). For %s, the store is larger than the live segments by more than '
+           '%s%s. The numbers marked %s above are the store on disk, as the run read it, and so is every ratio on this '
+           'page; the table below gives each of these indexes with its live segments only.</p>') % (
+        tabs, N("sto|os_extra_min", X.EXTRA_MIN, "{:,} B".format(X.EXTRA_MIN)),
+        ("; for every other index it is at most %s larger" % N("sto|os_extra_other_max", mx, "{:,} B".format(mx)))
+        if others else "", DAG)
+    out += ('<div class=tw><table class="t sto"><thead><tr><th scope=col>Run</th><th scope=col>Table</th>'
+            '<th scope=col class=num>OpenSearch on disk</th><th scope=col class=num>Live segments</th>'
+            '<th scope=col class=num>Not used by a live segment</th><th scope=col class=num>OS / CH on disk</th>'
+            '<th scope=col class=num>OS / CH, live segments only</th></tr></thead><tbody>%s</tbody></table></div>'
+            '<p class=cap>ClickHouse is the same in both ratios: <code>bytes_on_disk</code> of its active parts. "Both '
+            'tables" counts the live segments of every table of the run.</p>') % rows
+    if C.live:
+        lines = []
+        for j, tt, s, g, x in aff:
+            L = C.live.get("%s|%s" % (j["wl"], j["label"])) or {}
+            r = X.live_shards(L, tt)
+            if not r:
+                lines.append("%s %s %s: not read" % (j["wl"], j["label"], TNAME.get(tt, tt)))
+                continue
+            k = "live|%s|%s|%%s|%s" % (j["wl"], j["label"], tt)
+            es, au = X.shard_list(r["extra_shards"]), X.shard_list(r["all_uncommitted"])
+            same = sorted(r["extra_shards"]) == sorted(r["all_uncommitted"])
+            still = r["extra"] > X.EXTRA_MIN
+            lines.append(("%s %s %s: %s not used by a live segment%s; the primary shards holding more than %s of it "
+                          "are %s, and the primary shards whose segments are all uncommitted are %s%s") % (
+                j["wl"], j["label"], TNAME.get(tt, tt), N(k % "os_extra", r["extra"], fgb(r["extra"])),
+                " now, so the space is still there" if still else " now, so the space is gone",
+                N("sto|shard_extra_min", X.SHARD_MIN, "{:,} B".format(X.SHARD_MIN)),
+                N(k % "extra_shards", es, es), N(k % "uncommitted_shards", au, au),
+                " (the same shards)" if same else " (not the same shards)"))
+        others_now = []
+        for j in C.jobs:
+            L = C.live.get("%s|%s" % (j["wl"], j["label"])) or {}
+            for tt in ((L.get("os_shards") or {})):
+                if any(a[0] is j and a[1] == tt for a in aff):
+                    continue
+                r = X.live_shards(L, tt)
+                if r:
+                    others_now.append(r["extra"])
+        lw = live_when(C.live)
+        out += ('<p>Read again on %s UTC (<code>_cat/shards</code> and <code>_cat/segments</code> with its '
+                '<code>committed</code> column, read-only): %s.%s</p>') % (
+            N("live|read_at", lw, lw), "; ".join(lines),
+            (" Every other index has at most %s outside its live segments." % N(
+                "live|os_extra_other_max", max(others_now), "{:,} B".format(max(others_now)))) if others_now else "")
+    return out
+
+
 def storage_block(C, keys):
     N = C.N
+    marked = {(a[0]["wl"], a[0]["label"], a[1]) for a in X.affected(C.jobs)}
+    marked |= {(w, lb, "both") for (w, lb, _) in set(marked)}
     rows = ""
     for j in C.jobs:
         w, lb = j["wl"], j["label"]
@@ -94,8 +187,8 @@ def storage_block(C, keys):
                 ("<th scope=row class=nw rowspan=%d>%s %s</th>" % (len(items), w, lb)) if i == 0 else "",
                 "both tables" if t == "both" else TNAME.get(t, t),
                 N("%s|%s|rows|%s" % (w, lb, t), n, frows(n)),
-                N(k % "os", o, fgb(o)), N(k % "ch", c, fgb(c)),
-                N(k % "ratio", o / c, "%s\u00d7" % rhu(o / c, 2)),
+                N(k % "os", o, fgb(o)) + (DAG if (w, lb, t) in marked else ""), N(k % "ch", c, fgb(c)),
+                N(k % "ratio", o / c, "%s\u00d7" % rhu(o / c, 2)) + (DAG if (w, lb, t) in marked else ""),
                 N(k % "os_per_row", o / n, "%s B" % int(rhu(o / n, 0))),
                 N(k % "ch_per_row", c / n, "%s B" % int(rhu(c / n, 0))))
     src = ""
@@ -131,7 +224,8 @@ def storage_block(C, keys):
                 c = j["sto"]["ch"]["total"] if t == "both" else j["sto"]["ch"]["targets"][t]
                 k = "%s|%s|sto|%%s|%s" % (wl, j["label"], t)
                 cells += "<td class='num g0'>%s</td><td class=num>%s</td><td class='num rt'>%s</td>" % (
-                    N(k % "os", o, fgb(o)), N(k % "ch", c, fgb(c)), N(k % "ratio", o / c, "%s\u00d7" % rhu(o / c, 2)))
+                    N(k % "os", o, fgb(o)) + (DAG if (wl, j["label"], t) in marked else ""), N(k % "ch", c, fgb(c)),
+                    N(k % "ratio", o / c, "%s\u00d7" % rhu(o / c, 2)) + (DAG if (wl, j["label"], t) in marked else ""))
             wide += "<tr%s><th scope=row class=nw>%s</th>%s</tr>" % ("" if C.dflt(j) else " class=alt", j["label"],
                                                                       cells)
         wides += ('<h3>%s by table</h3><div class=tw><table class="t wide"><thead><tr><th scope=col rowspan=2>Run</th>'
@@ -155,11 +249,12 @@ def storage_block(C, keys):
             'store size of each benchmark index (<code>_cat/indices</code>, exact bytes); ClickHouse, '
             '<code>bytes_on_disk</code> of the active parts of each table on all %s (<code>system.parts</code>), '
             'which includes its skip indexes. 1 GB = 10<sup>9</sup> bytes. Each table holds the same number of rows '
-            'on both systems.%s</p>'
+            'on both systems.%s</p>%s'
             '<h3>OpenSearch / ClickHouse by table</h3>%s<div class="chart" id="c-stot"></div><p class=cap>Each mark '
             'is one table in one run, and each black tick all tables of a run together: OpenSearch\'s size divided by '
             'ClickHouse\'s, for the same rows.%s</p>') % (
-        lead, " ".join(splits), copies_text(C), wides, rows, ch_hosts(C), stack_spread(C), keys["key_stot"],
+        lead, " ".join(splits), copies_text(C), wides, rows, ch_hosts(C), stack_spread(C), extra_block(C),
+        keys["key_stot"],
         (" %s has one table." % " and ".join(one)) if one else "")
     tail = ('<h3>Against the source files</h3><div class=tw><table class="t sto"><thead><tr><th scope=col>Run</th>'
             '<th scope=col>Table</th><th scope=col class=num>Parquet source</th><th scope=col class=num>OpenSearch / source</th><th scope=col '
