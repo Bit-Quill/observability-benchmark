@@ -45,3 +45,27 @@ def test_os_live_records_the_spans_layout(tmp_path):
     (tmp_path / "env.json").write_text(json.dumps({"os_spans_layout": {"layout": "improved-np", "name": "s1"}}))
     rec = envinfo.os_live(str(tmp_path))
     assert rec.get("spans_layout") == {"layout": "improved-np", "name": "s1"}
+
+
+def _live(layout="improved-np"):
+    b = osspans.body("obench-spans-i1", layout)
+    m = copy.deepcopy(b["mappings"])
+    sa = m["properties"]["span_attributes"]
+    sa.pop("type")                                                     # implicit in the capture
+    sa["properties"]["browser.language"] = {"type": "keyword", "ignore_above": 8191, "index": False}
+    return b, {"settings": copy.deepcopy(b["settings"]), "mapping": m}
+
+
+def test_d394_template_added_fields_and_implicit_objects_are_not_differences():
+    b, live = _live()
+    td = template_diff("obench-spans-i1", live, str(REPO), "typed", None, None,
+                       {"layout": "improved-np", "name": "obench-spans-i1"})
+    assert td["mapping_diff"] == {} and td["mapping_templated"] == 1
+
+
+def test_d394_a_template_field_with_another_parameter_still_differs():
+    b, live = _live()
+    live["mapping"]["properties"]["span_attributes"]["properties"]["browser.language"]["index"] = True
+    td = template_diff("obench-spans-i1", live, str(REPO), "typed", None, None,
+                       {"layout": "improved-np", "name": "obench-spans-i1"})
+    assert "span_attributes.browser.language" in td["mapping_diff"]
