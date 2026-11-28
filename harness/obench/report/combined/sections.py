@@ -50,11 +50,12 @@ def pairs_block(C):
         tl = lambda P: C.tier_of(wl, P["a"])
         if diffc:
             P0 = diffc[0]
+            from .settings import values_on
             stacks = ("The A and B stacks have the same hardware, the same OpenSearch and ClickHouse versions and the "
-                      "same data, but %s on A and %s on B (see <a href=\"#settings\">OpenSearch settings</a>). Each "
+                      "same data, but OpenSearch's %s (see <a href=\"#settings\">OpenSearch settings</a>). Each "
                       "difference in this table is the setting and the stack together. At each data size the two "
                       "stacks have different OpenSearch settings, so this campaign measures neither alone. ") % (
-                _cfg(C, wl, P0["a"]).replace("the ", "OpenSearch's ", 1), _cfg(C, wl, P0["b"]).replace("the ", "", 1))
+                values_on(C.F, (wl, P0["a"]), (wl, P0["b"])))
         else:
             stacks = ("The A and B stacks have the same hardware, the same OpenSearch and ClickHouse versions, the same "
                       "data and the same OpenSearch settings (see <a href=\"#settings\">OpenSearch settings</a>), so "

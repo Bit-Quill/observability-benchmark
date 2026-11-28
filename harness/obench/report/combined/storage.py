@@ -39,6 +39,12 @@ def copies_text(C):
                                     sh, rp, "" if rp == 1 else "s"))
 
 
+def ch_hosts(C):
+    """'3 nodes' when every run's ClickHouse cluster has the same host count, else 'nodes'."""
+    n = {((((j.get("sto_ident") or {}).get("ch") or {}).get("cluster") or {}).get("hosts")) for j in C.jobs}
+    return "%d nodes" % list(n)[0] if len(n) == 1 and None not in n else "nodes"
+
+
 def stack_spread(C):
     """The table whose size differs most between the two stacks of one size (more than 2% on OpenSearch), with the
     segment counts: one sentence, or empty."""
@@ -114,8 +120,9 @@ def storage_block(C, keys):
         ts = list(js[0]["sto"]["os"]["targets"])
         if len(ts) < 2:
             continue
-        splits.append("In %s the %d tables differ: %s." % (wl, len(ts), ", ".join(
-            "the %s table takes %s" % (TNAME.get(t, t), trange(C, js, t)) for t in ts)))
+        splits.append("In %s the %s tables differ: %s." % (wl, NUMW(len(ts)), ", ".join(
+            ("the %s table takes %s" if i == 0 else "the %s table %s") % (TNAME.get(t, t), trange(C, js, t))
+            for i, t in enumerate(ts))))
         wide = ""
         for j in js:
             cells = ""
@@ -134,8 +141,10 @@ def storage_block(C, keys):
             wl, "".join("<th scope=colgroup colspan=3 class=gh>%s</th>" % TNAME.get(t, t).capitalize() for t in ts),
             "<th scope=col class='num g0'>OpenSearch</th><th scope=col class=num>ClickHouse</th><th scope=col "
             "class=num>OS / CH</th>" * (len(ts) + 1), wide, C.shaded_note(js))
-    lead = "For the same rows, OpenSearch uses %s the disk space of ClickHouse." % words_list(
-        ["%s in %s" % (_rng(C, C.W[wl]), wl) for wl in C.wls])
+    parts = [(_rng(C, C.W[wl]), wl) for wl in C.wls]
+    lead = "For the same rows, OpenSearch uses %s the disk space of ClickHouse in %s%s." % (
+        parts[0][0], parts[0][1], "".join((", and " if i == len(parts) - 2 else ", ") + "%s in %s" % x
+                                          for i, x in enumerate(parts[1:])))
     one = [wl for wl in C.wls if len(C.W[wl][0]["sto"]["os"]["targets"]) == 1]
     head = ('<p class=lead>%s %s%s</p>%s'
             '<h3>Every run and table</h3><div class=tw><table class="t sto"><thead><tr><th scope=col>Run</th><th scope=col>Table</th>'
@@ -144,13 +153,13 @@ def storage_block(C, keys):
             'OpenSearch</th><th scope=col class=num>Bytes per row, ClickHouse</th></tr></thead><tbody>%s</tbody>'
             '</table></div><p class=cap>Read by each run\'s storage test (TC-STO-01) after its load: OpenSearch, the '
             'store size of each benchmark index (<code>_cat/indices</code>, exact bytes); ClickHouse, '
-            '<code>bytes_on_disk</code> of the active parts of each table on all nodes (<code>system.parts</code>), '
+            '<code>bytes_on_disk</code> of the active parts of each table on all %s (<code>system.parts</code>), '
             'which includes its skip indexes. 1 GB = 10<sup>9</sup> bytes. Each table holds the same number of rows '
             'on both systems.%s</p>'
             '<h3>OpenSearch / ClickHouse by table</h3>%s<div class="chart" id="c-stot"></div><p class=cap>Each mark '
             'is one table in one run, and each black tick all tables of a run together: OpenSearch\'s size divided by '
             'ClickHouse\'s, for the same rows.%s</p>') % (
-        lead, " ".join(splits), copies_text(C), wides, rows, stack_spread(C), keys["key_stot"],
+        lead, " ".join(splits), copies_text(C), wides, rows, ch_hosts(C), stack_spread(C), keys["key_stot"],
         (" %s has one table." % " and ".join(one)) if one else "")
     tail = ('<h3>Against the source files</h3><div class=tw><table class="t sto"><thead><tr><th scope=col>Run</th>'
             '<th scope=col>Table</th><th scope=col class=num>Parquet source</th><th scope=col class=num>OpenSearch / source</th><th scope=col '
@@ -415,10 +424,10 @@ def what_changes(C, altr):
     by_wl = {}
     for r in dl:
         by_wl.setdefault(r[0], []).append(r[1])
-    usel = "; ".join("%s %s" % (wl, ", ".join(ls)) if len(ls) < len(C.W[wl]) else "all of %s" % wl
-                     for wl, ls in by_wl.items())
+    usel = words_list(["%s %s" % (wl, words_list(ls)) if len(ls) < len(C.W[wl]) else "all of %s" % wl
+                       for wl, ls in by_wl.items()])
     t = ('<p class=reading><b>What this changes.</b> The headline ranges in <a href="#answer">The answer</a> use only '
-         'the runs at %s: %s. %s are shown everywhere with their settings.') % (S.ref_phrase(C.F), usel, alts)
+         'the runs at %s: %s. %s are shown everywhere with their settings.') % (S.ref_plain(C.F, of=True), usel, alts)
     gm = lambda w, lb, s: N("%s|%s|gm|%s" % (w, lb, s), C.by[(w, lb)]["gm"][s], ms1(C.by[(w, lb)]["gm"][s]))
     for wl in C.wls:
         Ps = [P for P in pairs_of(C, wl) if not same_config(C, wl, P)]
