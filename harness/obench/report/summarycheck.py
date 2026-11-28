@@ -175,7 +175,8 @@ def read_run(i, path):
             # D-392, derived here on its own: a round-1 storage reading of a target that had not settled
             "sunsettled": any((v or {}).get("settled") is False for r in (((((pt.get("TC-STO-01") or {}).get(
                 "summary") or {}).get("1") or {}).get("read") or {}).values()) for v in (r.get("targets") or {})
-                .values()),
+                .values()) or bool(((((pt.get("TC-STO-01") or {}).get("summary") or {}).get("1") or {})
+                                     .get("errors"))),          # D-398: a failed storage reading too
             "spq": (sto.get("parquet") or {}).get("total"),
             "gates": ((d.get("tests") or {}).get("gates") or {}).get("counts") or {},
             "val1": (pt.get("TC-VAL-01") or {}).get("1") or {}, "aa": aa,
@@ -351,7 +352,7 @@ class Checker:
                     "{:,.0f}".format(a["ic"]) if a["ic"] else "–",
                     "%.1f×" % (a["ic"] / a["io"]) if a["io"] and a["ic"] else "–",
                     "%.1f" % (a["so"] / 1e9) if a["so"] else "–", "%.1f" % (a["sch"] / 1e9) if a["sch"] else "–",
-                    ("%.2f×" % (a["so"] / a["sch"]) + (" (pending: not settled)" if a["sunsettled"] else ""))
+                    ("%.2f×" % (a["so"] / a["sch"]) + (" (pending)" if a["sunsettled"] else ""))
                     if a["so"] and a["sch"] else "–",
                     "%.1f" % (a["spq"] / 1e9) if a["spq"] else "–",
                     "%.0f" % (a["so"] / a["rows"]) if a["so"] and a["rows"] else "–",
