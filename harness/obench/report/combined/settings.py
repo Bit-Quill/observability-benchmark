@@ -75,6 +75,22 @@ def ref_phrase(F):
     return " and ".join(out)
 
 
+def ref_plain(F, of=False):
+    """'slice count 2' (of=False) or 'the default slice count of 2' (of=True): the reference configuration."""
+    out = []
+    for k, (v, src) in zip(F["split"], F["ref"]):
+        nm = _plain(name_of(k)[0])
+        out.append(("the %s%s of %s" % ("default " if src == "default" else "", nm, v)) if of else "%s %s" % (nm, v))
+    return " and ".join(out)
+
+
+def values_on(F, ra, rb):
+    """'slice count is 16 on A and 2 on B': the split settings of two runs."""
+    pa, pb = F["per"][ra]["s"], F["per"][rb]["s"]
+    return " and ".join("%s is %s on A and %s on B" % (_plain(name_of(k)[0]), pa.get(k, ("?",))[0],
+                                                         pb.get(k, ("?",))[0]) for k in F["split"])
+
+
 def alt_with(F, r):
     """'the slice count set to 16': how a run differs from the reference."""
     p = F["per"][r]["s"]
@@ -88,8 +104,11 @@ def alt_at(F, r):
                         if p.get(k) != F["ref"][F["split"].index(k)])
 
 
-def effective(d, k):
-    return (d.get("transient") or {}).get(k) or (d.get("persistent") or {}).get(k) or (d.get("defaults") or {}).get(k)
+def effective(d, k, run=None):
+    """transient, else persistent, else the default the read returned, else (a setting the read's defaults do not
+    list) the value the run itself recorded."""
+    return ((d.get("transient") or {}).get(k) or (d.get("persistent") or {}).get(k) or
+            (d.get("defaults") or {}).get(k) or ((run or {}).get(k) or (None,))[0])
 
 
 def live_compare(F, jobs, live):
@@ -108,8 +127,9 @@ def live_compare(F, jobs, live):
             if len(set(map(str, vals.values()))) > 1:
                 exp.setdefault(k, {})[kind] = vals
     rows = []
+    rec = {d: F["per"].get(tuple(rk.split("|", 1)), {}).get("s") for d, (rk, _) in doms.items()}
     for k, kinds in exp.items():
-        eff = {d: effective(s, k) for d, (_, s) in doms.items()}
+        eff = {d: effective(s, k, rec[d]) for d, (_, s) in doms.items()}
         set_on = sorted(d for d in doms if any((kinds.get(kd) or {}).get(d) is not None for kd in kinds))
         rows.append({"key": k, "kinds": sorted(kinds), "set_on": set_on,
                      "set_runs": [doms[d][0] for d in set_on],

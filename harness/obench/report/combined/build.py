@@ -67,7 +67,7 @@ def keys(C):
                    _sw("tick", "var(--ink)", "%s, both tables" % w) for w in multi[:1]) + \
         "".join(_sw("sqo", "var(--ink2)", "%s, container logs" % w) for w in single[:1])
     if alt:
-        thin = "one query, runs at %s" % S.ref_phrase(C.F).replace("OpenSearch's default ", "")
+        thin = "one query, runs at %s" % S.ref_plain(C.F)
         rings = _sw("rings", "", "%s (%s), one query, coloured by its verdict; not on the lines" % (
             " and ".join("%s %s" % (j["wl"], j["label"]) for j in alt) if len({j["wl"] for j in alt}) > 1 else
             "%s %s" % (alt[0]["wl"], " and ".join(j["label"] for j in alt)),
@@ -171,11 +171,12 @@ def sc_blocks(C):
         out.append("  <h3>%s: how each query's gap changes with data size</h3>\n  <div class=\"chart\" id=\"c-sc-%s\">"
                    "</div>" % (wl, wl))
     if alt:
-        through = " at %s (%s)" % (S.ref_phrase(C.F).replace("OpenSearch's ", "the "), "; ".join(
+        through = " at %s (%s)" % (S.ref_plain(C.F, of=True), "; ".join(
             ("%s %s" % (wl, words_list([j["label"] for j in C.W[wl] if C.dflt(j)])))
             if any(not C.dflt(j) for j in C.W[wl]) else "every %s run" % wl for wl in C.wls))
         rings = " Rings: the same query in %s (%s), set just right of %s." % (
-            " and ".join("%s %s" % (j["wl"], j["label"]) for j in alt),
+            " and ".join("%s %s" % (j["wl"], j["label"]) for j in alt) if len({j["wl"] for j in alt}) > 1 else
+            "%s %s" % (alt[0]["wl"], " and ".join(j["label"] for j in alt)),
             "; ".join(sorted({C.F["tag"][(j["wl"], j["label"])] for j in alt})),
             words_list(list(dict.fromkeys(j["tier"] for j in alt))))
     else:

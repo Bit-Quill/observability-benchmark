@@ -206,8 +206,9 @@ def answer_block(C, wl):
         times = "twice" if cnt == {2} else "more than once"
         if diffc:
             P0 = diffc[0]
-            what = ("but with %s (A) and %s (B), so A against B does not show how much an identical second stack "
-                    "would differ") % (_cfg(C, wl, P0["a"]), _cfg(C, wl, P0["b"]))
+            what = ("but with OpenSearch's %s, so A against B does not show how much an identical second stack "
+                    "would differ") % S.values_on(C.F, (wl, P0["a"]), (wl, P0["b"])).replace(" is ", " at ")
+            what = what.replace(" on A and ", " (A) and ").replace(" on B", " (B)")
         else:
             what = "and the same OpenSearch settings, so A against B shows how much an identical second stack differs"
         sure += ('%s each ran %s, on stacks with the same hardware, software and data, %s. '
