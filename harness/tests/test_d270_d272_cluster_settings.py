@@ -30,7 +30,10 @@ class Http:
 
 
 def _env(tmp_path, rnd=1):
-    return {"round": rnd, "os": {"external": True, "endpoint": "https://search.example"}}
+    # D-403: these tests are about what G-14 records, so they drop the default slice-count expectation
+    # (test_d403_default_expected checks it)
+    return {"round": rnd, "os": {"external": True, "endpoint": "https://search.example"},
+            "os_expect_cluster_settings": {"search.concurrent.max_slice_count": None}}
 
 
 def _unit(tmp_path, name):

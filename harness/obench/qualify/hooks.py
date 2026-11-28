@@ -18,7 +18,10 @@
                         (the domain's own settings, which the run must not see change). D-378: also fail when a
                         setting the job expects (env `os_expect_cluster_settings`, {key: value}) has another
                         effective value (the conductor also checks before the first unit and halts the run); the
-                        benchmark still sets nothing, the domain's owner does
+                        benchmark still sets nothing, the domain's owner does. D-403: every run expects
+                        DEFAULT_EXPECTED (`search.concurrent.max_slice_count` = CPU, the data nodes' processor
+                        count); a plan's `os_expect_cluster_settings` and then the job's override a value, and a null
+                        drops the expectation for that key
 """
 from __future__ import annotations
 
@@ -70,21 +73,54 @@ def tracked_settings(answer) -> dict:
     return {"tracked": dict(sorted(out.items())), "absent": [e for e in G14_TRACKED if e not in seen]}
 
 
-def expected_settings(env: dict) -> dict:
-    """D-378: the job's {tracked key: value} the domain must hold (env `os_expect_cluster_settings`), values as
-    strings (the flat settings answer gives strings). Raises ValueError on a key G-14 does not track or a value that
-    is not a string, number or boolean."""
-    exp = (env or {}).get("os_expect_cluster_settings") or {}
-    if not isinstance(exp, dict):
-        raise ValueError("os_expect_cluster_settings must be a mapping, got %r" % (exp,))
+# D-403: what every run expects of the domain unless its plan or job says otherwise: concurrent segment search may
+# use as many slices as a data node has processors (D-386's CPU)
+DEFAULT_EXPECTED = {"search.concurrent.max_slice_count": "CPU"}
+EXPECT_KEY = "os_expect_cluster_settings"
+EXPECT_SOURCE_KEY = "os_expect_cluster_settings_source"
+
+
+def expect_overrides(value, where: str) -> dict:
+    """D-378, D-403: one layer of overrides ({tracked key: value | None}), checked: a key G-14 records and a string,
+    number, boolean or null (null: no expectation for that key). Values as strings (the flat settings answer gives
+    strings). Raises ValueError, naming `where`."""
+    value = {} if value is None else value
+    if not isinstance(value, dict):
+        raise ValueError("%s: os_expect_cluster_settings must be a mapping, got %r" % (where, value))
     out = {}
-    for k, v in exp.items():
+    for k, v in value.items():
         if not tracked_entry(str(k)):
-            raise ValueError("os_expect_cluster_settings: %s is not a setting G-14 records (G14_TRACKED)" % k)
-        if not isinstance(v, (str, int, float, bool)):
-            raise ValueError("os_expect_cluster_settings: %s must be a string, number or boolean, got %r" % (k, v))
-        out[str(k)] = str(v).lower() if isinstance(v, bool) else str(v)
+            raise ValueError("%s: os_expect_cluster_settings: %s is not a setting G-14 records (G14_TRACKED)"
+                             % (where, k))
+        if v is not None and not isinstance(v, (str, int, float, bool)):
+            raise ValueError("%s: os_expect_cluster_settings: %s must be a string, number, boolean or null, got %r"
+                             % (where, k, v))
+        out[str(k)] = None if v is None else (str(v).lower() if isinstance(v, bool) else str(v))
     return out
+
+
+def merge_expected(plan_value, job_value) -> tuple:
+    """D-403: the plan's overrides, then the job's on top (the job wins on a key both name). -> (overrides with null
+    kept, {key: "plan" | "job"}): the layers over DEFAULT_EXPECTED that the conductor writes to the run env."""
+    plan, job = expect_overrides(plan_value, "plan"), expect_overrides(job_value, "job")
+    src = dict({k: "plan" for k in plan}, **{k: "job" for k in job})
+    return dict(plan, **job), src
+
+
+def expected_settings(env: dict) -> dict:
+    """D-378, D-403: the {tracked key: value} the domain must hold: DEFAULT_EXPECTED, then the overrides of the run env
+    (`os_expect_cluster_settings`: the plan's and the job's, merge_expected), where a null drops the key. Values as
+    strings. Raises ValueError on a key G-14 does not track or a value of another type."""
+    out = dict(DEFAULT_EXPECTED)
+    out.update(expect_overrides((env or {}).get(EXPECT_KEY), "run env"))
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def expected_sources(env: dict) -> dict:
+    """D-403: where each expected value comes from: `default`, `plan` or `job`."""
+    src = dict((env or {}).get(EXPECT_SOURCE_KEY) or {})
+    return {k: src.get(k, "job" if k in ((env or {}).get(EXPECT_KEY) or {}) else "default")
+            for k in expected_settings(env)}
 
 
 # D-386: an expected value may be the data nodes' processor count, whole or divided: CPU, CPU/2, ...
@@ -132,16 +168,24 @@ def resolve_expected(expected: dict, http) -> tuple:
     return out, how, problems
 
 
-def expectation_problems(got: dict, expected: dict) -> list:
-    """D-378: one text per expected setting whose effective value differs (or that the domain does not report)."""
+def _who(k: str, sources: dict | None) -> str:
+    """D-403: who expects the value of `k`: the job (D-378), its plan or the default."""
+    src = (sources or {}).get(k, "job")
+    return {"default": "the run expects %s (the default, D-403)", "plan": "the plan expects %s (D-403)"}.get(
+        src, "the job expects %s (D-378)")
+
+
+def expectation_problems(got: dict, expected: dict, sources: dict | None = None) -> list:
+    """D-378: one text per expected setting whose effective value differs (or that the domain does not report);
+    `sources` (D-403, expected_sources) names who expects it."""
     out = []
     for k, want in sorted(expected.items()):
         have = got.get(k)
         if have is None:
-            out.append("%s is not reported by the domain; the job expects %s (D-378)" % (k, want))
+            out.append("%s is not reported by the domain; %s" % (k, _who(k, sources) % want))
         elif str(have["value"]) != want:
-            out.append("%s is %s (%s); the job expects %s (D-378): set it on the domain before the run" % (
-                k, have["value"], have["source"], want))
+            out.append("%s is %s (%s); %s: set it on the domain before the run" % (
+                k, have["value"], have["source"], _who(k, sources) % want))
     return out
 
 
@@ -262,7 +306,7 @@ def g14(env: dict, out_dir: str) -> dict:
     expected, how, cpu_problems = resolve_expected(expected_settings(env), os_http(env))     # D-386
     problems.extend(cpu_problems)
     if got:
-        problems.extend(expectation_problems(got, expected))
+        problems.extend(expectation_problems(got, expected, expected_sources(env)))
     if base_p.exists():
         base = json.loads(base_p.read_text())
         bt = base.get("tracked") or {}
@@ -280,12 +324,12 @@ def g14(env: dict, out_dir: str) -> dict:
            for k in G14_SETTINGS if k in got}
     return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": old,
             "tracked": got, "absent": rec["absent"], "tracked_entries": list(G14_TRACKED), "expected": expected,
-            **({"expected_from": how} if how else {}),
+            "expected_source": expected_sources(env), **({"expected_from": how} if how else {}),
             "detail": "; ".join(problems) or "recorded %d tracked settings (%d entries absent)" % (
                 len(got), len(rec["absent"])),
             "note": "record gate (D-270, D-271): the benchmark sets no cluster setting; the domain's own values and "
-                    "their sources are recorded and must not change within a round, and a setting the job expects "
-                    "must hold its value (D-378)"}
+                    "their sources are recorded and must not change within a round, and a setting the run expects "
+                    "must hold its value (D-378; the default, the plan's or the job's, D-403)"}
 
 
 def run_hook(env: dict, gate: str, system: str, params: dict, out_dir: str) -> dict:
