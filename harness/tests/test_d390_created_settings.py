@@ -63,3 +63,33 @@ def test_place_shards_writes_the_record(monkeypatch, tmp_path):
     os_bulk.OsLoader().place_shards(W2, {}, ["w2"], ["obench-w2-r1"], str(tmp_path))
     rec = json.loads((tmp_path / os_bulk.CREATED_FILE).read_text())
     assert rec[0]["index"] == "obench-w2-r1" and rec[0]["settings_check"]["ok"]
+
+
+def test_d396_settings_that_cannot_be_read_stop_the_load(monkeypatch):
+    class Gone(Domain):
+        def json(self, m, p, b=None, **k):
+            if m == "GET" and "_settings" in p:
+                self.calls.append((m, p))
+                return 404, {}
+            return super().json(m, p, b, **k)
+    d = Gone()
+    monkeypatch.setattr(os_bulk, "os_http", lambda env: d)
+    monkeypatch.setattr(os_bulk, "CREATED_READ_PAUSE_S", 0.0)
+    with pytest.raises(RuntimeError, match="D-396: the settings of the new index obench-w2-r1 could not be read"):
+        os_bulk.OsLoader().ensure_index(W2, "w2")
+    assert sum(1 for c in d.calls if "_settings" in c[1]) == os_bulk.CREATED_READS
+
+
+def test_d396_a_late_answer_is_read_again(monkeypatch):
+    class Late(Domain):
+        n = 0
+
+        def json(self, m, p, b=None, **k):
+            if m == "GET" and "_settings" in p and Late.n < 2:
+                Late.n += 1
+                return 404, {}
+            return super().json(m, p, b, **k)
+    d = Late()
+    monkeypatch.setattr(os_bulk, "os_http", lambda env: d)
+    monkeypatch.setattr(os_bulk, "CREATED_READ_PAUSE_S", 0.0)
+    assert os_bulk.OsLoader().ensure_index(W2, "w2")["settings_check"]["indices"]["obench-w2-r1"]["status"] == "same"
