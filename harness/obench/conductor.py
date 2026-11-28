@@ -84,6 +84,11 @@ class Conductor:
             self.env["workload"] = plan.workload     # D-308: names, datasets and the ClickHouse database follow it
         self.env.setdefault("_fake_state", {})
         self.env["_catalog"] = cat
+        # D-403: the plan's expected cluster settings under the job's; G-14 and the preflight add DEFAULT_EXPECTED
+        from .qualify import hooks as _hooks
+        ov, src = _hooks.merge_expected((getattr(plan, "doc", None) or {}).get(_hooks.EXPECT_KEY),
+                                        self.env.get(_hooks.EXPECT_KEY))
+        self.env[_hooks.EXPECT_KEY], self.env[_hooks.EXPECT_SOURCE_KEY] = ov, src
         self.clocks = {}
         self.lock = threading.Lock()
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
@@ -250,7 +255,8 @@ class Conductor:
 
     def settings_problem(self, steps) -> str | None:
         """D-378: before the first unit of an execution (a resume too), every round with an OS-OPT unit reads the
-        domain's cluster settings once and compares the settings the job expects (env `os_expect_cluster_settings`);
+        domain's cluster settings once and compares the settings the run expects (D-403: DEFAULT_EXPECTED, then the
+        plan's and the job's `os_expect_cluster_settings`);
         cluster-settings-check.json. A differing or unreadable setting halts the run before any unit, so a load is not
         spent on a domain that is configured otherwise. -> the halt reason, or None."""
         from .qualify import hooks
@@ -263,11 +269,13 @@ class Conductor:
             env = self.lane_env("os", r)
             o = os_http(env)
             exp, how, bad = hooks.resolve_expected(hooks.expected_settings(env), o)      # D-386: CPU/2 and the like
+            srcs = hooks.expected_sources(env)                                          # D-403: default, plan, job
             code, j = o.json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
             got = hooks.tracked_settings(j)["tracked"] if code == 200 else {}
-            bad = bad + (hooks.expectation_problems(got, exp) if code == 200
+            bad = bad + (hooks.expectation_problems(got, exp, srcs) if code == 200
                          else ["cluster settings not readable (http %s)" % code])
-            checks.append({"round": r, "http": code, "expected": exp, **({"expected_from": how} if how else {}),
+            checks.append({"round": r, "http": code, "expected": exp, "expected_source": srcs,
+                           **({"expected_from": how} if how else {}),
                            "got": {k: got.get(k) for k in exp}, "problems": bad})
             problems += ["round %s: %s" % (r, p) for p in bad]
         write_json(self.run.p("cluster-settings-check.json"), {"at": now_iso(), "rounds": checks,

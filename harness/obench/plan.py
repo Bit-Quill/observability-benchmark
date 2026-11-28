@@ -82,7 +82,7 @@ def _rounds(spec, n):
     return out
 
 
-MERGE_DICTS = ("query_sets", "extra_queries", "halt")
+MERGE_DICTS = ("query_sets", "extra_queries", "halt", "os_expect_cluster_settings")   # D-403: merged per key
 CONTROL = ("extends", "drop_tests", "keep_tests", "test_overrides")
 
 
@@ -152,6 +152,11 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
     if wl != getattr(catalog, "workload", "w1"):
         raise PlanError("%s: the plan runs workload %s, the catalog is workload %s (catalog.load_for)"
                         % (path, wl, getattr(catalog, "workload", "w1")))
+    from .qualify import hooks as _hooks              # D-403: a plan's expected cluster settings, checked at load
+    try:
+        _hooks.expect_overrides(doc.get(_hooks.EXPECT_KEY), "plan %s" % os.path.basename(path))
+    except ValueError as e:
+        raise PlanError(str(e)) from None
     raw = json.dumps(doc, sort_keys=True, default=str).encode()
     n = int(doc["rounds"])
     systems = list(doc.get("systems") or CURRENT)        # D-158: OS-OPT and ClickHouse (ClickStack)
