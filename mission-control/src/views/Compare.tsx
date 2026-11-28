@@ -5,9 +5,18 @@
 // writes and compare-view.js, the CLI page's own renderer, draws it. Read-only: it fetches only what the dashboard
 // already serves, same origin. The selection is kept in the URL hash; Download saves the same page as one
 // self-contained HTML file.
+// D-407: "Build combined summary" sends the build-combined command for the ticked campaigns (after a confirmation)
+// to the controller's combined-summary builder (the `builder` key the campaign rows carry while it runs); its state
+// comes from the builder's document (builds.json) and the link from the campaign list once the publisher lists the
+// summary. Without a running builder it shows the CLI line.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { campaignLabel, orderCampaigns } from "../campaigns";
-import { Doc, van } from "../data";
+import { buildState, campaignLabel, combinedCommand, orderCampaigns, summariesOf, summaryHref } from "../campaigns";
+import Modal from "@cloudscape-design/components/modal";
+import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import { Doc, useDoc, utc, van } from "../data";
+import { useControls } from "./Controls";
 import { compare, compareFromHash, hashWithCompare, pageHtml, tierOf, uniqueNames, workloadsOf } from "../compare";
 import { attachCompare, renderCompare } from "../compare-view.js";
 import viewJs from "../compare-view.js?raw";
@@ -35,7 +44,48 @@ async function reportOf(id: string): Promise<Got> {
   }
 }
 
-export function CompareView({ index }: { index: Doc | null }) {
+export function CombinedBuild({ index, sel, ctl }: { index: Doc | null; sel: string[]; ctl: ReturnType<typeof useControls> }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const [name, setName] = useState("");
+  const [ask, setAsk] = useState(false);
+  const [sent, setSent] = useState<{ key: string; name: string; at: number } | null>(null);
+  const cmd = combinedCommand(rows, sel, name);
+  const builds = useDoc(sent ? `${sent.key}/builds` : null);
+  const last = ctl.sent.find((s) => s.action === "build-combined");
+  const st = last?.error ? { state: "refused by the API", reason: last.error } : buildState(builds.data, last?.nonce);
+  const made = sent && st.state === "ready" ? summariesOf(rows).find((s) => s.name === sent.name && Date.parse(s.built || "") >= sent.at - 120_000) : null;
+  if (!ctl.ready || !ctl.enabled) return null;
+  const cls = ["ready", "applied", "building"].includes(st.state) ? "" : st.state === "queued" ? "warn" : "bad";
+  return (
+    <div className="cmpbar">
+      <span className="k">combined summary of the ticked campaigns</span>
+      <input aria-label="summary name" placeholder="name (a-z 0-9 -)" value={name} onChange={(e) => setName(e.target.value.trim())} />
+      <button disabled={!!cmd.error} title={cmd.error || ""} onClick={() => setAsk(true)}>Build combined summary</button>
+      {cmd.error && sel.length > 0 && <span className="warn">{cmd.error}</span>}
+      {cmd.error && /not running/.test(cmd.error) && <code className="mono">{cmd.cli}</code>}
+      {st.state && <span className={cls} title={st.reason || ""}>build-combined {sent?.name}: <b>{st.state}</b>{st.reason && st.state !== "ready" ? ` (${st.reason})` : ""}</span>}
+      {st.state === "ready" && !made && <span className="k">waiting for the publisher to list it</span>}
+      {made && summaryHref(made) && <a href={summaryHref(made)!} target="_blank" rel="noopener noreferrer" title={`built ${utc(made.built)}`}>{made.name}</a>}
+      <Modal visible={ask} onDismiss={() => setAsk(false)} header={`Build combined summary: ${name}`}
+        footer={<Box float="right"><SpaceBetween direction="horizontal" size="xs">
+          <Button variant="link" onClick={() => setAsk(false)}>Cancel</Button>
+          <Button variant="primary" disabled={!!cmd.error} onClick={() => {
+            if (cmd.key) {
+              ctl.send({ action: "build-combined", target: cmd.key, params: cmd.params!, label: "build-combined" }, cmd.key);
+              setSent({ key: cmd.key, name, at: Date.now() });
+            }
+            setAsk(false);
+          }}>Send command</Button></SpaceBetween></Box>}>
+        <SpaceBetween size="s">
+          <div>Build the combined summary of {(cmd.params?.campaigns || []).join(", ")} from their raw unit records on the controller and publish it as {name}. It replaces a summary of the same name.</div>
+          <div className="k">Sent to the controller's combined-summary builder ({cmd.key}), which validates the command, runs one build at a time in the background and records the result. Finished campaigns can be combined: no campaign engine is involved. The link appears here when the publisher lists the summary.</div>
+        </SpaceBetween>
+      </Modal>
+    </div>
+  );
+}
+
+export function CompareView({ index, ctl }: { index: Doc | null; ctl?: ReturnType<typeof useControls> }) {
   const rows: Doc[] = index?.campaigns || [];
   const { current, past } = orderCampaigns(rows);
   const [sel, setSel] = useState<string[]>(compareFromHash(window.location.hash));
@@ -94,6 +144,7 @@ export function CompareView({ index }: { index: Doc | null }) {
         <span className="grow" />
         <button disabled={!model} onClick={download} title="the comparison as one self-contained HTML page">Download</button>
       </div>
+      {ctl && <CombinedBuild index={index} sel={sel} ctl={ctl} />}
       {!sel.length && <div className="k">Tick two or more campaigns; their published merged reports are compared per dataset tier.</div>}
       {/* the HTML compare-view.js renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
       {mixed && <p className="note">These campaigns ran different workloads (W1 and W2); their headlines are never
