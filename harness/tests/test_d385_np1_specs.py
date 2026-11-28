@@ -81,7 +81,9 @@ def test_the_w2_spec():
         assert j.params["os_expect_cluster_settings"] == SLICES
         assert cli.load_plan(str(ROOT / j.plan))[0].workload == "w2"
         assert not j.teardown and not j.needs
-    assert d["estimate_h"] == max(j.estimate_h for j in s.jobs)
+        assert j.run_needs == ([] if tier == "XS" else ["p1-np1-w2-xs"])      # XS checks D-376 first
+    xs = next(j for j in s.jobs if j.id == "p1-np1-w2-xs")
+    assert d["estimate_h"] == xs.estimate_h + max(j.estimate_h for j in s.jobs if j.run_needs)
     txt = W2.read_text()
     _safe(txt)
     for dec in ("D-270", "D-321", "D-323", "D-376", "D-378", "D-385"):
