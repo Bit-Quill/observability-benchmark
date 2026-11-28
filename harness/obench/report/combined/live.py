@@ -3,8 +3,9 @@
 readings. On each stack's client A (over SSH, the stack's key and known_hosts in the campaign home) a reader runs
 with a harness tree on that host that has the runs' size reader (a run's code tree, else the installed one): the stored size and identity of every benchmark table
 (obench.loaders.sizes: OpenSearch GET requests, ClickHouse SELECT statements) and the domain's cluster settings
-(GET _cluster/settings?flat_settings=true&include_defaults=true). The reader does nothing while a conductor or
-loader runs on the host (it reports `busy`).
+(GET _cluster/settings?flat_settings=true&include_defaults=true), and, per benchmark index, each primary shard's store
+(GET _cat/shards) and its segments with their committed flag (GET _cat/segments, D-408). The reader does nothing
+while a conductor or loader runs on the host (it reports `busy`).
 
 The result per run, keyed "<workload>|<label>": {run, stack, domain, same_stack_env, busy, error, live_read_at,
 os: {table: {...}}, ch: {table: {...}}, ch_cluster: {...}, settings: {code, persistent, transient, defaults}}.
@@ -75,6 +76,33 @@ try:
 except Exception as e:
     lc = {}; out["ch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
 out["live_read_at"] = [lo.get("read_at"), lc.get("read_at")]
+# D-408: each primary shard's store and its segments with their committed flag (GET only)
+try:
+    h = os_http(env)
+    out["os_shards"] = {}
+    for tbl, idx in ot.items():
+        c1, sh = h.json("GET", "/_cat/shards/%s?format=json&bytes=b&h=index,shard,prirep,state,store" % idx,
+                        timeout_s=60)
+        c2, sg = h.json("GET", "/_cat/segments/%s?format=json&bytes=b&h=index,shard,prirep,segment,size,committed"
+                        % idx, timeout_s=120)
+        if c1 != 200 or c2 != 200:
+            out.setdefault("os_shards_error", []).append("%s: %s %s" % (tbl, c1, c2))
+            continue
+        rows = {}
+        for s in sh or []:
+            if s.get("prirep") == "p":
+                rows[int(s["shard"])] = {"shard": int(s["shard"]), "store": int(s.get("store") or 0), "seg_bytes": 0,
+                                         "segments": 0, "uncommitted": 0}
+        for s in sg or []:
+            r = rows.get(int(s["shard"])) if s.get("prirep") == "p" else None
+            if r is None:
+                continue
+            r["seg_bytes"] += int(s.get("size") or 0)
+            r["segments"] += 1
+            r["uncommitted"] += 0 if str(s.get("committed")).lower() == "true" else 1
+        out["os_shards"][tbl] = [rows[k] for k in sorted(rows)]
+except Exception as e:
+    out["os_shards_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
 try:
     code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true", timeout_s=60)
     out["settings"] = {"code": code, "persistent": (j or {}).get("persistent") or {},
