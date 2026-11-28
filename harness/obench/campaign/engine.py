@@ -1748,11 +1748,12 @@ class Engine:
             extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
             extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
             extra["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
-            # D-378: the cluster settings the job expects the domain's owner to have set (G-14 fails every OS-OPT unit
-            # while one differs); written on every round job, so a job without them inherits none
+            # D-378, D-403: the job's overrides of the cluster settings the run expects the domain's owner to have set
+            # (G-14 fails every OS-OPT unit while one differs); written on every round job, so a job without them
+            # inherits none: the conductor puts them over its plan's and DEFAULT_EXPECTED (null drops a key)
             extra["os_expect_cluster_settings"] = dict(job.params.get("os_expect_cluster_settings") or {})
             from ..qualify import hooks as _hooks
-            _hooks.expected_settings(extra)
+            _hooks.expect_overrides(extra["os_expect_cluster_settings"], "job %s" % job.id)
             # D-360: the job's workload in the run env, so every process that reads env-run.json (the loader
             # workers, client B's units) names the W2 index and database; a W1 job writes none
             extra.update(workload_env(job.params))
