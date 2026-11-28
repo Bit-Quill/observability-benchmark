@@ -41,7 +41,8 @@ def test_a_holding_expected_setting_passes(monkeypatch, tmp_path):
 
 
 def test_no_expectation_records_only(monkeypatch, tmp_path):
-    r = _g14(monkeypatch, tmp_path, ANSWER, None)
+    # D-403: the default expects the slice count; a null drops it, and nothing is expected
+    r = _g14(monkeypatch, tmp_path, ANSWER, {"search.concurrent.max_slice_count": None})
     assert r["status"] == "pass" and r["expected"] == {}
 
 
@@ -51,9 +52,9 @@ def test_an_unreported_key_fails():
 
 
 def test_expected_settings_validation():
-    assert hooks.expected_settings({}) == {}
+    assert hooks.expected_settings({}) == {"search.concurrent.max_slice_count": "CPU"}      # D-403: the default
     assert hooks.expected_settings({"os_expect_cluster_settings": {"plugins.intelligence.enabled": False}}) == {
-        "plugins.intelligence.enabled": "false"}
+        "plugins.intelligence.enabled": "false", "search.concurrent.max_slice_count": "CPU"}
     with pytest.raises(ValueError):
         hooks.expected_settings({"os_expect_cluster_settings": {"cluster.routing.allocation.enable": "all"}})
     with pytest.raises(ValueError):
@@ -111,5 +112,6 @@ def test_the_run_starts_when_the_settings_hold(tmp_path, monkeypatch):
 
 
 def test_no_expectation_reads_nothing(tmp_path, monkeypatch):
-    why, calls, _ = _conductor(tmp_path, monkeypatch, ANSWER, None)
+    # D-403: only with the default dropped (null) does a run expect nothing
+    why, calls, _ = _conductor(tmp_path, monkeypatch, ANSWER, {"search.concurrent.max_slice_count": None})
     assert why is None and calls == []
