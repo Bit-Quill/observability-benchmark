@@ -11,6 +11,7 @@
     obench report --compare REPORT.. --out DIR   comparison of campaigns (their campaign-report.json, D-189)
     obench report --summary REPORT.. --out DIR   one-page summary of one or more campaigns (D-366)
     obench report --combined CAMPAIGN.. --out DIR   combined summary from the raw unit records (D-406)
+    obench report --public-copy IN OUT           repository copy of a results page, AWS identifiers masked (D-409)
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
@@ -126,6 +127,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "report" and "--compare" in argv:      # D-189: a comparison of campaigns
         from .report.compare import main as compare_main
         return int(compare_main(argv[1:]) or 0)
+    if argv and argv[0] == "report" and "--public-copy" in argv:  # D-409: the repository copy of a results page
+        from .report.publiccopy import main as public_main
+        return int(public_main(argv[1:]) or 0)
     if argv and argv[0] == "report" and "--combined" in argv:     # D-406: the combined summary from raw records
         from .report.combined import main as combined_main
         return int(combined_main(argv[1:]) or 0)
