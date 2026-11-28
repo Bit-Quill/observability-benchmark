@@ -566,7 +566,8 @@
               },
               "service.name": {
                 "type": "keyword",
-                "ignore_above": 8191
+                "ignore_above": 8191,
+                "index": false
               },
               "service.namespace": {
                 "type": "keyword",

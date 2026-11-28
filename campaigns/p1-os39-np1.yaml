@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+# Superseded by campaigns/p1-os39-np2.yaml (D-404: service.name and http.route index: false); the text below describes
+# the D-385 files this spec's runs loaded.
 # The final W1 run of the no-pipeline layouts (D-385): the ch-exact-np logs index (D-375: the ch-exact mapping with
 # no ingest pipeline, resource.attributes.service.name indexed, attributes.session.id not) and the improved-np spans
 # index (D-377: no ingest pipeline, span_attributes.http.route indexed, no span_name.text, rum.sessionId not indexed),

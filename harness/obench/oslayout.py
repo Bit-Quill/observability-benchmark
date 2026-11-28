@@ -51,8 +51,9 @@ does not apply (the index sort starts with @timestamp), nor does D-315's catalog
 
 D-375: `ch-exact-np` is the ch-exact layout with no ingest pipeline and only the fields the queries filter on
 indexed: the index is created from schemas/opensearch/chexact/obench-logs-chexact-np-index.json, the ch-exact file
-without `index.default_pipeline`, with `resource.attributes.service.name` indexed and `attributes.session.id` not
-(with the ch-exact file's settings), and
+without `index.default_pipeline` and with `attributes.session.id` not indexed (with the ch-exact file's settings;
+D-404: `resource.attributes.service.name` stays `index: false`, as in the ch-exact file, because an indexed filter
+field makes the scan take a Lucene path that loses the time-range pruning), and
 TC-ING-01 creates no pipeline. The six attribute key and item arrays stay in the mapping and stay empty. Everything
 else, the query forms included, is the ch-exact layout's.
 
@@ -318,8 +319,9 @@ NP_FAIRNESS = (
     "indexes nothing for them, while ClickHouse keeps ClickStack's six attribute text indexes (mapKeys and the "
     "*AttributeItems columns) in its storage and load time; no query reads those arrays or indexes on either system. "
     "attributes.session.id is not indexed, while ClickHouse keeps idx_session_id, which no query reads. "
-    "resource.attributes.service.name is indexed on OS-OPT only: the OS-OPT texts filter it where ClickHouse filters "
-    "ServiceName, the second key of its sort order.")
+    "resource.attributes.service.name is not indexed either (D-404): the OS-OPT texts filter it as a Parquet column, "
+    "which keeps the scan's time-range pruning, where ClickHouse filters ServiceName, the second key of its sort "
+    "order.")
 
 
 def iso_ms(text: str) -> int:

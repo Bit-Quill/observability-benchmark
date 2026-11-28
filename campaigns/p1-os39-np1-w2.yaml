@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Superseded by campaigns/p1-os39-np2-w2.yaml (D-404: the same jobs under new names beside p1-os39-np2).
 # The final W2 run (D-385) with the W2 index of D-376 (message indexing documents only, no norms, no sorted-set doc
 # values, Parquet ZSTD level 3), on the three kept stacks of campaigns/p1-os39-w2n.yaml: WX (tier XS), WS (tier S),
 # WM (tier M), each holding only its own W2 dataset. XS runs first; S and M start once XS is done (run_needs) and the
