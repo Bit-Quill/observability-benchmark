@@ -1,0 +1,96 @@
+# Contributing
+
+How to set up for development, which checks to run, and the rules every change follows. [README.md](README.md) explains
+the project; [docs/design.md](docs/design.md) describes the components.
+
+## Set up
+
+Use a Linux build host with Python 3.12, Node 20 or later, git, the AWS CLI v2, OpenSSH, cfn-lint and shellcheck. The
+checks need no AWS account: some tests run the AWS CLI with fake credentials and no network.
+
+```
+python3.12 -m venv venv
+venv/bin/pip install -e "harness[test]"
+```
+
+These packages also cover the generator tests. To run the conductor on fake backends, without AWS, run this from
+`harness/`:
+
+```
+python -m obench.cli run --plan ../plans/quick.yaml --tier XS --round-index 1 --env fake --runs <dir>
+```
+
+## Checks
+
+`tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `PY`, `CFN_LINT`, `SHELLCHECK`
+and `NPM` select the tools. Check the real exit code:
+
+```
+PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
+```
+
+| Check | Command |
+|---|---|
+| harness | `cd harness && python -m pytest -q -p no:cacheprovider tests` |
+| generator | `cd generator && python -m pytest -q -p no:cacheprovider tests` |
+| data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` (`check_all.sh` runs `test_purge_v2.py` only) |
+| workloads appendix | `python3 tools/workloads_appendix.py --check` |
+| ClickStack texts | `python tools/clickstack_overlay.py --check` (the harness suite checks it too) |
+| dashboard app | in `mission-control/`: `npm ci`, `npm run typecheck`, `npm run build`, `npm test` |
+| templates and scripts | cfn-lint on `infra/campaign/base.yaml` and `infra/mission-control/template.yaml`; `shellcheck -S warning` on the scripts |
+
+A change comes with a test in `harness/tests/` or `generator/tests/` that fails without it.
+
+## Rules for changes
+
+### Decision log
+
+[docs/decisions.md](docs/decisions.md) is append-only. It has one row per decision, with the columns ID, Date, Decision,
+Alternatives and Reason. Never edit, reorder or remove a row. A change of method gets a new row that names the rows it
+supersedes.
+
+### Generated files
+
+Never edit them by hand. Regenerate them and commit them with the change that caused them.
+
+| File | Regenerate with | After a change to |
+|---|---|---|
+| `docs/workloads-appendix.md`, the generated part of `docs/workloads.md` | `python3 tools/workloads_appendix.py` | `queries/catalog/`, `plans/`, `campaigns/`, `schemas/`, `samples/`, section 7 of `docs/test-plan.md` |
+| `queries/catalog/clickstack.yaml` | `python tools/clickstack_overlay.py` | `queries/catalog/queries.yaml` |
+| `harness/tests/fixtures/report-ref/` | `OBENCH_WRITE_REPORT_REF=1 python -m pytest -q -p no:cacheprovider tests/test_report_reference.py` in `harness/` | the report builder, or a document text the reports show |
+
+After you rewrite the report references, decompress the old and new files and confirm that only the intended text
+differs. `harness/tests/test_d179_merges_reported.py` pins their hashes; update those for the same reason only.
+
+### Machine-read documents
+
+The code parses the decision log, `docs/test-plan.md` sections 7 (test cases) and 11 (gates), and `docs/test-purpose.md`
+sections 1 and 2. Keep their table format and every id. Code comments cite document sections by number (for example
+`docs/operations.md section 7`): keep each number on its topic, or update every comment that cites it.
+
+### Pre-built bodies
+
+The tier M OS-OPT bulk bodies are built once, and their manifest records `obench.loaders.prebuilt.code_hash()`. The
+loader refuses bodies with another hash. The hash covers `harness/obench/loaders/{osdocs,placement,prebuilt}.py`,
+`harness/obench/osmapping.py` and the logs and spans index bodies in `schemas/opensearch/` and
+`schemas/opensearch/legacy/`: a change to them means building the bodies again. Print the hash from `harness/` with
+`python -c "from obench.loaders import prebuilt; print(prebuilt.code_hash())"`. For the published bodies it is
+`04e1918f07b93d51...`.
+
+### No environment identifiers
+
+Code, docs, data, tests and commit messages contain no real account ids, host names, endpoints, IP addresses, instance
+ids, bucket names or ARNs. Use placeholders (`<account>`, `<profile>`, `<bucket>`, `<your-ip>/32`) and documentation
+addresses (`192.0.2.0/24`). Datasets come only from `generator/`. Raw run data stays in the run archives; a published
+page goes under `results/` as a public copy ([results/p1-os39-np2/README.md](results/p1-os39-np2/README.md)).
+
+### Cloud resources
+
+Provision cloud resources only through the repository's templates and scripts, so that a fresh account deploys with
+`deploy/up.sh`.
+
+### Licence headers
+
+The code is licensed under the Apache License 2.0. A new source file (Python, shell, YAML, SQL, TypeScript) starts with
+the comment `SPDX-License-Identifier: Apache-2.0`, after the shebang line if there is one. A file copied from a third
+party keeps its own licence header and is listed in [docs/third-party.md](docs/third-party.md) and [NOTICE](NOTICE).
