@@ -1,6 +1,12 @@
-# OpenTelemetry Collector exporter tables (system `ch`): runs recorded with them only
+# OpenTelemetry Collector exporter tables (system `ch`)
 
-No plan of this repository creates or loads these tables any more (D-158): ClickHouse runs the ClickStack schema
-(`../clickstack/`, system `cs`). The two files stay here, unchanged, because the reports of runs recorded with system
-`ch` compare those runs' live tables and recorded file hashes with them, and the catalog's `clickhouse_sql` source
-texts are written on this layout (`tools/clickstack_overlay.py` builds the ClickStack texts that run from them).
+These are the logs and traces table templates of the OpenTelemetry Collector ClickHouse exporter
+(opentelemetry-collector-contrib v0.159.0), kept unchanged below their headers. The published runs do not use them:
+ClickHouse runs the ClickStack schema ([`../clickstack/`](../clickstack/), system `cs`).
+
+The files stay because other code reads them:
+
+- The catalog's `clickhouse_sql` texts are written on this layout. `tools/clickstack_overlay.py` builds the
+  ClickStack texts from them.
+- `harness/obench/chschema.py` creates these tables for a run with system `ch`. The report of such a run compares the
+  live tables and the recorded file hashes with these files.
