@@ -283,37 +283,6 @@ SPECS = {"flv3-os37": ("MB", "OS 3.7", "us-west-2", "flv2-os37"),
          "flv3-os39-new": ("EA1", "OS 3.9 new build (external, dedicated managers)", "eu-west-1", "flv2-os39-mgr")}
 
 
-@pytest.mark.parametrize("name", sorted(SPECS))
-def test_flv3_specs(name):
-    from obench.campaign import campreport
-    from obench.campaign.spec import load_spec
-    stack, label, region, ref = SPECS[name]
-    p = ROOT / "campaigns" / (name + ".yaml")
-    s, r = load_spec(str(p)), yaml.safe_load((ROOT / "campaigns" / (ref + ".yaml")).read_text())
-    assert s.doc["name"] == name and s.doc["region"] == region and s.doc["pins"]["os_label"] == label
-    assert s.doc["topology"] == r["topology"]
-    for k in ("ch_tag", "types"):
-        assert s.doc["pins"][k] == r["pins"][k], k
-    assert s.doc["dataset"] == r["dataset"] and s.doc["frozen"] == r["frozen"]
-    (j,) = s.jobs
-    assert (j.id, j.kind, j.stack, j.round, j.plan) == (name + "-s", "round", stack, 1, "plans/p0-S.yaml")
-    assert j.loader_from == ["sweep"] and j.params["tiers"] == ["S"] and not j.teardown and not j.needs
-    assert campreport.groups(type("E", (), {"spec": s})()) == [None]
-    txt = p.read_text()
-    assert "D-272" in txt and "amazonaws" not in txt and not any(c.isdigit() and len(w) == 12 and w.isdigit()
-                                                                    for w in txt.split() for c in w[:1])
-    if name == "flv3-os39-new":
-        assert s.doc["pins"]["az_id"] == "euw1-az1" and s.doc["placements"] == {"euw1-az1": ["EA1"]}
-        assert "GET / p90 lower on euw1-az3" in s.doc["pins"]["az_choice"] and "AZ_ID_TBD" not in txt
-        assert s.doc["topology"] == "headline-v2-extos" and s.doc["pins"]["os_version"] == "3.9.0"
-        for x in ("3 x or2.4xlarge.search", "3 x m7g.large.search", "1000 GiB / 9000 IOPS", "eu-west-1c", "2026-11-23"):
-            assert x in txt, x
-    else:
-        for k in ("az_id", "az_choice", "os_version", "os_service_software"):
-            assert s.doc["pins"].get(k) == r["pins"].get(k), k
-        assert s.doc["placements"] == r["placements"]
-
-
 # ------------------------------------------------------------------ D-271 in D-269's setup readings and D-267's appendix
 def test_setup_capture_keeps_the_tracked_settings():
     from obench import setupcap

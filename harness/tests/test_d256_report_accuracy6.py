@@ -232,7 +232,7 @@ def test_a_re_rendered_round_keeps_its_titles_and_archive_verdict(tmp_path):
     from obench.report.model import RunModel
     rd = _run(tmp_path, "t7", queries="Q7,Q11")
     rj = json.load(open(rd.p("run.json")))
-    rj["plan"] = "/elsewhere/plans/p0-quick.yaml"                         # the plan file of another host
+    rj["plan"] = "/elsewhere/plans/quick.yaml"                         # the plan file of another host
     json.dump(rj, open(rd.p("run.json"), "w"))
     unit = "r1-TC-SER-01-os"
     m0 = RunModel(rd.path, recorded_gates=True)

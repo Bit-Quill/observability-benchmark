@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# D-185 post-plan: the over-limit probe (TC-SER-06) alone, on a P0 tier M round's loaded data, for a round that
-# started before TC-SER-06 was in plans/p0-M.yaml (a resumed round runs only the steps it recorded). Run as a
-# post-plan on the same stack and load (`obench run --plan plans/p0-M-overlimit.yaml --round-index N --reuse-load
-# --results-from <round run>`): it reads the round's TC-SER-01 and TC-SER-02 units from the round's run.
-schema: obench-plan/1
-extends: p0-M.yaml
-name: p0-M-overlimit
-keep_tests: [TC-SER-06]

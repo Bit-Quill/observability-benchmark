@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# TC-ING-02 (D-119) on tier S: plans/ing02-M.yaml unchanged. Tier S has no pre-built bodies, so the client builds the
-# NDJSON bodies from the Parquet files the way the pre-built bodies are cut (the same documents and bytes OS-OPT's
-# Parquet path sends).
-schema: obench-plan/1
-extends: ing02-M.yaml
-name: ing02-S
-tier: S

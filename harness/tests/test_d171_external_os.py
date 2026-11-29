@@ -548,7 +548,7 @@ def test_an_eu_west_1_controller_attaches_to_the_us_west_2_hub_in_its_region(tmp
     oc = _oneclick()
     e = object.__new__(oc.Env)
     e.a = argparse.Namespace(mc="hub", app=None, controls="false", allow_cidr=[], profile="p",
-                             spec="campaigns/eu-xs-dry-run-01.yaml")
+                             spec="campaigns/p1-os39-np2.yaml")
     e.cid, e.region, e._hub_reg = "p0eu1", "eu-west-1", "us-west-2"
     e.key, e.state = tmp_path / "k.pem", tmp_path
     e.hub_exists = lambda: True
@@ -559,7 +559,7 @@ def test_an_eu_west_1_controller_attaches_to_the_us_west_2_hub_in_its_region(tmp
     [cmd] = ran
     assert cmd[cmd.index("--region") + 1] == "us-west-2" and "--app" not in cmd and "--controls" not in cmd
     assert "--ttl" not in cmd and "--allow-cidr" not in cmd           # the hub keeps its own TTL, controls and app
-    assert url.startswith("https://mc.example/mc/#c=p0eu1-eu-xs-dry-run-01")
+    assert url.startswith("https://mc.example/mc/#c=p0eu1-p1-os39-np2")
 
 
 def test_hub_attach_adds_only_the_controller_and_keeps_the_hub_parameters(tmp_path):

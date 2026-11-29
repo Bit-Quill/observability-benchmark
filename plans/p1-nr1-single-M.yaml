@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# D-302 (a): every current test of a p0-M round on the loaded single-layout data, without a load (D-294): the setup
-# checks, the per-request floors, the answer checks, every serial latency test and the A/A noise floor of
-# plans/p1-ser-M.yaml (D-294), then storage (TC-STO-01, D-295) and time-range scaling (TC-WIN-01, D-297) of
-# plans/p1-stowin-M.yaml (D-298), each with its queries and parameters. It extends headline-T0.yaml (keep_tests cannot
-# select TC-STO-01 or TC-WIN-01 from p0-M.yaml, which dropped them) and repeats p0-M's TC-CAL-02 and TC-SER-06.
+# The tests of a P0 tier M round without a load step, on data loaded before (D-294): the setup checks, the
+# per-request floors, storage (TC-STO-01), the answer checks, every serial latency test, the A/A noise floor and
+# time-range scaling (TC-WIN-01). It extends headline-T0.yaml (keep_tests below) and adds TC-CAL-02 and TC-SER-06
+# with the parameters of plans/p0-M.yaml.
 schema: obench-plan/1
 extends: headline-T0.yaml
 name: p1-nr1-single-M

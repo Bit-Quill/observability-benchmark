@@ -19,16 +19,31 @@ from obench.campaign.cli import main as campaign_main
 from test_campaign import FakeEngine, fake_env
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = "campaigns/s-dry-run-02.yaml"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "campaigns"
+SPEC = "campaigns/s-dry-run-02.yaml"        # in the ctl fixture's code tree (from fixtures/campaigns/)
+SPEC_OC = "campaigns/p1-os39-np2.yaml"      # in this checkout: what deploy/oneclick.py campaign-add reads
 STACKS = ["SA=ra2", "SB=rb1"]
+
+
+def code_tree(path, *specs):
+    """This checkout at `path` (links to its files) with the named fixture specs as its only campaigns."""
+    path.mkdir()
+    for p in ROOT.iterdir():
+        if p.name not in ("campaigns", ".git"):
+            (path / p.name).symlink_to(p, target_is_directory=p.is_dir())
+    (path / "campaigns").mkdir()
+    for s in specs:
+        (path / "campaigns" / s).write_bytes((FIXTURES / s).read_bytes())
+    return path
 
 
 @pytest.fixture
 def ctl(tmp_path, monkeypatch):
     """A controller home: its bindings (stacks MA2 -> ra2, MB1 -> rb1, MB3 -> rb3), the stacks' env.json and
-    known_hosts, the registry; the code tree is this repository."""
+    known_hosts, the registry; the code tree is this repository with fixture specs as its campaigns."""
     home = tmp_path / "opt"
-    b = {"campaign_id": "d1", "home": str(home), "src": str(ROOT), "key_dir": str(home / "keys"),
+    src = code_tree(tmp_path / "src", "s-dry-run-02.yaml", "s-dry-run-03.yaml")
+    b = {"campaign_id": "d1", "home": str(home), "src": str(src), "key_dir": str(home / "keys"),
          "mirror": "s3://d1-data/runs/d1/", "status_s3": "s3://d1-data/runs/d1/status/", "ttl": "2026-12-01T00:00:00Z",
          "ssh_cidrs": ["198.51.100.9/32"], "registry": str(home / "campaigns.json"), "mc_hub": True,
          "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"}},
@@ -115,9 +130,10 @@ def test_add_creates_the_instance_starts_its_unit_and_checks_the_first_poll(ctl)
                "env_from": str(ctl / "stacks" / "rb1" / "env.json")}}
     assert "run_signals" not in b                       # the controller's own run signals are not carried over
     assert (inst / "instance.env").read_text() == "SPEC=%s\nBINDINGS=%s\nPOLL_S=60\n" % (
-        (ROOT / SPEC).resolve(), inst / "bindings.yaml")
-    assert sh.calls[:3] == [["sudo", "install", "-m", "0644", str(ROOT / "infra/campaign/obench-campaign@.service"),
-                             instance.UNIT_FILE], ["sudo", "systemctl", "daemon-reload"],
+        (ctl.parent / "src" / SPEC).resolve(), inst / "bindings.yaml")
+    unit = str(ctl.parent / "src" / "infra/campaign/obench-campaign@.service")
+    assert sh.calls[:3] == [["sudo", "install", "-m", "0644", unit, instance.UNIT_FILE],
+                            ["sudo", "systemctl", "daemon-reload"],
                             ["sudo", "systemctl", "enable", "--now", "obench-campaign@s-dry-run-02.service"]]
     st = json.loads((inst / "home" / "state" / "campaign-state.json").read_text())
     for jid, run in (("s-dry-run-02-a", "ra2"), ("s-dry-run-02-b", "rb1")):
@@ -300,23 +316,23 @@ def _env(oc, tmp_path, remote_sha):
 
 
 def test_oneclick_runs_campaign_add_on_the_controller_when_the_spec_matches(oc, tmp_path):
-    sha = hashlib.sha256((ROOT / SPEC).read_bytes()).hexdigest()
+    sha = hashlib.sha256((ROOT / SPEC_OC).read_bytes()).hexdigest()
     e = _env(oc, tmp_path, sha)
-    assert e.campaign_add(SPEC, STACKS, hold=True, ttl="2027-01-20T00:00:00Z") == 0
+    assert e.campaign_add(SPEC_OC, STACKS, hold=True, ttl="2027-01-20T00:00:00Z") == 0
     (k1, ip1, c1), (k2, ip2, c2) = e.cmds
-    assert (k1, ip1) == ("out", "203.0.113.5") and c1 == "sha256sum /opt/obench-campaign/src/%s" % SPEC
+    assert (k1, ip1) == ("out", "203.0.113.5") and c1 == "sha256sum /opt/obench-campaign/src/%s" % SPEC_OC
     assert k2 == "run" and c2 == (
         "cd /opt/obench-campaign/src/harness && /opt/obench-campaign/venv/bin/python -m obench.cli campaign add "
         "--bindings /opt/obench-campaign/bindings.yaml --spec %s --stack SA=ra2 --stack SB=rb1 --wait-s 600 --hold "
-        "--ttl 2027-01-20T00:00:00Z" % SPEC)
+        "--ttl 2027-01-20T00:00:00Z" % SPEC_OC)
 
 
 @pytest.mark.parametrize("remote,args,msg", [
-    ("0" * 64, (SPEC, STACKS), "differs on the controller"),
-    (None, (SPEC, STACKS), "missing"),
+    ("0" * 64, (SPEC_OC, STACKS), "differs on the controller"),
+    (None, (SPEC_OC, STACKS), "missing"),
     ("x", ("campaigns/../x.yaml", STACKS), "give campaigns/<name>.yaml"),
-    ("x", (SPEC, ["SA=ra2", "SB=r;b"]), "give LOGICAL=RUN"),
-    ("x", (SPEC, []), "at least one --stack")])
+    ("x", (SPEC_OC, ["SA=ra2", "SB=r;b"]), "give LOGICAL=RUN"),
+    ("x", (SPEC_OC, []), "at least one --stack")])
 def test_oneclick_campaign_add_refuses_before_it_runs_anything(oc, tmp_path, remote, args, msg):
     e = _env(oc, tmp_path, remote)
     with pytest.raises(SystemExit, match=msg):
@@ -333,8 +349,11 @@ def _stage(ctl, name="stage"):
     """A code tree as deploy/campaign-add.sh --tree unpacks it beside the shared one."""
     import shutil
     st = ctl / name
-    for d in ("campaigns", "plans", "infra/campaign"):
+    for d in ("plans", "infra/campaign"):
         shutil.copytree(ROOT / d, st / d)
+    (st / "campaigns").mkdir()
+    for s in ("s-dry-run-02.yaml", "s-dry-run-03.yaml"):
+        shutil.copy(FIXTURES / s, st / "campaigns" / s)
     (st / "harness" / "obench" / "campaign").mkdir(parents=True)
     (st / "harness" / "obench" / "campaign" / "engine.py").write_text("# the tree's engine\n")
     return st
@@ -358,7 +377,8 @@ def test_tree_makes_the_instance_run_from_its_own_tree_and_leaves_the_shared_one
     assert sh.calls[i + 2] == ["sudo", "systemctl", "enable", "--now", "obench-campaign@s-dry-run-03.service"]
     st_ = json.loads((inst / "home" / "state" / "campaign-state.json").read_text())
     assert [v["phase"] for v in st_["jobs"].values()] == ["checking", "checking"]
-    assert yaml.safe_load((ctl / "bindings.yaml").read_text())["src"] == str(ROOT)    # the shared tree: unchanged
+    shared = yaml.safe_load((ctl / "bindings.yaml").read_text())["src"]
+    assert shared == str(ctl.parent / "src")                                      # the shared tree: unchanged
 
 
 def test_tree_refusals_write_nothing(ctl):
@@ -384,7 +404,7 @@ def test_without_tree_a_left_drop_in_is_removed_and_the_shared_tree_is_used(ctl)
     assert _add(ctl, sh)[0] == 0
     assert not dropin.exists() and ["sudo", "rm", "-f", str(dropin)] in sh.calls
     b = yaml.safe_load((ctl / "instances" / "s-dry-run-02" / "bindings.yaml").read_text())
-    assert b["src"] == str(ROOT)
+    assert b["src"] == str(ctl.parent / "src")
 
 
 def test_the_publisher_reads_the_instances_spec_from_its_own_tree(ctl):
@@ -397,7 +417,7 @@ def test_the_publisher_reads_the_instances_spec_from_its_own_tree(ctl):
 
 
 def test_oneclick_tree_archives_the_commit_and_runs_the_add_from_that_tree(oc, tmp_path):
-    blob = (ROOT / SPEC3).read_bytes()
+    blob = (FIXTURES / "s-dry-run-03.yaml").read_bytes()
     e = _env(oc, tmp_path, hashlib.sha256(blob).hexdigest())
     git = []
 
@@ -425,7 +445,7 @@ def test_oneclick_tree_archives_the_commit_and_runs_the_add_from_that_tree(oc, t
 
 def test_oneclick_tree_refuses_a_spec_that_differs_and_removes_the_staging_tree(oc, tmp_path):
     e = _env(oc, tmp_path, "0" * 64)
-    blob = (ROOT / SPEC3).read_bytes()
+    blob = (FIXTURES / "s-dry-run-03.yaml").read_bytes()
     e.git = lambda *a, text=False: subprocess.CompletedProcess(a, 0, COMMIT + "\n" if a[0] == "rev-parse" else (
         blob if a[0] == "show" else b""), b"")
     e.scp = lambda ip, src, dst: None

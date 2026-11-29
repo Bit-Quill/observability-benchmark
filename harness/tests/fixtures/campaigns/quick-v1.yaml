@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: quick-v1
+topology: smoke
+region: us-west-2
+estimate_h: 0.5
+pins: {az_id: usw2-az2}
+dataset:
+  tier: S
+  tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42}
+  ready_marker: _VERIFIED
+  pins:
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+jobs:
+  - id: quick
+    kind: quick
+    stack: A
+    plan: plans/quick.yaml
+    scored: false
+    teardown: false
+    estimate_h: 0.5
+    params:
+      tiers: [XS, S]
+      stacks: [A, C, D, E]
+      groups_per_tier: 2
+      qualify_once: true
+      loader: {os_procs: 96, ch_procs: 12, bulk_mb: 10}
