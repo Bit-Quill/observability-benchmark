@@ -25,5 +25,5 @@ It contains:
   Service Developer Guide (attribution in docs/third-party.md).
 
 Software the benchmark downloads or depends on at run time (OpenSearch, ClickHouse,
-OpenTelemetry Demo, Locust, Python libraries, AWS CDK) is listed with its licence in
-docs/third-party.md and is not redistributed here.
+OpenTelemetry Demo, Locust, Python libraries, the Mission Control web libraries) is listed with its
+licence in docs/third-party.md and is not redistributed here.
