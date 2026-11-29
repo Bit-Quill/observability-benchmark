@@ -120,32 +120,6 @@ def test_replay_of_the_tier_s_probe_on_clickhouse_extends():
     assert calls[0] == 2400.0 and rp["stop"] == "saturated" and rp["saturated_at"] == "probe-x2"
 
 
-def test_m_core_q_plan_scope():
-    """D-78, D-104: the reduced M plan runs the queries that run or cover the OTel set and their throughput tests; D-98:
-    TC-VAL-02 (with G-20) runs in the round, right after TC-VAL-01."""
-    import os
-    from obench import catalog
-    from obench.cli import load_plan
-    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q.yaml"))
-    ids = [t.id for t in plan.tests]
-    assert set(ids) == {"TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "TC-CAL-01", "COMPAT", "TC-ING-01",
-                        "TC-STO-01", "TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04",
-                        "SAT-PROBE", "TC-CON-04", "TC-CAP-01", "TC-HOLD-01", "TC-PEAK-01"}
-    t = {x.id: x for x in plan.tests}
-    # D-99: logs scored on every system; D-140: no qlogs targets; D-144: ClickStack too
-    assert t["TC-ING-01"].params["targets"] == {"os": ["logs"], "cs": ["logs"]}
-    assert all("cs" in x.systems for x in plan.tests if not x.id.startswith("TC-ENV-"))
-    assert t["TC-ING-01"].params["scored_targets"] == ["logs"]
-    assert t["SAT-PROBE"].params["query"] == "Q7" and t["TC-CON-04"].params["mix"] == "M-Q"
-    cat = catalog.load()
-    covers = {q for q in cat.ids() if any(s[:2] in ("QA", "QB") for s in
-                                          [cat.get(q).meta.get("source", "")] + list(cat.get(q).meta.get("covers") or []))}
-    assert set(t["TC-VAL-01"].queries) == covers and len(covers) == 20
-    assert set(t["TC-SER-01"].queries) == covers                      # D-292: Q25 and Q36 are timed too
-    assert all(cat.get(q).data in ("logs", "qlogs") for q in covers)     # the plan loads no spans
-    assert t["TC-HOLD-01"].params["of"] == ["TC-CON-04"] and t["TC-PEAK-01"].params["of"] == ["TC-CON-04"]
-
-
 def _peak_result(last):
     """A TC-PEAK-01 part as run_peak writes it: the planned +25% steps, then x1.5 steps up to the one the ramp
     stopped on, which is also the highest achieved rate (the peak), so no step lies above it."""

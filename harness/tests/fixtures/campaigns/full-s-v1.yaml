@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: full-s-v1
+topology: smoke
+region: us-west-2
+estimate_h: 48
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.4.207-stable
+  types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
+dataset:
+  tier: S
+  tiers: {S: datasets/v3/S/42, XS: datasets/v3/XS/42}
+  manifest_sha256: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, source: datasets/v3/XS/42,
+                       manifest_sha256: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb}
+
+post_plan: {plan: plans/throughput-S.yaml, kinds: [round, repro], estimate_h: 10.5}
+
+jobs:
+  - {id: t0-r1, kind: round, stack: S1, plan: plans/full-S.yaml, round: 1, estimate_h: 12}
+  - {id: t0-r2, kind: round, stack: S2, plan: plans/full-S.yaml, round: 2, estimate_h: 11}
+  - {id: t0-r3, kind: round, stack: S3, plan: plans/full-S.yaml, round: 3, estimate_h: 13}
+  - {id: repro, kind: repro, stack: R, plan: plans/full-S.yaml, round: 1, needs: [t0-r1], estimate_h: 12}

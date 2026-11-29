@@ -7,24 +7,24 @@ Source of truth: the argument parser in `deploy/oneclick.py` (`main`) and the he
 
 | Option | Default | Use |
 |---|---|---|
-| `--campaign-id ID` | required | the deployment id: names every resource (`obench-<ID>-base`, `obench-data-<ID>-<account>`) and prefixes the dashboard keys of its campaigns in the hub (`<ID>-<campaign>`); `hub` and `mc-hub*` are reserved; the stack run ids are `<ID>` + the spec's stack name in lower case (for example `<ID>s1`). Use a new id for every environment |
+| `--campaign-id ID` | required | the deployment id: names every resource (`obench-<ID>-base`, `obench-data-<ID>-<account>`) and prefixes the dashboard keys of its campaigns in the hub (`<ID>-<campaign>`). With the hub: 2 to 21 of a-z and 0-9, no `-`; `hub` and `mc-hub*` are reserved. The stack run ids are `<ID>` + the spec's stack name in lower case (`<ID>xa`), at most 12 characters. Use a new id for every environment |
 | `--profile P` | default credential chain | the named AWS profile of the home account; passed on to every AWS call and to the build host and Mission Control scripts |
-| `--spec FILE` | `campaigns/smoke-v1.yaml` | campaign spec, relative to the repository |
+| `--spec FILE` | required | campaign spec, relative to the repository (`campaigns/p1-os39-np2.yaml`); no default |
 | `--ssh-cidr CIDR` | required, repeatable | SSH source ranges for the controller (IPv4, /24 or narrower). Add every address your shell may leave from (a NAT pool), and the proxy host's address when `OBENCH_SSH_PROXY` is set |
-| `--dataset-root s3://BUCKET/` | required | holds the spec's tiers at their spec paths (`datasets/v3/<tier>/<seed>/`); a prefix (`s3://BUCKET/PREFIX/`) also works |
+| `--dataset-root s3://BUCKET/` | required | holds the spec's tiers, pre-built bodies and samples at their spec paths (`datasets/v5/<tier>/42/`); a prefix (`s3://BUCKET/PREFIX/`) also works. The W2 tiers are not copied |
 | `--allow-cidr CIDR` | none, repeatable | dashboard allowlist entries besides the controller's own address (IPv4 /24 to /32) |
 | `--controls true\|false` | `false` | Mission Control run controls: writes the engine's `commands_s3` for the dashboard and, when `up` creates the hub (or with `--mc own`), sets `ControlsEnabled`; an existing hub keeps its setting (`deploy/mc-hub.sh attach ... --controls true` changes it) |
 | `--mc hub\|own` | `hub` | `hub`: the account's Mission Control `obench-mc-hub` (created when missing, kept by `down`); `own`: a stack `obench-mc-<ID>` for this deployment, deleted by `down` |
 | `--no-start` | off | stop after Mission Control; start the engine later with `sudo systemctl enable --now obench-campaign.service` on the controller |
 | `--app APP.tgz` | build on a temporary host when a dashboard stack is created | a pre-built dashboard app (for example `~/.obench/<ID>/build/app-dist.tgz` from an earlier `up`); skips the build host. An existing hub reuses its own app unless this is given |
 | `--state DIR` | `~/.obench/<ID>` | operator state directory. Use one per campaign id |
-| `--ttl ISO` | now + 2 days | `TTL` tag of everything `up` creates (the hub excepted: 180 days when created), a `--mc own` dashboard stack's `Ttl` and the TTL of the stacks the engine deploys. `obench extend --env <env.json> --ttl <UTC time>` (on the controller) moves a stack's TTL |
+| `--ttl ISO` | now + 60 days | `TTL` tag of everything `up` creates (the hub excepted: 180 days when created), a `--mc own` dashboard stack's `Ttl` and the TTL of the stacks the engine deploys. `obench extend --env <env.json> --ttl <UTC time>` (on the controller) moves a stack's TTL |
 | `--keep-free-vcpu N` | 0 | refuse to start when fewer than N vCPU would stay free for other work |
 | `--subnet ID` | the default subnet of `--az-id` | a subnet in the pinned AZ ID |
-| `--az-id ID` | `usw2-az2` | the AZ ID of the controller's subnet; keep it equal to the spec's `pins.az_id`, which the engine's stack guards check |
-| `--placement-subnet AZID=SUBNET` | the default subnet of each AZ ID | the subnet of an AZ ID of the spec's `placements` (D-115), repeatable; `deploy/placement-net.sh up` prints the value |
-| `--region R` | `us-west-2` | the deployment's region; when the account's hub is in another region, `up` attaches to it there (D-171) |
-| `--os-external FILE` | none | D-171: a spec whose topology has an external OpenSearch domain (`headline-v2-extos`) needs it, any other spec refuses it. FILE is the operator's private target file, mode 600 (endpoint, `auth: basic`, user, password, declared hardware); the bindings get `os` without the password, and the user and password reach the controller only as a mode-600 file (docs/operations.md, "External OpenSearch target") |
+| `--az-id ID` | `usw2-az2` | the AZ ID of the controller's subnet; pass the spec's `pins.az_id` (`euw1-az2` for the published specs), which the engine's stack guards check |
+| `--placement-subnet AZID=SUBNET` | the default subnet of each AZ ID | the subnet of an AZ ID of the spec's `placements`, repeatable; `deploy/placement-net.sh up` creates a network and prints the value |
+| `--region R` | `us-west-2` | the deployment's region. `up` does not read it from the spec: pass the spec's `region` (`eu-west-1` for the published specs). When the account's hub is in another region, `up` attaches to it there |
+| `--os-external FILE` | none | a spec whose topology has an external OpenSearch domain (`headline-v2-extos`) needs it, any other spec refuses it. FILE is the operator's private target file, mode 600; the password reaches the controller only as a mode-600 file ([operations.md](../../../docs/operations.md) section 4.5) |
 | `--controller-type T` | `c7g.large` | |
 | `--owner NAME` | `$USER` | recorded in the bindings |
 
@@ -49,7 +49,7 @@ never deleted, `[3/5]` the controller,
 `[4/5]` the base stack and the data bucket (emptied first), `[5/5]` verify empty. Success is `DOWN=ok verified empty`,
 with the report in `<state>/verify-empty.json` (`verify-empty-<key>.json` per added account).
 
-## `deploy/start.sh` (D-168)
+## `deploy/start.sh`
 
 ```bash
 ./deploy/start.sh --profile <profile> --campaign-id <campaign-id> [--state <dir>] [--stacks <run-id>,<run-id> | all]
@@ -58,30 +58,30 @@ with the report in `<state>/verify-empty.json` (`verify-empty-<key>.json` per ad
 Starts a stopped deployment: `[1/3]` the controller (found by its Name tag `obench-<campaign-id>-ctl`; started only
 when stopped), waited for until it runs with both status checks ok on its Elastic IP, `[2/3]` SSH, `[3/3]` `obench env
 start` on the controller for each `--stacks` run id only (the stack's hosts started, the new public addresses in
-env.json and its S3 copy, the stack's known_hosts refreshed); `--stacks all` (D-341) takes every stack with an env.json
-in the controller's `stacks/` that is not torn down, those an added campaign deployed included. Success is `START=ok`. Rerunning continues from what
-runs. The controller's enabled engine units start with it: stop them first when their jobs must not run.
+env.json and its S3 copy, the stack's known_hosts refreshed); `--stacks all` takes every stack with an env.json
+in the controller's `stacks/` that is not torn down, those an added campaign deployed included. Success is
+`START=ok`. Rerunning continues from what runs. The controller's enabled engine units start with it: stop them first when their jobs must not run.
 
-## `deploy/campaign-add.sh` (D-170)
+## `deploy/campaign-add.sh`
 
 ```bash
-./deploy/campaign-add.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/<spec>.yaml \
-    --stack <name>=<run-id> [--stack ...] [--new-stack <name> ...] [--keep-free-vcpu N] [--tree <commit>] [--hold] \
+./deploy/campaign-add.sh --profile <profile> --campaign-id <campaign-id> --region <region> \
+    --spec campaigns/<spec>.yaml [--stack <name>=<run-id> ...] [--new-stack <name> ...] [--keep-free-vcpu N] [--tree <commit>] [--hold] \
     [--ttl <UTC time>] [--replace] [--wait-s 600] [--state <dir>]
 ```
 
-Adds a campaign to a running controller as its own engine instance on kept stacks: `[1/2]` the spec's SHA-256 here
+Adds a campaign to a running controller as its own engine instance: `[1/2]` the spec's SHA-256 here
 and in the controller's code tree must match, `[2/2]` `obench campaign add` on the controller (instance directory,
 bindings with only the given stacks as existing stacks, the `obench-campaign@<name>` unit started, its first poll
-checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. `--tree <commit>` (D-173) runs the instance from its own
+checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. `--tree <commit>` runs the instance from its own
 code tree, `git archive` of that commit in `/opt/obench-campaign/src-<name>`, so a newer commit never changes the
 shared tree another campaign runs from. Without `--new-stack` nothing is deployed and nothing is created in AWS.
-`--new-stack <name>` (D-340, D-341) names a stack of the spec the instance's engine deploys (run id
+`--new-stack <name>` names a stack of the spec the instance's engine deploys (run id
 `<campaign-id><name>` in lower case), after a preflight that prints the vCPU, Elastic IP and dataset arithmetic; it
-becomes a kept stack of the controller that a later `--stack` binds and `down.sh` tears down. See
-[operations.md](../../../docs/operations.md) "Run another campaign on a running controller".
+becomes a kept stack of the controller that a later `--stack` binds and `down.sh` tears down. Pass the
+controller's `--region` (the default is `us-west-2`). See [operations.md](../../../docs/operations.md) section 4.2.
 
-## `deploy/os-update.sh` (D-343)
+## `deploy/os-update.sh`
 
 ```bash
 ./deploy/os-update.sh --profile <profile> --campaign-id <campaign-id> --stacks <run-id>,<run-id> --to <build> \
@@ -90,13 +90,13 @@ becomes a kept stack of the controller that a later `--stack` binds and `down.sh
 ```
 
 Updates the OpenSearch domains of kept stacks to a service-software build: `[1/3]` `git archive` of `--tree` unpacked
-on the controller, `[2/3]` a dry run of every stack (refusals, capture, D-294 and D-249 checks; read-only), `[3/3]`
+on the controller, `[2/3]` a dry run of every stack (refusals, capture, data and settings checks; read-only), `[3/3]`
 the updates started detached, one after the other (stopping at the first failure) or with `--parallel` at once.
 `--dry-run` stops after step 2 (`OS_UPDATE=dry-run ok`); success of the start is `OS_UPDATE=started`, of each update
 `SOFTWARE_UPDATE=ok rc=0` in `stacks/<run>/software-update-<UTC>.log`. `--status` prints each stack's latest record.
-See [operations.md](../../../docs/operations.md) "Update the service software of kept stacks".
+See [operations.md](../../../docs/operations.md) section 4.4.
 
-## `deploy/mc-hub.sh` (the hub, D-109)
+## `deploy/mc-hub.sh` (the hub)
 
 ```bash
 S=~/.obench/<campaign-id>
@@ -111,6 +111,7 @@ B="--bindings-remote /opt/obench-campaign/bindings.yaml --python-remote /opt/obe
 ./deploy/mc-hub.sh down --confirm obench-mc-hub --profile <profile>
 ```
 
+Every command takes `--region <the hub's region>` (default `AWS_REGION`, else `us-west-2`).
 `attach` creates the hub when it is missing (`--app` required, `--ttl`, `--controls`), adds the controller's address
 and every `--allow-cidr`, installs the hub publisher and truth check on the controller in place of its own publisher
 (the engine is not touched) and checks the gate. `allow` changes operator entries; `--ssh-host` is any attached

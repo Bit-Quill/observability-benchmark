@@ -19,7 +19,7 @@ def cat():
     return catalog.load()
 
 
-@pytest.mark.parametrize("name,queries", [("headline-T0.yaml", 45), ("m-core-q.yaml", 20)])
+@pytest.mark.parametrize("name,queries", [("headline-T0.yaml", 45)])
 def test_scored_plans_run_tc_val_02_with_g20_before_timing(cat, name, queries):
     p = plan.load(os.path.join(PLANS, name), cat, cli.executor_types())
     ids = [t.id for t in p.tests]

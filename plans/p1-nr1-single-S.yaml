@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# D-302 (a) on tier S: plans/p1-nr1-single-M.yaml, every test and parameter unchanged, on tier S.
-schema: obench-plan/1
-extends: p1-nr1-single-M.yaml
-name: p1-nr1-single-S
-tier: S

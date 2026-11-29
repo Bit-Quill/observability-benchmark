@@ -250,13 +250,3 @@ def test_mission_control_sweep_detail():
     assert d.startswith("r1-TC-CON-04-os: step 7.07% at 14.9 req/s offered, 2100 OK, 3 errors, p99 2571 ms")
     assert "last step 5%: 10.4 of 10.5 req/s OK, p99 1285 ms" in d
     assert sweep_detail({"counters": {}}) is None and sweep_detail(None) is None
-
-
-def test_d79_plan_reruns_the_three_throughput_units():
-    import os
-    from obench import catalog
-    from obench.cli import load_plan
-    from obench.select import Selection, build_steps
-    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-d79.yaml"))
-    keys = [s.key for s in build_steps(plan, Selection.from_args(round_index=2, reuse_load=True))]
-    assert keys == ["r2-TC-CON-04", "r2-TC-HOLD-01", "r2-TC-PEAK-01"]

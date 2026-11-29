@@ -127,8 +127,6 @@ def test_headline_plan_covers_section7(cat):
     ids = [t for t in ids if t not in ("TC-CAL-02", "TC-SER-06")]   # D-181, D-185: in the P0 plans only (plans/p0-M.yaml)
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
-    post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown
-    assert "TC-VAL-02" in post
     post |= {t.id for t in load("ing02-M.yaml", cat).tests}       # D-119: optional post-plan
     assert "TC-ING-02" in post
     assert set(ids) <= {t.id for t in p.tests} | post
@@ -155,26 +153,6 @@ def test_smoke_and_t1_plans(cat):
     assert must <= {t.id for t in t1.tests} and t1.rounds == 2 and t1.tuning == "T1"
     assert "TC-SOAK-01" not in {t.id for t in t1.tests}
     assert s.hash != t1.hash
-
-
-def test_full_s_plans_match_the_headline_plan_on_tier_s(cat):
-    """full-S is the headline plan on tier S: same tests (less the tier L step), rounds and parameters, except the
-    volume step, which loads tier XS; throughput-S is the throughput post-plan on tier S."""
-    h, f = load("headline-T0.yaml", cat), load("full-S.yaml", cat)
-    assert f.tier == "S" and f.rounds == h.rounds == 3 and f.halt_failed_units == h.halt_failed_units
-    hb = {t.id: t for t in h.tests}
-    assert [t.id for t in f.tests] == [t for t in hb if t != "TC-SCL-02"]
-    for t in f.tests:
-        if t.id != "TC-SCL-01":
-            assert (t.rounds, t.queries, t.systems, t.params) == (hb[t.id].rounds, hb[t.id].queries,
-                                                                  hb[t.id].systems, hb[t.id].params), t.id
-    scl = f.test("TC-SCL-01")
-    assert scl.params["load_tier"] == "XS" and scl.title == "Volume scaling XS to S"
-    assert f.doc["defaults"] == h.doc["defaults"] and f.query_sets == h.query_sets
-    assert f.test("TC-SOAK-01").rounds == [3] and f.test("TC-SER-03").rounds == [1, 2]
-    th, ts = load("throughput.yaml", cat), load("throughput-S.yaml", cat)
-    assert ts.tier == "S" and th.tier == "M"
-    assert [(t.id, t.params) for t in ts.tests] == [(t.id, t.params) for t in th.tests]
 
 
 def test_selection_single_query(cat):

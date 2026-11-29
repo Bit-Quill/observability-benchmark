@@ -73,10 +73,12 @@ def test_verify_passes_a_complete_dataset_and_names_each_problem():
     assert dscopy.verify("s3://b/none/", None, s3=FakeS3({}))["problems"] == ["no manifest.json (404)"]
 
 
-def test_p0_s_v2_dataset_check_covers_the_tier_and_the_sample(oc):
-    ds = yaml.safe_load(open(ROOT / "campaigns" / "p0-s-v2.yaml"))["dataset"]
+def test_the_w1_spec_dataset_check_covers_its_tiers_prebuilt_and_sample(oc):
+    ds = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2.yaml"))["dataset"]
     ents = oc.dataset_entries(ds)
-    assert [(n, p) for n, p, _ in ents] == [("S", "datasets/v5/S/42"),
+    assert [(n, p) for n, p, _ in ents] == [("XS", "datasets/v5/XS/42"), ("S", "datasets/v5/S/42"),
+                                             ("M", "datasets/v5/M/42"),
+                                             ("prebuilt M", "datasets/v5/M/42/os-bulk-d273"),
                                              ("sample XS-sortbug-repro", "samples/v3/XS-sortbug-repro")]
     assert oc.unbuilt_pins(ds) == []
     # a fake root whose manifests hash to the spec's pins cannot be built, so the check must refuse it by the pin
@@ -84,8 +86,8 @@ def test_p0_s_v2_dataset_check_covers_the_tier_and_the_sample(oc):
     for _, pfx, _ in ents:
         o, _ = _dataset(pfx + "/", [("logs/x.parquet", 1)])
         objs.update(o)
-    rep = oc.dataset_check("campaigns/p0-s-v2.yaml", "s3://b/", s3=FakeS3(objs))
-    assert rep["unbuilt"] == [] and len(rep["datasets"]) == 2 and not rep["ok"]
+    rep = oc.dataset_check("campaigns/p1-os39-np2.yaml", "s3://b/", s3=FakeS3(objs))
+    assert rep["unbuilt"] == [] and len(rep["datasets"]) == len(ents) and not rep["ok"]
     assert all(any("is not the pin" in p for p in v["problems"]) for v in rep["datasets"])
 
 

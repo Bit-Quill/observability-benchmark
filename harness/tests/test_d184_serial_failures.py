@@ -16,7 +16,8 @@ from obench.rundir import Requests, RunDir, read_json
 from obench.select import Selection
 
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
-QUICK = os.path.join(PLANS, "p0-quick.yaml")
+QUICK = os.path.join(os.path.dirname(__file__), "fixtures", "plans", "p0-quick.yaml")
+OVERLIMIT = os.path.join(os.path.dirname(__file__), "fixtures", "plans", "p0-M-overlimit.yaml")
 OS_TIMEOUT = ("timeout: _HTTPSPool(host='domain.example.test', port=443): Read timed out. "
               "(read timeout=60.0)")
 OS_500 = ('HTTP 500: {   "error": {     "reason": "There was internal problem at backend",     "details": "Internal '
@@ -234,7 +235,7 @@ def test_the_probe_reading_ranks_an_execution_over_the_limit_above_every_measure
 def test_the_probe_of_a_post_plan_reads_the_rounds_own_run(tmp_path):
     rd = _run(tmp_path, "pp", {"Q14@os": "timeout/2"}, queries="Q7,Q14")
     cat = catalog.load()
-    plan, _ = cli.load_plan(os.path.join(PLANS, "p0-M-overlimit.yaml"), cat)
+    plan, _ = cli.load_plan(OVERLIMIT, cat)
     assert [t.id for t in plan.tests] == ["TC-SER-06"]
     env = dict(fake.fake_env(), results_from=rd.path)
     conductor.run(plan, cat, env, Selection.from_args(query="Q7,Q14", reuse_load=True, round_index=1), rd.root,

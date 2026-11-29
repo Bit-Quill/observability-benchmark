@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-175: on an external OpenSearch domain the SQL query endpoints are allowed (TC-VAL's SQL variants, COMPAT's
 explain of every text), and TC-CAL-01's curl cross-check authenticates like the driver: HTTP Basic from the mode-600
-file, with the credentials only in a temporary mode-600 config. A domain of the stack keeps SigV4. Spec
-campaigns/eu-xs-dry-run-02.yaml is eu-xs-dry-run-01 under its own name."""
+file, with the credentials only in a temporary mode-600 config. A domain of the stack keeps SigV4."""
 import json
 import os
 import subprocess
@@ -72,16 +71,6 @@ def test_curl_cross_check_keeps_sigv4_for_a_domain_of_the_stack(monkeypatch):
     http = OsHttp("https://d.example.test", "us-west-2", signer=lambda *a: {})
     cal.curl_os({"region": "us-west-2"}, http, "/_plugins/_ppl", [b'{"query": "a"}'])
     assert 'aws-sigv4 = "aws:amz:us-west-2:es"' in seen["cfg"] and "\nbasic\n" not in seen["cfg"]
-
-
-def test_eu_xs_dry_run_02_is_01_under_its_own_name():
-    a = yaml.safe_load(open(ROOT / "campaigns" / "eu-xs-dry-run-01.yaml"))
-    b = yaml.safe_load(open(ROOT / "campaigns" / "eu-xs-dry-run-02.yaml"))
-    assert b["name"] == "eu-xs-dry-run-02" and [j["id"] for j in b["jobs"]] == ["eu-xs-dry-run-02-a"]
-    for k in ("topology", "region", "pins", "placements", "dataset", "frozen"):
-        assert a[k] == b[k], k
-    assert dict(a["jobs"][0], id=None) == dict(b["jobs"][0], id=None)
-    assert len("p0eu1ea1-eu-xs-dry-run-02-a") <= 36
 
 
 # ------------------------------------------------------------------ G-15 always deletes its own index

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: p1-os39-pool2
+topology: headline-v2-euw1
+region: eu-west-1
+estimate_h: 1.0
+pins:
+  az_id: euw1-az2
+  az_choice: "both stacks in one AZ ID with SA and MA; every type of the topology is offered in each eu-west-1 AZ ID"
+  os_engine_version: OpenSearch_3.9
+  os_label: OS 3.9
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az2: [SB, MB]
+dataset:
+  tier: M
+  tiers: {S: datasets/v5/S/42, M: datasets/v5/M/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  prebuilt:
+    M: {prefix: datasets/v5/M/42/os-bulk-d273, manifest_sha256: e4df2930658b9783354d009729de2ce481a4149d223bd4215f8cd6efc180e89d}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+jobs:
+  - {id: p1-os39-pool2-sb, kind: provision, stack: SB, estimate_h: 1.0, teardown: false, params: {tiers: [S]}}
+  - {id: p1-os39-pool2-mb, kind: provision, stack: MB, estimate_h: 1.0, teardown: false, params: {tiers: [M]}}

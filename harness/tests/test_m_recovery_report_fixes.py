@@ -14,7 +14,8 @@ from obench.rundir import RunDir, read_json, write_json
 from obench.select import Selection
 
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
-QUICK = os.path.join(PLANS, "p0-quick.yaml")
+QUICK = os.path.join(os.path.dirname(__file__), "fixtures", "plans", "p0-quick.yaml")
+OVERLIMIT = os.path.join(os.path.dirname(__file__), "fixtures", "plans", "p0-M-overlimit.yaml")
 
 
 def _run(tmp_path, name, only, serial_fail=None, queries="Q7,Q11,Q14,Q17"):
@@ -31,7 +32,7 @@ def _run(tmp_path, name, only, serial_fail=None, queries="Q7,Q11,Q14,Q17"):
 
 def _post_probe(rd, queries):
     cat = catalog.load()
-    plan, _ = cli.load_plan(os.path.join(PLANS, "p0-M-overlimit.yaml"), cat)
+    plan, _ = cli.load_plan(OVERLIMIT, cat)
     env = dict(fake.fake_env(), results_from=rd.path)
     pid = os.path.basename(rd.path.rstrip("/")) + "-tp"
     conductor.run(plan, cat, env, Selection.from_args(query=queries, reuse_load=True, round_index=1), rd.root,

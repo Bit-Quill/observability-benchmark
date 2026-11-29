@@ -11,16 +11,18 @@ import yaml
 
 from obench.campaign import campreport as cr
 from test_campaign import FakeEngine
+from test_campaign_add import code_tree
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = ROOT / "campaigns" / "full-s-v1.yaml"
+SPEC = Path(__file__).resolve().parent / "fixtures" / "campaigns" / "full-s-v1.yaml"
 JOBS = {"t0-r1": "s1", "t0-r2": "s2", "t0-r3": "s3", "repro": "r"}
 
 
 @pytest.fixture
 def ceng(tmp_path):
     home = tmp_path / "home"
-    b = {"campaign_id": "c", "home": str(home), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+    src = code_tree(tmp_path / "src", "full-s-v1.yaml")
+    b = {"campaign_id": "c", "home": str(home), "src": str(src), "key_dir": str(tmp_path / "keys"),
          "mirror": "s3://m/runs/c/", "ssh_cidrs": ["198.51.100.9/32"],
          "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"}},
          "stacks": {s: {"run_id": "c" + s.lower(), "account": "a"} for s in ("S1", "S2", "S3", "R")}}
@@ -61,7 +63,7 @@ def test_engine_starts_the_report_when_every_job_has_ended(ceng):
     assert rp["state"] == "building" and rp["dir"] == "full-s-v1" and rp["why"] == "every job has ended"
     cmd, cwd = ceng.launched[0]
     assert cmd[:3] == ["nice", "-n", "10"] and cmd[-2:] == ["obench.campaign.campreport", rp["work"] + "/task.json"]
-    assert cwd == str(ROOT / "harness")                   # the engine's own code tree
+    assert cwd == str(ceng.src / "harness")               # the engine's own code tree
     task = json.loads(Path(rp["work"], "task.json").read_text())
     runs = task["runs"]
     assert [x["run"] for x in runs["rounds"]] == ["cs1-t0-r1", "cs2-t0-r2", "cs3-t0-r3"]
