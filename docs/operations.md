@@ -626,18 +626,23 @@ takes about 30 processes for some hours.
 
 ## 8. Checks
 
-`tools/check_all.sh [--skip-app]` runs every check and exits 0 only when all pass. It needs Python 3.11+ with the
+`tools/check_all.sh [--skip-app]` runs every check and exits 0 only when all pass; `--only <check>[,...]` runs the
+named checks only, and `--list` prints their names. It needs Python 3.12 with the
 harness and generator requirements, cfn-lint, shellcheck, npm (Node 20+), git, the AWS CLI (some tests run it with
 fake credentials and no network) and ssh-keygen; `PY`, `CFN_LINT`, `SHELLCHECK` and `NPM` select the tools. Run it on
 a build host, not on a small workstation, and keep its output: `tools/check_all.sh > check.log 2>&1; echo rc=$?`.
+The same checks run on every pull request in `.github/workflows/checks.yml`; `.github/workflows/scan.yml` also scans
+for secrets with gitleaks.
 
 | Check | Covers |
 |---|---|
 | harness | `harness/tests`: catalog, answer rules, plans, conductor, gates, drivers on fake backends, campaign engine, Mission Control publisher, reports, deploy script help |
 | generator | `generator/tests`: determinism over worker counts, invariants, scrub of capture-host values |
-| regen | `tools/regen/test_purge_v2.py` |
+| regen | `tools/regen` tests |
 | appendix | `tools/workloads_appendix.py --check`: the workloads appendix equals what the catalog, plans and schemas generate |
-| app | the Mission Control app: `npm ci`, typecheck, build (in a scratch copy) |
+| overlay | `tools/clickstack_overlay.py --check`: the ClickStack query texts equal what the catalog generates |
+| identifiers | `tools/check_identifiers.py`: no account ids, bucket names, ARNs, resource ids, addresses or internal hosts in the tracked files |
+| app | the Mission Control app: `npm ci`, typecheck, build and tests (in a scratch copy) |
 | cfn-lint | `infra/campaign/base.yaml`, `infra/mission-control/template.yaml` |
 | shellcheck | every `*.sh` under `deploy/`, `infra/`, `tools/` and `mission-control/` at warning level |
 

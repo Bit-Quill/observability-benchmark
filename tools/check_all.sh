@@ -6,7 +6,7 @@
 # --only runs the named checks only (the names that --list prints). .github/workflows/checks.yml runs each check
 # in a CI job with --only.
 # Tools (override with environment variables):
-#   PY          Python 3.11+ with the harness and generator requirements (pytest, pyarrow, ...)   default: python3
+#   PY          Python 3.12 with the harness and generator requirements (pytest, pyarrow, ...)   default: python3
 #   CFN_LINT    cfn-lint                                                                          default: cfn-lint
 #   SHELLCHECK  shellcheck                                                                        default: shellcheck
 #   NPM         npm (Node 20+) for the Mission Control app                                       default: npm
@@ -14,13 +14,14 @@
 # for the key-material tests). The user running the checks needs a passwd entry (getpwuid of its uid; ssh-keygen
 # and some tests look up the home directory), which matters in a container started with `-u <uid>`.
 # Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests), generator tests,
-# tools/regen tests, tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check, the Mission Control
+# tools/regen tests, tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check,
+# tools/check_identifiers.py (no environment identifiers in the tracked files), the Mission Control
 # app (npm ci, typecheck, build, test), cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/,
 # tools/ and mission-control/ scripts.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PY:-python3}; CFN_LINT=${CFN_LINT:-cfn-lint}; SHELLCHECK=${SHELLCHECK:-shellcheck}; NPM=${NPM:-npm}
-CHECKS=(harness generator regen appendix overlay app cfn-lint shellcheck)
+CHECKS=(harness generator regen appendix overlay identifiers app cfn-lint shellcheck)
 SKIP_APP=0; ONLY=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -57,6 +58,7 @@ want generator && run generator bash -c "cd generator && $PY -m pytest -q -p no:
 want regen     && run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider ."
 want appendix  && run appendix  "$PY" tools/workloads_appendix.py --check
 want overlay   && run overlay   "$PY" tools/clickstack_overlay.py --check
+want identifiers && run identifiers "$PY" tools/check_identifiers.py
 if [ $SKIP_APP -eq 0 ] && want app; then
   # in a scratch copy, so the checkout gets no node_modules or dist
   APPDIR=$(mktemp -d)
