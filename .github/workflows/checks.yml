@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+# The repository checks that need no AWS account, on every pull request and on every push to main.
+# Each job runs `tools/check_all.sh --only <checks>`, so a job runs the same commands as a local run. The lint job
+# fails when a check of `tools/check_all.sh --list` is not in exactly one job.
+# Runner: ubuntu-24.04-arm (arm64), the architecture of the hosts that run the benchmark. The tool downloads below
+# are the arm64 builds.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PY: python
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22.11.0"          # the Node of the pinned node:22.11.0 image of the local app check
+  CFN_LINT_VERSION: "1.61.0"       # PyPI
+  SHELLCHECK_VERSION: "v0.11.0"    # github.com/koalaman/shellcheck release asset digest
+  SHELLCHECK_SHA256: "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc"   # linux.aarch64.tar.gz
+  ACTIONLINT_VERSION: "1.7.12"     # actionlint_1.7.12_checksums.txt of the release
+  ACTIONLINT_SHA256: "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"  # linux_arm64.tar.gz
+
+jobs:
+  harness:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: harness/pyproject.toml
+      - name: install the harness and its test requirements
+        run: python -m pip install -e "harness[test]"
+      - name: checks
+        run: tools/check_all.sh --only harness
+
+  python-tools:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: harness/pyproject.toml
+      - name: install the harness and its test requirements (they cover the generator and tools tests)
+        run: python -m pip install -e "harness[test]"
+      - name: checks
+        run: tools/check_all.sh --only generator,regen,appendix,overlay
+
+  app:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mission-control/package-lock.json
+      - name: checks
+        env:
+          npm_config_update_notifier: "false"
+        run: tools/check_all.sh --only app
+
+  lint:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: install cfn-lint, shellcheck and actionlint
+        run: |
+          python -m pip install "cfn-lint==${CFN_LINT_VERSION}"
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          sc="shellcheck-${SHELLCHECK_VERSION}.linux.aarch64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$sc" \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/$sc"
+          echo "${SHELLCHECK_SHA256}  $RUNNER_TEMP/$sc" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$sc" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/shellcheck-${SHELLCHECK_VERSION}/shellcheck" "$bin/"
+          al="actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$al" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$al"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$al" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$al" -C "$bin" actionlint
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: checks
+        run: tools/check_all.sh --only cfn-lint,shellcheck
+      - name: actionlint on the workflows (with shellcheck on their run scripts)
+        run: actionlint
+      - name: every check of tools/check_all.sh runs in exactly one job
+        run: |
+          diff <(tools/check_all.sh --list | sort) \
+            <(grep -oE 'check_all\.sh --only [a-z,-]+' .github/workflows/checks.yml | cut -d' ' -f3 | tr , '\n' | sort)
