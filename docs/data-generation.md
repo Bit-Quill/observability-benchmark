@@ -133,7 +133,7 @@ files of the capture (process lists, container statistics, collector logs) are n
 | Key (any attribute map) | Replacement |
 |---|---|
 | `cloud.account.id` | `000000000000` |
-| `host.id`, `host.image.id` | `i-` and `ami-`, each followed by 17 zeros |
+| `host.id`, `host.image.id` | `i-00000000000000000`, `ami-00000000000000000` |
 | `host.name`, `k8s.node.name` | `capture-host`, `capture-node` |
 | `os.description` | `Linux` |
 | `container.id`, `k8s.node.uid` | 64 zeros, the zero UUID |
