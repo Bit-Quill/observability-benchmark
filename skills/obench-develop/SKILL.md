@@ -17,8 +17,8 @@ description: Change observability-benchmark code safely (harness, campaign engin
 | the hub's bucket | the app built from `mission-control/` | `deploy/mc-hub.sh attach ... --app <archive>` |
 
 Before you change behaviour, read the section of [docs/design.md](../../docs/design.md) and the rows of
-[docs/decisions.md](../../docs/decisions.md) that cover it. A change of method gets a new `D-xxx` row; never edit or
-reorder an existing row.
+[docs/decisions.md](../../docs/decisions.md) that cover it. A change of method gets a new `D-xxx` row. Avoid
+editing an existing row, and never remove, reorder or renumber one.
 
 ## 2. Run the checks on a build host
 
