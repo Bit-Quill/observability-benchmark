@@ -124,50 +124,32 @@ From `samples/v5/<tier>.manifest.json` and `check.json`:
 
 ### 3.5 Capture-host identity
 
-The capture runs the demo on one cloud host, so some attributes and bodies describe that host: its account,
-instance, host name, containers, kernel build and container network. None of it may reach the seed tables or anything
-built from them. `obgen scrub-capture` writes a copy of the capture with every OTLP key-value pair, body, array item
-and status message passed through one deterministic scrubber (`generator/obgen/scrub.py`). `obgen seed` passes every
-string through the same scrubber again (it is idempotent). Host-side files of the capture (process lists, container
-statistics, collector logs) are not copied.
+The capture runs on one cloud host, so some attributes and bodies describe that host: its account, instance, host
+name, containers, kernel build and container network. None of it may reach a dataset. `obgen scrub-capture` passes
+every OTLP key-value pair, body, array item and status message through one deterministic scrubber
+(`generator/obgen/scrub.py`), and `obgen seed` passes every string through it again (it is idempotent). Host-side
+files of the capture (process lists, container statistics, collector logs) are not copied.
 
 | Key (any attribute map) | Replacement |
 |---|---|
 | `cloud.account.id` | `000000000000` |
-| `host.id` | `i-00000000000000000` |
-| `host.name` | `capture-host` |
-| `host.image.id` | `ami-00000000000000000` |
+| `host.id`, `host.image.id` | `i-00000000000000000`, `ami-00000000000000000` |
+| `host.name`, `k8s.node.name` | `capture-host`, `capture-node` |
 | `os.description` | `Linux` |
-| `container.id` | 64 zeros |
-| `k8s.node.name` | `capture-node` |
-| `k8s.node.uid` | `00000000-0000-0000-0000-000000000000` |
+| `container.id`, `k8s.node.uid` | 64 zeros, the zero UUID |
 
-An integer value of one of these keys becomes the string placeholder. The values of the id-shaped keys
-(`cloud.account.id`, `host.id`, `host.image.id`, `container.id`, `k8s.node.uid`) are collected from every file before
-any string is scrubbed, and are replaced by their key's placeholder wherever they appear. Only a value of the key's
-shape is collected. Every other string keeps its shape:
+The id-shaped values of these keys are collected from every file first and replaced by their placeholder wherever
+they appear, in any string. Other values keep their shape: a private IPv4 address becomes `192.0.2.<n>` (TEST-NET-1,
+the same address always to the same value), a cloud host name `ip-a-b-c-d` becomes `capture-host-<n>`, and the node
+field (a MAC address) of a version 1 UUID becomes `0e5c` and a hash. The generator then replaces the seed services'
+host, container, process and OS attributes with its own fleet (`host.name`, `k8s.pod.name`, `service.instance.id`,
+`service.version`), keeping `host.arch` and `os.type`.
 
-| Value | Rule |
-|---|---|
-| private IPv4 address (10/8, 172.16/12, 192.168/16), also with a port or inside a longer string | `192.0.2.<last octet>` (TEST-NET-1); when another address already took that octet, `192.0.2.<1 + BLAKE2b(address) mod 254>`; the same address always maps to the same value |
-| cloud host name `ip-a-b-c-d` | `capture-host-<last octet of the mapped address>` |
-| version 1 UUID | the node field (the MAC address of the generating host) becomes `0e5c` + 8 hex digits of BLAKE2b(node) |
-
-The generator then sets its own fleet: a seed service's resource attributes lose every `host.*`, `container.*`,
-`process.pid`, `process.creation.*`, `os.*` and `service.instance.*` key except `host.arch` and `os.type`, and get
-generated `host.name`, `k8s.pod.name`, `service.instance.id` and `service.version` values.
-
-One rule set (`scrub.scan`, with the RE2 form `scrub.RE2`) finds an ARN, a cloud host name, a `compute.internal` or
-`ec2.internal` name, an instance id other than the zero id, a private IPv4 address (except the synthetic
-`true_client_ip=` field), a `cloud.account.id` other than the placeholder, a 12-digit number in an account key, and any
-12-digit number in a resource attribute. It runs at every stage:
-
-| Stage | What is checked | On a finding |
-|---|---|---|
-| `obgen scrub-capture` | every string of the scrubbed copy, read back after it is written | fails |
-| `obgen seed` | every string the seed tables keep; the result is in `seed_meta.json` | fails |
-| `obgen check` | every generated file: attribute maps, bodies, status messages | the file is listed in `problems`; exit status 1 |
-| load (G-17, I-7) | the loaded ClickHouse tables | the invariant fails |
+One rule set (`scrub.scan`, RE2 form `scrub.RE2`) finds an ARN, a cloud or internal host name, a non-zero instance
+id, a private IPv4 address (except the synthetic `true_client_ip=` field), a non-placeholder account id and any
+12-digit number in an account key or a resource attribute. It runs after `obgen scrub-capture` and `obgen seed` (a
+finding fails the step), in `obgen check` on every generated file (exit status 1), and on every load as G-17
+invariant I-7 on the ClickHouse tables.
 
 ## 4. Schema and field mapping
 
