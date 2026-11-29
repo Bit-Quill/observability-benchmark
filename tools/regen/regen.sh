@@ -175,14 +175,14 @@ for T in $TIERS; do
     echo "$T generated data reused"
   else
     # shellcheck disable=SC2046  # gen_args is a word list
-    $TPY -m obgen.cli generate --seed-dir $(seed_dir $T) --out $R/out/$T --tier $T --seed 42 --workers $W \
+    $TPY -m obgen.cli generate --seed-dir "$(seed_dir $T)" --out $R/out/$T --tier $T --seed 42 --workers $W \
       $(gen_args $T) || fail gen-$T
   fi
   echo "$(date -u +%FT%TZ) check $T"
-  $TPY -m obgen.cli check --seed-dir $(seed_dir $T) --dir $R/out/$T --workers $W > $R/check-$T.json || fail check-$T
+  $TPY -m obgen.cli check --seed-dir "$(seed_dir $T)" --dir $R/out/$T --workers $W > $R/check-$T.json || fail check-$T
   echo "$(date -u +%FT%TZ) check $T done: $(cat $R/check-$T.json | cut -c1-300)"
-  guard $T $R/out/$T s3://$B/$(ds_prefix)/$T/42/ || fail guard-$T
-  upload_ds $R/out/$T s3://$B/$(ds_prefix)/$T/42/ || fail upload-$T
+  guard $T $R/out/$T "s3://$B/$(ds_prefix)/$T/42/" || fail guard-$T
+  upload_ds $R/out/$T "s3://$B/$(ds_prefix)/$T/42/" || fail upload-$T
   echo "$T manifest $(cat $R/out/$T/.manifest.sha256)"
 done
 echo "$(date -u +%FT%TZ) G-15 sample"
@@ -196,10 +196,10 @@ printf '{"kind":"aws","region":"us-west-2","datasets":{"M":{"manifest":"%s","roo
   "$R/out/M/manifest.json" "$R/out/M" > $R/env-pb.json
 cd ~/obench/harness || fail cd-harness
 $PY -m obench.loaders.prebuilt build --env $R/env-pb.json --tier M --targets logs,spans --part 0/1 \
-  --out $R/pb --procs $W --bulk-mb 10 --s3 s3://$B/$(ds_prefix)/M/42/os-bulk/ > $R/pb-build.log 2>&1 || fail pb-build
+  --out $R/pb --procs $W --bulk-mb 10 --s3 "s3://$B/$(ds_prefix)/M/42/os-bulk/" > $R/pb-build.log 2>&1 || fail pb-build
 $PY -m obench.loaders.prebuilt merge --parts $R/pb/part-0.json --out $R/pb/manifest.json --expect-parts 1 || fail pb-merge
-aws s3 cp --only-show-errors --sse AES256 $R/pb/manifest.json s3://$B/$(ds_prefix)/M/42/os-bulk/manifest.json || fail pb-up
-$PY - $R/pb s3://$B/$(ds_prefix)/M/42/os-bulk/ <<'P' || fail pb-verify
+aws s3 cp --only-show-errors --sse AES256 $R/pb/manifest.json "s3://$B/$(ds_prefix)/M/42/os-bulk/manifest.json" || fail pb-up
+$PY - $R/pb "s3://$B/$(ds_prefix)/M/42/os-bulk/" <<'P' || fail pb-verify
 import json, sys, boto3
 d, u = sys.argv[1], sys.argv[2]
 b, _, p = u[5:].partition("/")
@@ -215,7 +215,7 @@ sys.exit(1 if bad else 0)
 P
 sha256sum $R/pb/manifest.json | cut -d' ' -f1 > $R/pb/.manifest.sha256
 printf '{"manifest_sha256":"%s","verified_utc":"%s"}\n' "$(cat $R/pb/.manifest.sha256)" "$(date -u +%FT%TZ)" > $R/pb/_VERIFIED
-aws s3 cp --only-show-errors --sse AES256 $R/pb/_VERIFIED s3://$B/$(ds_prefix)/M/42/os-bulk/_VERIFIED || fail pb-verified
+aws s3 cp --only-show-errors --sse AES256 $R/pb/_VERIFIED "s3://$B/$(ds_prefix)/M/42/os-bulk/_VERIFIED" || fail pb-verified
 fi
 $PY - $R "$TIERS" > $R/regen-summary.json <<'P'
 import json, os, sys, hashlib
