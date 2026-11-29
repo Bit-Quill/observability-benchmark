@@ -30,7 +30,7 @@ geometric mean of the per-query OS-OPT / CH ratios: +100% means that OS-OPT take
 stored bytes as a multiple of ClickHouse's. These results hold for this workload, data, hardware and configuration
 only.
 
-## How the comparison is kept fair
+## How the tests were run
 
 - Same hardware where it can be controlled. Every difference that cannot be removed is listed in each report
   ([test plan 3.1](docs/test-plan.md#31-mapping)).

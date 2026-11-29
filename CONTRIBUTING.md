@@ -3,6 +3,19 @@
 How to set up for development, which checks to run, and the rules every change follows. [README.md](README.md) explains
 the project; [docs/design.md](docs/design.md) describes the components.
 
+## How contributions are handled
+
+We accept contributions on a best-effort basis: we cannot promise to review or merge a change by a given date. With
+each pull request, share:
+
+- the test artifacts that show the difference the change makes: the output of the checks below and, for a change
+  that can affect results, the reports of a run before and after the change, with the figures that differ;
+- the exact environment you tested in: the commit, the campaign spec and plan, the region and Availability Zone ID,
+  the instance types and storage, the OpenSearch version and service software version, the ClickHouse version, and
+  the data tier and seed.
+
+Leave out environment identifiers, as [No environment identifiers](#no-environment-identifiers) describes.
+
 ## Set up
 
 Use a Linux build host with Python 3.12, Node 20 or later, git, the AWS CLI v2, OpenSSH, cfn-lint and shellcheck. The
@@ -22,8 +35,9 @@ python -m obench.cli run --plan ../plans/quick.yaml --tier XS --round-index 1 --
 
 ## Checks
 
-`tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `PY`, `CFN_LINT`, `SHELLCHECK`
-and `NPM` select the tools. Check the real exit code:
+`tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `--only <check>[,<check>...]`
+runs the named checks only; `--list` prints their names. `PY`, `CFN_LINT`, `SHELLCHECK` and `NPM` select the tools.
+Check the real exit code:
 
 ```
 PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
@@ -33,11 +47,15 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 |---|---|
 | harness | `cd harness && python -m pytest -q -p no:cacheprovider tests` |
 | generator | `cd generator && python -m pytest -q -p no:cacheprovider tests` |
-| data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` (`check_all.sh` runs `test_purge_v2.py` only) |
+| data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` |
 | workloads appendix | `python3 tools/workloads_appendix.py --check` |
 | ClickStack texts | `python tools/clickstack_overlay.py --check` (the harness suite checks it too) |
+| environment identifiers | `python3 tools/check_identifiers.py` ([No environment identifiers](#no-environment-identifiers)) |
 | dashboard app | in `mission-control/`: `npm ci`, `npm run typecheck`, `npm run build`, `npm test` |
 | templates and scripts | cfn-lint on `infra/campaign/base.yaml` and `infra/mission-control/template.yaml`; `shellcheck -S warning` on the scripts |
+
+The same checks run on every pull request and on every push to main, in the GitHub Actions workflow
+`.github/workflows/checks.yml`; it also runs actionlint on the workflows.
 
 A change comes with a test in `harness/tests/` or `generator/tests/` that fails without it.
 
@@ -45,9 +63,10 @@ A change comes with a test in `harness/tests/` or `generator/tests/` that fails 
 
 ### Decision log
 
-[docs/decisions.md](docs/decisions.md) is append-only. It has one row per decision, with the columns ID, Date, Decision,
-Alternatives and Reason. Never edit, reorder or remove a row. A change of method gets a new row that names the rows it
-supersedes.
+[docs/decisions.md](docs/decisions.md) has one row per decision, with the columns ID, Date, Decision, Alternatives and
+Reason. A change of method gets a new row at the end that names the rows it supersedes. Avoid editing existing rows:
+keep edits to corrections and clearer wording that do not change what a row decided. Never remove, reorder or
+renumber a row, because code, plans and reports cite rows by id.
 
 ### Generated files
 
@@ -83,6 +102,9 @@ Code, docs, data, tests and commit messages contain no real account ids, host na
 ids, bucket names or ARNs. Use placeholders (`<account>`, `<profile>`, `<bucket>`, `<your-ip>/32`) and documentation
 addresses (`192.0.2.0/24`). Datasets come only from `generator/`. Raw run data stays in the run archives; a published
 page goes under `results/` as a public copy ([results/p1-os39-np2/README.md](results/p1-os39-np2/README.md)).
+The `scan` workflow rejects a pull request that adds such a value or a secret, in its files, its commits or their
+messages. Run the same check locally with `python3 tools/check_identifiers.py --commits origin/main..HEAD`; a fake
+value that the check reports goes in `tools/check_identifiers.allow`, with the reason.
 
 ### Cloud resources
 

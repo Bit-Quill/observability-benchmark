@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Scan for secrets and environment identifiers (CONTRIBUTING.md, "No environment identifiers").
+# A pull request fails when its tree, its commits or their messages have a finding; a push to main fails (and so is
+# flagged) when the pushed commits have one. Two scanners run:
+#   - gitleaks (secrets), the pinned release below, with .gitleaks.toml (the default rules);
+#   - tools/check_identifiers.py (account ids, bucket names, ARNs, EC2 ids, addresses, AWS endpoints, internal hosts,
+#     e-mail addresses), with the allowed values in tools/check_identifiers.allow.
+# The job reads the repository only: no secrets, no token in the checkout. The gitleaks-action is not used because it
+# needs a licence key (a secret) for an organization repository.
+name: scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-${{ github.workflow }}-${{ github.ref }}
+  # a cancelled push run would leave its range unscanned, so only superseded pull request runs are cancelled
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      # sha256 of gitleaks_8.30.1_linux_x64.tar.gz, from gitleaks_8.30.1_checksums.txt of the release
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Commit range
+        id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          range=""
+          case "$EVENT" in
+            pull_request)
+              if ! sha "$PR_BASE" || ! sha "$PR_HEAD"; then echo "bad pull request commits"; exit 1; fi
+              range="$PR_BASE..$PR_HEAD" ;;
+            push)
+              if ! sha "$AFTER"; then echo "bad pushed commit"; exit 1; fi
+              # A new branch or a forced push has no usable old commit: scan the pushed commit alone.
+              if sha "$BEFORE" && [[ ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                range="$BEFORE..$AFTER"
+              else
+                range="$AFTER^!"
+              fi ;;
+          esac
+          echo "range=$range" >> "$GITHUB_OUTPUT"
+          echo "commit range: ${range:-none (the tree only)}"
+
+      - name: Install gitleaks
+        id: gitleaks
+        run: |
+          set -euo pipefail
+          f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+
+      - name: Secrets in the tree (gitleaks)
+        if: ${{ !cancelled() && steps.gitleaks.outcome == 'success' }}
+        run: '"$RUNNER_TEMP/gitleaks" dir --config .gitleaks.toml --redact --no-banner --exit-code 1 .'
+
+      - name: Secrets in the commits (gitleaks)
+        if: ${{ !cancelled() && steps.gitleaks.outcome == 'success' && steps.range.outputs.range != '' }}
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+        run: '"$RUNNER_TEMP/gitleaks" git --config .gitleaks.toml --redact --no-banner --exit-code 1 --log-opts="$RANGE" .'
+
+      - name: Identifiers in the tree
+        if: ${{ !cancelled() }}
+        run: python tools/check_identifiers.py
+
+      - name: Identifiers in the commits and their messages
+        if: ${{ !cancelled() && steps.range.outputs.range != '' }}
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+        run: python tools/check_identifiers.py --no-tree --commits "$RANGE"

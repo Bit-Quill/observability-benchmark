@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Allowed values for tools/check_identifiers.py. One per line: PATH_GLOB | PATTERN | REASON.
+# PATTERN is a Python regular expression that must match the whole value; it must not contain " | ".
+# Every value here is fake or public. Never add a value from a real environment: replace it with a placeholder.
+
+# Account ids (also the account part of an ARN)
+* | 123456789012|111122223333|444455556666 | example account ids from the AWS documentation
+harness/tests/* | 210987654321 | made-up account id (a descending digit run) in a test
+harness/tests/* | 000000000001 | made-up account id (zeros and a 1) in a test
+harness/tests/test_d125_schemas.py | 116677194393|161061273600 | byte counts in a storage test (161061273600 is 150 GiB)
+
+# EC2 ids
+harness/tests/* | (?:i|vol)-0{14,}[0-9a-f]{1,3} | made-up instance and volume ids: zeros and a short suffix
+harness/tests/test_report_concise.py | i-0abc1234def567890|i-0fed9876cba543210 | made-up instance ids (a letter and digit run, and its reverse)
+
+# Bucket names
+* | bucket | the word "bucket" as a placeholder name in usage text and tests
+harness/tests/* | b-data|b-run|bkt|d-data|d1-data|data-bkt|data-bucket|hub|hubb|other|obench-mc-hub-1|obench-example-bucket | made-up bucket names in tests (no account part)
+harness/tests/* | obench-data-(?:000000000000|123456789012) | data bucket name with the all-zero or the AWS documentation example account
+
+# Four-part numbers that are versions, not addresses
+* | 26\.10\.(?:2\.103|4\.207|5\.57|5\.58) | ClickHouse release versions
+* | 3\.7\.0\.0 | OpenSearch plugin version tag
+
+# Addresses
+harness/tests/* | 10\.0\.[01]\.\d{1,2}|10\.1\.2\.[34] | made-up private host addresses in tests
+generator/tests/* | 10\.0\.0\.[1-3]|10\.1\.2\.3|172\.18\.0\.2[24] | made-up private host addresses in the scrub tests
+harness/obench/mc/publish.py | 10\.0\.1\.5 | made-up private address in a comment that shows the redaction
+infra/pilot/provision.sh | 1\.2\.3\.4|5\.6\.7\.8 | made-up addresses in a usage comment
+docs/workloads.md | 102\.72\.224\.2 | synthetic client address in a generated sample row (generator/obgen/gen.py, keyed hash)
+samples/appendix/* | 102\.72\.224\.2 | synthetic client address in a generated sample row (generator/obgen/gen.py, keyed hash)
+harness/tests/test_d106_q38_parse.py | 31\.248\.249\.126 | synthetic client address in a generated access line (generator/obgen/gen.py)
+
+# AWS host names
+* | search-bench-dom-abcdefghijklmnopqrstuvwxyz\.[a-z]{2}-[a-z]+-\d\.es(?:-test)?\.amazonaws\.com | placeholder domain endpoint (an alphabet run); es-test is the placeholder service label of harness/tests/compare_fixtures.py
+harness/tests/* | vpc-(?:x|obench-sample1-example|obench-x-abcdefghijklmnop)\.us-west-2\.es\.amazonaws\.com | made-up VPC domain endpoints in tests
+harness/tests/* | example\.s3\.eu-west-1\.amazonaws\.com | made-up bucket host in a test
+harness/tests/* | ip-10-0-0-\d{1,2}\.(?:x|us-west-2)\.compute\.internal|ip-10-1-2-[34]\.us-west-2\.compute\.internal|host-a\.compute\.internal | made-up EC2 private DNS names in tests
+generator/tests/* | h\.us-west-2\.compute\.internal | made-up EC2 private DNS name in the scrub tests
