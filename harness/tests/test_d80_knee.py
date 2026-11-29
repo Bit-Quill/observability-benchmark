@@ -53,15 +53,6 @@ def test_the_override_applies_to_tc_con_04_on_the_q_mix_only():
     assert knee_target({"knee_p99_ms": 5000}, "M-Q", MIX_SLO)[0] == KNEE
     assert knee_target({"knee_p99_ms": 5000}, "M-SRE", 1000.0) == (1000.0, None)    # another mix: its own target
     assert knee_target({}, "M-Q", MIX_SLO) == (MIX_SLO, None)
-    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q.yaml"))
-    by = {t.id: t for t in plan.tests}
-    # D-95: m-core-q scores M-Q at its planned 2 s target; the D-80 rerun plan keeps the 5 s override for its rounds
-    assert "knee_p99_ms" not in by["TC-CON-04"].params and by["TC-CON-04"].params["mix"] == "M-Q"
-    assert [t.id for t in plan.tests if t.params.get("knee_p99_ms")] == []
-    d80, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-d80.yaml"))
-    assert [t.id for t in d80.tests] == ["TC-CON-04", "TC-HOLD-01", "TC-PEAK-01"]
-    assert {t.id: t.params.get("knee_p99_ms") for t in d80.tests} == {"TC-CON-04": 5000, "TC-HOLD-01": None,
-                                                                       "TC-PEAK-01": None}
     full, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "headline-T0.yaml"))
     assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == []     # D-95: no override in the full plan
     by = {t.id: t for t in full.tests}
@@ -218,12 +209,8 @@ def test_mission_control_shows_the_main_run_next_to_the_post_plan_run():
     assert Publisher.job_cruns("t0-r1", {"conductor_run": "rx-a1"}, {}) == [("rx-a1", "", {})]
 
 
-def test_peak_rerun_plan_and_rows_take_the_later_peak(tmp_path):
-    from obench.cli import load_plan
+def test_peak_rerun_rows_take_the_later_peak(tmp_path):
     from obench.report.campaign import throughput_rows
-    from obench.select import Selection, build_steps
-    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-peak.yaml"))
-    assert [s.key for s in build_steps(plan, Selection.from_args(round_index=1, reuse_load=True))] == ["r1-TC-PEAK-01"]
 
     def unit(run, name, res, status="done"):
         d = tmp_path / run / name / "a1"

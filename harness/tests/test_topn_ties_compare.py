@@ -76,15 +76,9 @@ def test_offline_rederivation_flips_only_the_projected_query():
     assert "D-104" in new["entries"][3]["rederive_note"]
 
 
-def test_val12_plan_and_the_campaign_answer_rows(tmp_path):
+def test_the_campaign_answer_rows_of_a_val12_run(tmp_path):
     import json
-    from obench.cli import load_plan
     from obench.report.campaign import answer_rows
-    from obench.select import Selection, build_steps
-    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-val12.yaml"))
-    steps = build_steps(plan, Selection.from_args(round_index=2, reuse_load=True))
-    assert [s.key for s in steps] == ["r2-TC-VAL-02"] and steps[0].units() == ["r2-TC-VAL-02-both"]
-    assert plan.tests[0].params["literal_sets"] == 12 and len(steps[0].queries) == 20
     d = tmp_path / "rx-val12" / "r2-TC-VAL-02-both"
     (d / "a1").mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": "done"}]}))

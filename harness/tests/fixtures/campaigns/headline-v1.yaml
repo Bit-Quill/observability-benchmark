@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: headline-v1
+topology: headline
+region: us-west-2
+estimate_h: 16
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.2.103-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+dataset:
+  tier: M
+  tiers: {M: datasets/v3/M/42, S: datasets/v3/S/42}
+  pins:
+    M: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+    S: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  manifest_sha256: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+  prebuilt:
+    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: 99c1d8039ef04bdbe177b5a64642da27febf6be99d871973b8da2f3e64952bdf}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro,
+                       manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+post_plan: {plan: plans/throughput.yaml, kinds: [round, repro, tuned_round], estimate_h: 4}
+
+jobs:
+  - id: rehearsal
+    kind: adopt
+    stack: A
+    plan: plans/headline-T0.yaml
+    scored: false
+    estimate_h: 20
+    params: {stop_after_round: 1, expected_stops: [r1-TC-STO-01], halt_is_final: true}
+  - id: sweep
+    kind: sweep
+    stack: B
+    estimate_h: 5
+    teardown: false
+    params:
+      systems: [os, ch]
+      grid: {os: [24, 48, 72, 96], ch: [6, 12, 24, 48]}
+      ramp_s: 120
+      steady_s: 600
+      settle_s: 180
+      max_extend: 5
+      bulk_step: false
+  - id: sweep-pb
+    kind: sweep
+    stack: B
+    needs: [sweep]
+    estimate_h: 2
+    params:
+      systems: [os]
+      prebuilt: true
+      grid: {os: [96, 144, 192]}
+      ramp_s: 120
+      steady_s: 600
+      settle_s: 180
+      max_extend: 5
+      bulk_step: false
+  - {id: t0-r1, kind: round, stack: C, plan: plans/m-core-q.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: plans/m-core-q-d80.yaml, teardown: false,
+     params: {post_plan_signal: d80-go-t0-r1, post_plan_code: true}}
+  - {id: t0-r2, kind: round, stack: D, plan: plans/m-core-q.yaml, round: 2, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: plans/m-core-q-d80.yaml, teardown: false,
+     params: {post_plan_signal: d80-go-t0-r2, post_plan_code: true}}
+  - {id: t0-r3, kind: round, stack: E, plan: plans/m-core-q.yaml, round: 3, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: plans/m-core-q-d80.yaml, teardown: false,
+     params: {post_plan_signal: d80-go-t0-r3, post_plan_code: true}}
+  - {id: repro, kind: repro, stack: R, plan: plans/headline-T0.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     needs: [t0-r1, t0-r2, t0-r3], estimate_h: 20}
+  - {id: tune, kind: tune, stack: A, needs: [rehearsal], loader_from: [sweep, sweep-pb],
+     params: {candidates: plans/T1-candidates.yaml, start_after_terminal: [rehearsal]}, estimate_h: 22}
+  - {id: t1-r1, kind: tuned_round, stack: T1a, plan: plans/T1.yaml, round: 1, loader_from: [sweep, sweep-pb], needs: [tune],
+     estimate_h: 14}
+  - {id: t1-r2, kind: tuned_round, stack: T1b, plan: plans/T1.yaml, round: 2, loader_from: [sweep, sweep-pb], needs: [tune],
+     estimate_h: 14}

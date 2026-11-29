@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-150: historical jobs. A job of kind `historical` is a round that ran earlier, kept for diagnosis: the engine
 never deploys, prepares, runs, reruns or tears it down, never builds its group's report and lists it with its record
-(runs and archive), never as pending or running. campaigns/p0-xs-s-v3.yaml schedules six rounds and keeps two
+(runs and archive), never as pending or running. fixtures/campaigns/p0-xs-s-v3.yaml schedules six rounds and keeps two
 stacks; an engine reading the campaign's state, in which the historical jobs already ran, keeps their recorded state.
 Mission Control's Full report is one of the campaign's own tier reports, never a historical group's."""
 import copy
@@ -21,7 +21,7 @@ from obench.mc.publish import Publisher
 from test_campaign import FakeEngine
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = ROOT / "campaigns" / "p0-xs-s-v3.yaml"
+SPEC = Path(__file__).parent / "fixtures" / "campaigns" / "p0-xs-s-v3.yaml"
 STATE = Path(__file__).parent / "fixtures" / "p0-xs-s-v3-state.json"    # the controller's state, sanitized
 SIX = {"xs2-r1", "xs2-r2", "xs2-r3", "s-r1", "s2-r2", "s-r3"}
 HIST = {"xs-r1", "xs-r2", "xs-r3", "s-r2"}

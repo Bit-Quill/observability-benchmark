@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-404: the no-pipeline layouts keep resource.attributes.service.name (ch-exact-np logs) and span_attributes.http.route
-(improved-np spans) at index: false, and campaigns/p1-os39-np2*.yaml rerun the D-385 jobs with them under new names."""
+(improved-np spans) at index: false, and campaigns/p1-os39-np2*.yaml run with them."""
 import copy
-import json
 from pathlib import Path
 
 import pytest
-import yaml
 
 from obench import cli, oscomposite, oslayout, osspans
 from obench.campaign.spec import load_spec
@@ -61,33 +59,29 @@ def test_reports_say_the_fields_are_unindexed():
 
 
 @pytest.mark.parametrize("tier", ["XS", "S", "M"])
-def test_the_np2_plans_are_the_np1_plans_under_their_own_names(tier):
+def test_the_np2_plans_are_the_daily_full_plan_on_each_tier(tier):
     p = cli.load_plan(str(ROOT / "plans" / ("p1-np2-full-%s.yaml" % tier)))[0]
-    r = cli.load_plan(str(ROOT / "plans" / ("p1-np1-full-%s.yaml" % tier)))[0]
-    assert p.doc.get("name") == "p1-np2-full-%s" % tier and p.tier == r.tier == tier and p.rounds == r.rounds
+    r = cli.load_plan(str(ROOT / "plans" / "p1-nr1-daily-full-M.yaml"))[0]
+    assert p.doc.get("name") == "p1-np2-full-%s" % tier and p.tier == tier and p.rounds == r.rounds
     assert [(t.id, t.type, t.phase, t.params, t.systems, t.rounds, t.queries) for t in p.tests] == \
         [(t.id, t.type, t.phase, t.params, t.systems, t.rounds, t.queries) for t in r.tests]
 
 
-@pytest.mark.parametrize("new,old,swap", [
-    ("p1-os39-np2.yaml", "p1-os39-np1.yaml", lambda s: s.replace("np1", "np2")),
-    ("p1-os39-np2-w2.yaml", "p1-os39-np1-w2.yaml", lambda s: s.replace("np1", "np2")),
-])
-def test_the_np2_specs_are_the_np1_specs_under_new_names(new, old, swap):
-    a, b = load_spec(str(ROOT / "campaigns" / new)), load_spec(str(ROOT / "campaigns" / old))
-    da, db = a.doc, yaml.safe_load((ROOT / "campaigns" / old).read_text())
-    assert da["name"] == swap(db["name"])
-    for k in ("schema", "topology", "region", "frozen", "placements", "dataset", "pins", "estimate_h"):
-        assert da[k] == db[k], k
-    ja, jb = {j.id: j for j in a.jobs}, {swap(j.id): j for j in b.jobs}
-    assert set(ja) == set(jb)
-    for jid, j in ja.items():
-        o = jb[jid]
-        assert (j.stack, j.kind, j.round, j.loader_from, j.estimate_h, j.teardown, j.plan) == (
-            o.stack, o.kind, o.round, o.loader_from, o.estimate_h, o.teardown, swap(o.plan))
-        assert j.run_needs == [swap(x) for x in o.run_needs]
-        want = json.loads(swap(json.dumps(o.params, sort_keys=True)))
-        assert j.params == want, jid
-    txt = (ROOT / "campaigns" / new).read_text()
-    assert "D-404" in txt and "np1" not in txt.split("schema: obench-campaign/1")[1]
+@pytest.mark.parametrize("name", ["p1-os39-np2.yaml", "p1-os39-np2-w2.yaml"])
+def test_the_np2_specs_run_the_unindexed_layouts_with_both_caches_off(name):
+    s = load_spec(str(ROOT / "campaigns" / name))
+    assert s.doc["name"] == name[:-len(".yaml")]
+    for j in s.jobs:
+        assert j.kind == "round" and j.round == 1 and not j.teardown, j.id
+        assert j.params["os_index_caches"] == "off"
+        assert j.params["ch_query_settings"] == {"use_query_condition_cache": 0, "enable_filesystem_cache": 0}
+        assert j.params["os_expect_cluster_settings"] == {"search.concurrent.max_slice_count": "CPU"}
+        tier = j.params["tiers"][0]
+        if j.params.get("workload") == "w2":
+            assert j.plan == "plans/w2-%s.yaml" % tier
+        else:
+            assert j.plan == "plans/p1-np2-full-%s.yaml" % tier
+            assert j.params["os_logs_layout"] == {"layout": "ch-exact-np", "name": "obench-logs-r1"}
+            assert j.params["os_spans_layout"] == {"layout": "improved-np", "name": "obench-spans-i1"}
+    txt = (ROOT / "campaigns" / name).read_text()
     assert "amazonaws" not in txt and "arn:" not in txt

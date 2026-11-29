@@ -72,7 +72,7 @@ def test_the_secondary_target_is_scoped_to_its_own_tests():
     # D-95: the secondary plan is retired (the main M-MIX sweep brackets 10 s); no other plan overrides a target
     with open(os.path.join(catalog.REPO_ROOT, "plans", "mmix-secondary.yaml")) as f:
         assert "RETIRED (D-95)" in f.read()
-    for name in ("headline-T0.yaml", "throughput.yaml", "m-core-q.yaml"):
+    for name in ("headline-T0.yaml", "throughput.yaml"):
         full, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", name))
         assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == []
         assert not any(t.id.endswith("S") and t.id.startswith("TC-") for t in full.tests)

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: p0-xs-s-v3
+topology: headline-v2
+region: us-west-2
+estimate_h: 11.5
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA1, SA3, XA4, XA6]
+  usw2-az1: [SB5, XB5]
+dataset:
+  tier: S
+  tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42}
+  pins:
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: xs-r1, kind: historical, stack: XA1, plan: plans/p0-XS.yaml, round: 1,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xa1, conductor_runs: [p0xs3xa1-xs-r1], archive: [runs/p0xs3xa1/conductor/p0xs3xa1-xs-r1/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: xs-r2, kind: historical, stack: XB2, plan: plans/p0-XS.yaml, round: 2,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xb2, conductor_runs: [p0xs3xb2-xs-r2], archive: [runs/p0xs3xb2/conductor/p0xs3xb2-xs-r2/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: xs-r3, kind: historical, stack: XA3, plan: plans/p0-XS.yaml, round: 3,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xa3, conductor_runs: [p0xs3xa3-xs-r3], archive: [runs/p0xs3xa3/conductor/p0xs3xa3-xs-r3/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: s-r2, kind: historical, stack: SB2, plan: plans/p0-S.yaml, round: 2,
+     params: {tiers: [S], report_group: S-unmerged-os-logs},
+     record: {stack_run: p0xs3sb2, conductor_runs: [p0xs3sb2-s-r2, p0xs3sb2-s-r2-a2],
+              archive: [runs/p0xs3sb2/aborted-1/p0xs3sb2-s-r2/, runs/p0xs3sb2/conductor/p0xs3sb2-s-r2-a2/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
+     teardown: true, params: {tiers: [S]}}
+  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5.3,
+     needs: [s-r1], teardown: false, params: {tiers: [S]}}
+  - {id: xs2-r1, kind: round, stack: XA4, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs2-r2, kind: round, stack: XB5, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 2.5,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs2-r3, kind: round, stack: XA6, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 2.5,
+     needs: [xs2-r1], teardown: false, params: {tiers: [XS]}}
+  - {id: s2-r2, kind: round, stack: SB5, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 5.3,
+     teardown: true, params: {tiers: [S]}}

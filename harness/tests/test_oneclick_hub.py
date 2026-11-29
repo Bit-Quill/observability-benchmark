@@ -28,7 +28,7 @@ def oc():
 
 
 def env(oc, tmp_path, **kw):
-    a = argparse.Namespace(campaign_id="d1", spec="campaigns/smoke-v1.yaml", profile=None, region="us-west-2",
+    a = argparse.Namespace(campaign_id="d1", spec="campaigns/p1-os39-np2.yaml", profile=None, region="us-west-2",
                            mc="hub", controls="false", app=None, allow_cidr=[], owner="o", controller_type="c7g.large",
                            ttl="2030-01-01T00:00:00Z", account_profile=[], no_start=True)
     for k, v in kw.items():
@@ -43,7 +43,7 @@ def env(oc, tmp_path, **kw):
     return e
 
 
-NAME = yaml.safe_load(open(ROOT / "campaigns" / "smoke-v1.yaml"))["name"]
+NAME = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2.yaml"))["name"]
 
 
 def test_up_writes_commands_s3_for_the_hub_only_with_controls(oc, tmp_path):

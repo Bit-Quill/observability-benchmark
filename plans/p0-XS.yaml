@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# P0 plan on tier XS: plans/p0-M.yaml, every test and parameter unchanged, on tier XS (10M log records + 10M spans,
-# D-123; the volume tier S had before D-123). Its numbers describe tier XS on the topology it runs on.
-schema: obench-plan/1
-extends: p0-M.yaml
-name: p0-XS
-tier: XS

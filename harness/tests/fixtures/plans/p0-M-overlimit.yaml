@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a plan that tests read for generic behaviour; not used by any campaign.
+schema: obench-plan/1
+extends: ../../../../plans/p0-M.yaml
+name: p0-M-overlimit
+keep_tests: [TC-SER-06]
