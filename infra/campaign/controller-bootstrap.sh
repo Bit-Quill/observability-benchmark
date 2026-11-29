@@ -4,7 +4,7 @@
 # stacks/<run>/env.json already copied. SPEC (relative to the code tree) selects the campaign spec the engine runs.
 set -euo pipefail
 H=/opt/obench-campaign
-SPEC=${SPEC:-campaigns/headline-v1.yaml}
+SPEC=${SPEC:?set SPEC to the campaign spec, relative to the code tree (a file in campaigns/)}
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3-pip rsync unzip jq > /dev/null
 if ! command -v aws > /dev/null; then

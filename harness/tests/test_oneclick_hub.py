@@ -174,7 +174,8 @@ def test_up_refuses_a_hub_deployment_id_with_a_dash_before_touching_the_account(
     def no_env(a):
         raise Reached(a.mc)
     monkeypatch.setattr(oc, "Env", no_env)
-    base = ["up", "--state", str(tmp_path / "s"), "--ssh-cidr", "198.51.100.7/32", "--dataset-root", "s3://b/"]
+    base = ["up", "--state", str(tmp_path / "s"), "--ssh-cidr", "198.51.100.7/32", "--dataset-root", "s3://b/",
+            "--spec", "campaigns/p1-os39-np2.yaml"]
     with pytest.raises(SystemExit, match="no '-'.*prod-full \\+ s-v1"):
         oc.main(base + ["--campaign-id", "prod-full"])
     with pytest.raises(Reached):                       # --mc own keeps the base stack's pattern
