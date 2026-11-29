@@ -58,9 +58,10 @@ A change comes with a test in `harness/tests/` or `generator/tests/` that fails 
 
 ### Decision log
 
-[docs/decisions.md](docs/decisions.md) is append-only. It has one row per decision, with the columns ID, Date, Decision,
-Alternatives and Reason. Never edit, reorder or remove a row. A change of method gets a new row that names the rows it
-supersedes.
+[docs/decisions.md](docs/decisions.md) has one row per decision, with the columns ID, Date, Decision, Alternatives and
+Reason. A change of method gets a new row at the end that names the rows it supersedes. Avoid editing existing rows:
+keep edits to corrections and clearer wording that do not change what a row decided. Never remove, reorder or
+renumber a row, because code, plans and reports cite rows by id.
 
 ### Generated files
 
