@@ -66,7 +66,7 @@ def test_the_layout_takes_no_pre_filter_key():
 
 def test_caches_are_read_after_the_load_before_the_first_other_os_step():
     """prefilter_steps now gives only the point where D-317 reads both systems' caches."""
-    p = cli.load_plan(str(ROOT / "plans" / "p1-nr1-daily-S.yaml"))[0]
+    p = cli.load_plan(str(ROOT / "plans" / "p1-np2-full-S.yaml"))[0]
     steps = build_steps(p, Selection(round_index=1))
     keys = [s.key for s in steps]
     at = conductor.prefilter_steps(steps)

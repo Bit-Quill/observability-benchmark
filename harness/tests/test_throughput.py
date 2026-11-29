@@ -166,7 +166,7 @@ def test_throughput_plan_loads():
 
 def test_spec_post_plan_applies_to_scored_round_kinds():
     from obench.campaign.spec import load_spec
-    sp = load_spec(os.path.join(catalog.REPO_ROOT, "campaigns", "headline-v1.yaml"))
+    sp = load_spec(os.path.join(os.path.dirname(__file__), "fixtures", "campaigns", "headline-v1.yaml"))
     by = {j.id: j for j in sp.jobs}
     for jid in ("repro", "t1-r1", "t1-r2"):
         assert by[jid].post_plan == "plans/throughput.yaml", jid

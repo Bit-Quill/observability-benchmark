@@ -15,7 +15,7 @@ from obench.report import floor as FL
 from obench.report.build import build
 
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
-QUICK = os.path.join(PLANS, "p0-quick.yaml")
+QUICK = os.path.join(os.path.dirname(__file__), "fixtures", "plans", "p0-quick.yaml")
 
 
 # ------------------------------------------------------------------------------------------------ catalog
@@ -41,7 +41,7 @@ def test_q0_moves_no_other_query_text():
 
 def test_fixed_sets_mixes_and_p0_queries():
     cat = catalog.load()
-    p = plan.load(os.path.join(PLANS, "p0-S.yaml"), cat)
+    p = plan.load(os.path.join(PLANS, "p0-M.yaml"), cat)
     by = {t.id: t for t in p.tests}
     for t in ("TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-CAP-01"):
         assert "Q0" in by[t].queries, t
@@ -56,9 +56,9 @@ def test_fixed_sets_mixes_and_p0_queries():
 def test_tc_cal_02_only_in_the_p0_plans_right_after_tc_cal_01(tmp_path):
     cat = catalog.load()
     assert "TC-CAL-02" not in [t.id for t in plan.load(os.path.join(PLANS, "headline-T0.yaml"), cat).tests]
-    for name in ("p0-M.yaml", "p0-XS.yaml", "p0-quick.yaml"):
-        ids = [t.id for t in plan.load(os.path.join(PLANS, name), cat).tests]
-        assert ids.index("TC-CAL-02") == ids.index("TC-CAL-01") + 1, name
+    for path in (os.path.join(PLANS, "p0-M.yaml"), QUICK):
+        ids = [t.id for t in plan.load(path, cat).tests]
+        assert ids.index("TC-CAL-02") == ids.index("TC-CAL-01") + 1, path
     bad = tmp_path / "bad.yaml"
     bad.write_text("schema: obench-plan/1\nextends: %s\ntests:\n  - {id: X-1, type: floor, after: NOPE}\n"
                    % os.path.join(PLANS, "p0-M.yaml"))

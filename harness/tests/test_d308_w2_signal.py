@@ -136,8 +136,8 @@ def test_a_plan_runs_only_with_its_workloads_catalog(tmp_path):
     with pytest.raises(plan_mod.PlanError):
         plan_mod.load(str(w2p), catalog.load(), executor_types())
     with pytest.raises(plan_mod.PlanError):
-        plan_mod.load(os.path.join(ROOT, "plans", "p0-S.yaml"), catalog.load_for("w2"), executor_types())
-    assert load_plan(os.path.join(ROOT, "plans", "p0-S.yaml"))[0].workload == "w1"
+        plan_mod.load(os.path.join(ROOT, "plans", "p0-M.yaml"), catalog.load_for("w2"), executor_types())
+    assert load_plan(os.path.join(ROOT, "plans", "p0-M.yaml"))[0].workload == "w1"
 
 
 def test_literal_keys_leave_out_the_w2_database():

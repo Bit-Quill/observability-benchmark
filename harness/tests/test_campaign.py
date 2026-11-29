@@ -15,12 +15,13 @@ from obench.loaders import multi
 from obench import sweep
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC_LIVE = ROOT / "campaigns" / "headline-v1.yaml"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SPEC_LIVE = FIXTURES / "campaigns" / "headline-v1.yaml"   # the engine tests' spec: every job kind
 
 
 def _full_scope_spec() -> Path:
-    """The headline spec with the T0 rounds at their full scope (headline-T0 plus the post-plan): the engine tests
-    exercise every phase; the live spec runs the reduced M-core plan (D-78), checked in test_d77_saturation."""
+    """The fixture spec with the T0 rounds at their full scope (headline-T0 plus the post-plan): the engine tests
+    exercise every phase; SPEC_LIVE itself has the reduced M-core rounds with their own post-plans."""
     import re
     import tempfile
     txt = SPEC_LIVE.read_text()
@@ -736,28 +737,6 @@ def test_d83_spec_frozen_settings_and_archive_without_prebuilt(tmp_path, eng):
     assert "--exclude '*/prebuilt/*'" in rec["cmd"] and re.search(r"&& rm -r \S+/mirror/rc$", rec["cmd"])
     rec = e.start_archive(sp.job("t0-r1"), dict(js, account="a"), {})
     assert "--exclude '*/prebuilt/*'" in rec["cmd"] and "rm -r" not in rec["cmd"]
-
-
-def test_full_m_spec_loads():
-    from obench.campaign.spec import load_spec
-    sp = load_spec(str(ROOT / "campaigns" / "full-m-v1.yaml"))
-    by = {j.id: j for j in sp.jobs}
-    assert set(by) == {"t0-r1", "t0-r2", "t0-r3", "repro"} and all(j.post_plan == "plans/throughput.yaml"
-                                                                    for j in sp.jobs)
-    assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
-    assert len({j.stack for j in sp.jobs}) == 4
-
-
-def test_full_s_spec_has_the_full_m_job_structure():
-    """full-s-v1 runs the jobs of full-m-v1 (same ids, kinds, rounds, needs, post-plan kinds) on tier S."""
-    from obench.campaign.spec import load_spec
-    m = load_spec(str(ROOT / "campaigns" / "full-m-v1.yaml"))
-    s = load_spec(str(ROOT / "campaigns" / "full-s-v1.yaml"))
-    assert [(j.id, j.kind, j.round, j.needs) for j in s.jobs] == [(j.id, j.kind, j.round, j.needs) for j in m.jobs]
-    assert all(j.plan == "plans/full-S.yaml" and j.post_plan == "plans/throughput-S.yaml" for j in s.jobs)
-    assert s.doc["post_plan"]["kinds"] == m.doc["post_plan"]["kinds"]
-    assert len({j.stack for j in s.jobs}) == 4 and s.doc["topology"] == "smoke" and s.doc["dataset"]["tier"] == "S"
-    assert set(s.doc["dataset"]["tiers"]) == {"S", "XS"} and not any(j.loader_from for j in s.jobs)
 
 
 def test_deploy_passes_the_specs_clickhouse_release(eng):

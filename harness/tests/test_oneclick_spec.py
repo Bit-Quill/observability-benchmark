@@ -21,18 +21,21 @@ def oc():
 
 
 def test_round_job_stacks(oc):
-    s = yaml.safe_load(open(ROOT / "campaigns" / "smoke-v1.yaml"))
-    assert oc.spec_stacks(s) == ["S1"]
+    s = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2.yaml"))
+    assert oc.spec_stacks(s) == ["MA", "MB", "SA", "SB", "XA"]
 
 
 def test_quick_job_own_stacks_only(oc):
-    # quick-fresh deploys its own stacks; quick-v1 leases stacks of another campaign and deploys none of them
-    assert oc.spec_stacks(yaml.safe_load(open(ROOT / "campaigns" / "quick-fresh.yaml"))) == ["Q1", "Q2"]
-    assert oc.spec_stacks(yaml.safe_load(open(ROOT / "campaigns" / "quick-v1.yaml"))) == ["A"]
+    # with params.deploy a quick job deploys its own stacks; without it, it leases the stacks of another campaign
+    # and deploys none of them
+    own = {"jobs": [{"id": "quick", "kind": "quick", "stack": "Q1", "params": {"deploy": True, "stacks": ["Q1", "Q2"]}}]}
+    leased = {"jobs": [{"id": "quick", "kind": "quick", "stack": "A", "params": {"stacks": ["A", "C", "D", "E"]}}]}
+    assert oc.spec_stacks(own) == ["Q1", "Q2"]
+    assert oc.spec_stacks(leased) == ["A"]
 
 
 def test_every_pinned_tier_is_copied_against_its_pin(oc):
-    ds = yaml.safe_load(open(ROOT / "campaigns" / "quick-fresh.yaml"))["dataset"]
+    ds = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2.yaml"))["dataset"]
     for t in ds["tiers"]:
         assert oc.tier_pin(ds, t) == ds["pins"][t]
     one = {"tier": "S", "manifest_sha256": "m", "tiers": {"S": "x", "XS": "y"}}
@@ -71,10 +74,8 @@ def test_vcpu_preflight_formula_and_breakdown(oc):
 def test_vcpu_need_counts_the_stacks_that_can_be_up_at_once(oc):
     """A job with `needs` deploys only after those jobs are done, so the preflight counts the largest set of
     mutually independent jobs' stacks, not every stack in the spec."""
-    s = yaml.safe_load(open(ROOT / "campaigns" / "full-s-v1.yaml"))
-    assert oc.spec_stacks(s) == ["R", "S1", "S2", "S3"]
-    up = oc.concurrent_stacks(s)
-    assert len(up) == 3 and not {"R", "S1"} <= set(up)            # repro needs t0-r1
+    s = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2-w2.yaml"))
+    assert oc.spec_stacks(s) == oc.concurrent_stacks(s) == ["WM", "WS", "WX"]   # run_needs only: all three up at once
     chain = {"jobs": [{"id": "a", "stack": "A"}, {"id": "b", "stack": "B", "needs": ["a"]},
                       {"id": "c", "stack": "C", "needs": ["b"]}, {"id": "d", "stack": "D", "run_needs": ["a"]}]}
     up = oc.concurrent_stacks(chain)

@@ -28,7 +28,7 @@ def oc():
 
 
 def env(oc, tmp_path, **kw):
-    a = argparse.Namespace(campaign_id="d1", spec="campaigns/smoke-v1.yaml", profile=None, region="us-west-2",
+    a = argparse.Namespace(campaign_id="d1", spec="campaigns/p1-os39-np2.yaml", profile=None, region="us-west-2",
                            mc="hub", controls="false", app=None, allow_cidr=[], owner="o", controller_type="c7g.large",
                            ttl="2030-01-01T00:00:00Z", account_profile=[], no_start=True)
     for k, v in kw.items():
@@ -43,7 +43,7 @@ def env(oc, tmp_path, **kw):
     return e
 
 
-NAME = yaml.safe_load(open(ROOT / "campaigns" / "smoke-v1.yaml"))["name"]
+NAME = yaml.safe_load(open(ROOT / "campaigns" / "p1-os39-np2.yaml"))["name"]
 
 
 def test_up_writes_commands_s3_for_the_hub_only_with_controls(oc, tmp_path):
@@ -174,7 +174,8 @@ def test_up_refuses_a_hub_deployment_id_with_a_dash_before_touching_the_account(
     def no_env(a):
         raise Reached(a.mc)
     monkeypatch.setattr(oc, "Env", no_env)
-    base = ["up", "--state", str(tmp_path / "s"), "--ssh-cidr", "198.51.100.7/32", "--dataset-root", "s3://b/"]
+    base = ["up", "--state", str(tmp_path / "s"), "--ssh-cidr", "198.51.100.7/32", "--dataset-root", "s3://b/",
+            "--spec", "campaigns/p1-os39-np2.yaml"]
     with pytest.raises(SystemExit, match="no '-'.*prod-full \\+ s-v1"):
         oc.main(base + ["--campaign-id", "prod-full"])
     with pytest.raises(Reached):                       # --mc own keeps the base stack's pattern

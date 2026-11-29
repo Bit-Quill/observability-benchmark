@@ -38,35 +38,13 @@ def test_placement_of_rejects_missing_and_double_placements():
         placement_of(_doc(placements={"usw2-az2": ["A1", "B1", "QA"], "usw2-az1": ["B1", "QB"]}))
 
 
-def test_p0_specs_load_and_place_two_rounds_at_once():
-    sp = load_spec(str(ROOT / "campaigns" / "p0-sm-v1.yaml"))
-    pl = placement_of(sp.doc)
-    by = {j.id: j for j in sp.jobs}
-    assert set(pl.values()) == {"usw2-az2", "usw2-az1"} and sp.doc["topology"] == "headline-v2"
-    # one stack at a time per placement: each job needs the previous job of its placement
-    first = [j for j in sp.jobs if j.kind == "round" and not j.params.get("report_group")]
-    chains = {}
-    for j in first:
-        chains.setdefault(pl[j.stack], []).append(j)
-    for jobs in chains.values():
-        assert not jobs[0].needs and all(b.needs == [a.id] for a, b in zip(jobs, jobs[1:]))
-    assert sorted((j.plan, j.round) for j in first) == sorted(
-        [("plans/p0-S.yaml", r) for r in (1, 2, 3)] + [("plans/p0-M.yaml", r) for r in (1, 2, 3)])
-    assert by["s-r1"].params["tiers"] == ["S", "XS"] and by["m-r1"].params["tiers"] == ["M", "XS"]
-    # the repeated tier S rounds: the same plan and rounds on their own stacks, kept, reported apart
-    again = [j for j in sp.jobs if j.kind == "round" and j.params.get("report_group") == "S-rerun"]
-    assert sorted((j.plan, j.round) for j in again) == [("plans/p0-S.yaml", r) for r in (1, 2, 3)]
-    assert not any(j.teardown for j in again) and {pl[j.stack] for j in again} == {"usw2-az2", "usw2-az1"}
-    q = load_spec(str(ROOT / "campaigns" / "p0-quick.yaml"))
-    assert set(placement_of(q.doc).values()) == {"usw2-az2", "usw2-az1"}
-
 
 P0 = {"TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "TC-CAL-01", "TC-CAL-02", "COMPAT", "TC-ING-01",
       "TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-AA-01", "TC-CAP-01",   # D-181: TC-CAL-02
       "TC-SER-06"}                                                                                 # D-185
 
 
-@pytest.mark.parametrize("name,tier", [("p0-M", "M"), ("p0-S", "S"), ("p0-quick", "XS")])
+@pytest.mark.parametrize("name,tier", [("p0-M", "M")])
 def test_p0_plans_hold_the_p0_tests_only(name, tier):
     p = plan.load(str(ROOT / "plans" / (name + ".yaml")), catalog.load(), cli.executor_types())
     assert {t.id for t in p.tests} == P0 and p.tier == tier
@@ -147,7 +125,10 @@ def test_up_maps_each_placement_to_a_subnet_in_its_az(tmp_path):
     oc = _oneclick()
     e = oc.Env.__new__(oc.Env)
     e.region = "us-west-2"
-    e.a = type("A", (), {"spec": "campaigns/p0-sm-v1.yaml", "az_id": "usw2-az2", "placement_subnet": []})()
+    spec = tmp_path / "two-placements.yaml"
+    spec.write_text(yaml.safe_dump({"schema": "obench-campaign/1", "name": "two-placements", "jobs": [],
+                                    "placements": {"usw2-az2": ["SA1", "MA2"], "usw2-az1": ["SB2", "MB1"]}}))
+    e.a = type("A", (), {"spec": str(spec), "az_id": "usw2-az2", "placement_subnet": []})()
     az = {"usw2-az1": "us-west-2b", "usw2-az2": "us-west-2a"}
     ec2 = _Ec2({"ctl": "usw2-az2", "def-b": "usw2-az1", "p-b": "usw2-az1", "p-a": "usw2-az2"})
     assert e.placement_subnets(ec2, az, "ctl") == {"usw2-az2": "ctl", "usw2-az1": "def-b"}
@@ -191,7 +172,7 @@ def test_dataset_marker_accepts_ready_for_verified(eng, marker, present, ready):
 
 
 def test_p0_specs_use_the_marker_up_writes():
-    for n in ("p0-quick", "p0-sm-v1"):
+    for n in ("p1-os39-np2", "p1-os39-np2-w2"):
         assert "ready_marker" not in load_spec(str(ROOT / "campaigns" / (n + ".yaml"))).doc["dataset"]
 
 

@@ -80,5 +80,5 @@ def test_obench_targets_offline_lists_every_spec(capsys):
     from obench import cli
     assert cli.main(["targets", "--offline"]) == 0
     out = capsys.readouterr().out
-    assert "defaults (infra/deploy/targets.yaml)" in out and "spec smoke-v1: ch_tag" in out
-    assert "spec headline-v1:" in out and "ClickHouse latest" not in out
+    assert "defaults (infra/deploy/targets.yaml)" in out and "spec p1-os39-np2: ch_tag" in out
+    assert "spec p1-os39-np2-w2:" in out and "ClickHouse latest" not in out

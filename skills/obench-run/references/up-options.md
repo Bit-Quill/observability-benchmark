@@ -9,7 +9,7 @@ Source of truth: the argument parser in `deploy/oneclick.py` (`main`) and the he
 |---|---|---|
 | `--campaign-id ID` | required | the deployment id: names every resource (`obench-<ID>-base`, `obench-data-<ID>-<account>`) and prefixes the dashboard keys of its campaigns in the hub (`<ID>-<campaign>`); `hub` and `mc-hub*` are reserved; the stack run ids are `<ID>` + the spec's stack name in lower case (for example `<ID>s1`). Use a new id for every environment |
 | `--profile P` | default credential chain | the named AWS profile of the home account; passed on to every AWS call and to the build host and Mission Control scripts |
-| `--spec FILE` | `campaigns/smoke-v1.yaml` | campaign spec, relative to the repository |
+| `--spec FILE` | required | campaign spec, relative to the repository (a file in `campaigns/`) |
 | `--ssh-cidr CIDR` | required, repeatable | SSH source ranges for the controller (IPv4, /24 or narrower). Add every address your shell may leave from (a NAT pool), and the proxy host's address when `OBENCH_SSH_PROXY` is set |
 | `--dataset-root s3://BUCKET/` | required | holds the spec's tiers at their spec paths (`datasets/v3/<tier>/<seed>/`); a prefix (`s3://BUCKET/PREFIX/`) also works |
 | `--allow-cidr CIDR` | none, repeatable | dashboard allowlist entries besides the controller's own address (IPv4 /24 to /32) |
