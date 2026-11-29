@@ -84,8 +84,9 @@ only.
 You need:
 
 - An AWS account with an administrator profile, the AWS CLI v2, python3 3.9 or later, git, ssh and curl.
-- On-demand vCPU quota (`L-1216C47A`): 112 vCPU per stack, plus 8. The engine queues a job whose stack does not fit.
-- The datasets in an S3 bucket, built from the committed seed tables
+- On-demand vCPU quota (`L-1216C47A`): 112 vCPU per stack, plus 8 for the controller and a build host. The W1
+  campaign runs five stacks at once; the engine queues a job whose stack does not fit.
+- The spec's datasets in an S3 bucket, built from the committed seed tables
   ([data generation section 10](docs/data-generation.md#10-regenerating-in-a-fresh-account)).
 - Your SSH source address (`<your-ip>/32`).
 
@@ -97,6 +98,9 @@ removes everything and checks that nothing is left:
     --spec campaigns/p1-os39-np2.yaml --ssh-cidr <your-ip>/32 --dataset-root s3://<bucket>/
 ./deploy/down.sh --profile <profile> --region eu-west-1 --campaign-id <id>
 ```
+
+The W2 campaign, `campaigns/p1-os39-np2-w2.yaml`, runs the same way. Its S and M jobs start after the XS job, when
+the operator sends the signal `np2-w2-go`.
 
 A stack costs money every hour it is up. [operations.md](docs/operations.md) gives every step:
 [prerequisites](docs/operations.md#2-prerequisites), [deploy and tear down](docs/operations.md#3-deploy-and-tear-down),
