@@ -50,6 +50,7 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 | data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` |
 | workloads appendix | `python3 tools/workloads_appendix.py --check` |
 | ClickStack texts | `python tools/clickstack_overlay.py --check` (the harness suite checks it too) |
+| environment identifiers | `python3 tools/check_identifiers.py` ([No environment identifiers](#no-environment-identifiers)) |
 | dashboard app | in `mission-control/`: `npm ci`, `npm run typecheck`, `npm run build`, `npm test` |
 | templates and scripts | cfn-lint on `infra/campaign/base.yaml` and `infra/mission-control/template.yaml`; `shellcheck -S warning` on the scripts |
 

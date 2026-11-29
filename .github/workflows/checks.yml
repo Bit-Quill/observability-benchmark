@@ -113,7 +113,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$al" -C "$bin" actionlint
           echo "$bin" >> "$GITHUB_PATH"
       - name: checks
-        run: tools/check_all.sh --only cfn-lint,shellcheck
+        run: tools/check_all.sh --only cfn-lint,shellcheck,identifiers
       - name: actionlint on the workflows (with shellcheck on their run scripts)
         run: actionlint
       - name: every check of tools/check_all.sh runs in exactly one job
