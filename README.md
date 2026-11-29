@@ -85,22 +85,27 @@ You need:
 
 - An AWS account with an administrator profile, the AWS CLI v2, python3 3.9 or later, git, ssh and curl.
 - On-demand vCPU quota (`L-1216C47A`): 112 vCPU per stack, plus 8 for the controller and a build host. The W1
-  campaign runs five stacks at once; the engine queues a job whose stack does not fit.
+  campaign runs five stacks at once (568 vCPU); both campaigns at once need 902. The engine queues a job whose stack
+  does not fit.
 - The spec's datasets in an S3 bucket, built from the committed seed tables
   ([data generation section 10](docs/data-generation.md#10-regenerating-in-a-fresh-account)).
 - Your SSH source address (`<your-ip>/32`).
 
-One command deploys a controller, copies and checks the data, starts Mission Control and runs the campaign. Another
-removes everything and checks that nothing is left:
+`up` deploys a controller, copies and checks the data, starts Mission Control and runs the W1 campaign: its engine
+deploys the five stacks. `campaign-add` adds the W2 campaign on three new stacks of the same controller; its S and M
+jobs start after the XS job, when the operator sends the signal `np2-w2-go`. `down` removes everything and checks
+that nothing is left:
 
 ```
 ./deploy/up.sh --profile <profile> --region eu-west-1 --az-id euw1-az2 --campaign-id <id> \
     --spec campaigns/p1-os39-np2.yaml --ssh-cidr <your-ip>/32 --dataset-root s3://<bucket>/
+./deploy/campaign-add.sh --profile <profile> --region eu-west-1 --campaign-id <id> \
+    --spec campaigns/p1-os39-np2-w2.yaml --new-stack WX --new-stack WS --new-stack WM --tree <commit>
 ./deploy/down.sh --profile <profile> --region eu-west-1 --campaign-id <id>
 ```
 
-The W2 campaign, `campaigns/p1-os39-np2-w2.yaml`, runs the same way. Its S and M jobs start after the XS job, when
-the operator sends the signal `np2-w2-go`.
+A new domain can get a later OpenSearch service software build than the pinned one; the run then stops at gate
+G-01 ([reproduce the published run](docs/operations.md#41-reproduce-the-published-run) says what to do).
 
 A stack costs money every hour it is up. [operations.md](docs/operations.md) gives every step:
 [prerequisites](docs/operations.md#2-prerequisites), [deploy and tear down](docs/operations.md#3-deploy-and-tear-down),
@@ -121,5 +126,5 @@ A stack costs money every hour it is up. [operations.md](docs/operations.md) giv
 
 ## Contributing and licence
 
-`CONTRIBUTING.md` at the repository root describes the development setup, the checks and the rules for changes.
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the development setup, the checks and the rules for changes.
 The code is licensed under the Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
