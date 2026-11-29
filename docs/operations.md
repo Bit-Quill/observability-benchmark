@@ -377,7 +377,7 @@ with `restart-<job>@<tag>`, not by hand.
 
 ### 5.4 Recover a halted job on its loaded data
 
-On the controller:
+On the controller, from `/opt/obench-campaign/src/harness` (an added campaign: its instance's bindings):
 
 ```bash
 /opt/obench-campaign/venv/bin/python -m obench.cli campaign rerun --bindings /opt/obench-campaign/bindings.yaml \
@@ -548,7 +548,7 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical
 ```
 
 - Byte identity needs the `pyarrow` and `numpy` versions the manifest records. With other versions the files differ
-  in bytes while the row counts and checksums stay equal, and the manifest no longer equals the spec's pin.
+  in bytes while the row counts and checksums stay equal, and the manifest does not equal the spec's pin.
 - `obgen check` verifies the invariants, writes `pools.json` and fails on any problem.
 - On the systems, gate G-03 compares each load with values computed from the Parquet files and blocks the run before
   any timing on a mismatch ([data-generation.md](data-generation.md) section 6).
