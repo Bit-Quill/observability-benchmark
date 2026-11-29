@@ -393,9 +393,13 @@ def test_evaluate_lists_every_check_in_order():
     assert su.evaluate(domain(cur=P2), P2, ["leased"])[0] == "already"
 
 
-def test_client_part_runs_standalone_and_names_its_subcommand():
-    r = subprocess.run([sys.executable, str(ROOT / "harness" / "obench" / "swupdate.py")], capture_output=True,
-                       text=True)
+def test_client_part_runs_standalone_and_names_its_subcommand(tmp_path):
+    # run as on client A: a copy named obench-swupdate.py, PYTHONPATH at harness/. Run from harness/obench/ instead,
+    # its select.py would shadow the standard select module wherever that module is not built into the interpreter.
+    copy = tmp_path / "obench-swupdate.py"
+    copy.write_text((ROOT / "harness" / "obench" / "swupdate.py").read_text())
+    r = subprocess.run([sys.executable, str(copy)], capture_output=True, text=True, cwd=str(ROOT / "harness"),
+                       env=dict(os.environ, PYTHONPATH="."))
     assert r.returncode == 1 and "client --env" in r.stderr
 
 

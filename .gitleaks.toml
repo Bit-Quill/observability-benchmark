@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# gitleaks configuration: the default rules of the pinned gitleaks release (.github/workflows/scan.yml).
+# An allowlist entry is only for a value that is verified as fake, with a comment that says why.
+title = "observability-benchmark"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+# A made-up AWS access key id (an alphabet run) in the redaction tests.
+description = "fake access key id in the redaction tests"
+rules = ["aws-access-token"]
+paths = ['''^harness/tests/test_(d191_publisher|mc_failures)\.py$''']
+regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
+
+[[allowlists]]
+# A trace id in a ClickHouse query plan text; test data, not a secret.
+description = "trace id in a query plan fixture"
+rules = ["generic-api-key"]
+paths = ['''^harness/tests/test_d371_d372_gate_forms\.py$''']
+regexes = ['''^37c440512f0ed3564d61855d1f5235cb$''']
+
+[[allowlists]]
+# S3 object key paths ("keys/" is a folder name), not key material.
+description = "object key paths in the key-material tests"
+rules = ["generic-api-key"]
+paths = ['''^harness/tests/test_key_material\.py$''']
+regexes = ['''^(runs/)?hv1c/keys/(anything|intra)$''']
+
+[[allowlists]]
+# The control check sends a deliberately wrong password and expects a 401.
+description = "deliberately wrong password in the control check"
+rules = ["curl-auth-user"]
+paths = ['''^mission-control/verify-controls\.sh$''']
+regexes = ['''^obench:wrong-wrong-wrong$''']

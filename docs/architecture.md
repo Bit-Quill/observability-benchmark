@@ -27,7 +27,7 @@ data; dotted arrows are control, lookups and scheduled actions.
 ## 2. System overview
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "fontFamily": "Inter, Segoe UI, Helvetica, Arial, sans-serif", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 45, "rankSpacing": 70, "padding": 12}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 45, "rankSpacing": 70, "padding": 12}}}%%
 flowchart TB
   subgraph OP["Operator workstation"]
     direction LR
@@ -127,7 +127,7 @@ Every job that measures gets a stack of this shape. The two systems sit side by 
 count, vCPU, memory and per-node gp3 volume.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "fontFamily": "Inter, Segoe UI, Helvetica, Arial, sans-serif", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 35, "rankSpacing": 70, "padding": 12}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 35, "rankSpacing": 70, "padding": 12}}}%%
 flowchart TB
   subgraph TOP["Around the stack"]
     direction LR
@@ -259,7 +259,7 @@ domain's placement cannot be controlled either.
 ## 4. Data path
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "fontFamily": "Inter, Segoe UI, Helvetica, Arial, sans-serif", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 35, "rankSpacing": 55, "padding": 12}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "lineColor": "#5b6b7f", "primaryTextColor": "#1b1f24", "clusterBkg": "#fbfcfd", "clusterBorder": "#9aa5b1", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 35, "rankSpacing": 55, "padding": 12}}}%%
 flowchart TB
   subgraph GENG["1 · Generate, once per tier"]
     direction LR
@@ -328,7 +328,7 @@ flowchart TB
 ## 5. Run control and status
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "fontFamily": "Inter, Segoe UI, Helvetica, Arial, sans-serif", "actorBkg": "#ede7f6", "actorBorder": "#5e35b1", "actorTextColor": "#1b1f24", "signalColor": "#5b6b7f", "signalTextColor": "#1b1f24", "noteBkgColor": "#fff8e1", "noteBorderColor": "#f9a825", "activationBkgColor": "#e8f5e9", "activationBorderColor": "#2e7d32", "loopTextColor": "#1b1f24", "labelBoxBkgColor": "#eef1f5", "labelBoxBorderColor": "#5b6b7f"}, "sequence": {"mirrorActors": false, "showSequenceNumbers": true, "actorMargin": 40}}}%%
+%%{init: {"sequence": {"mirrorActors": false, "showSequenceNumbers": true, "actorMargin": 40}}}%%
 sequenceDiagram
   autonumber
   actor U as Operator

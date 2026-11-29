@@ -264,8 +264,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-404 the two no-pipeline schema files (their hashes, verbatim text and descriptions) and the D-404 entry with the
 # entries it links (before it: e678f32f2be3... and 66f8902eeec3..., D-375 and D-377)
 # the method documents' rewrite: the test-plan and test-purpose texts in the panels and explainer entries
-PRE_D179 = {"clean": "93942584eb3315eca2151442544b45e3e432b8ef3877dec42d954946c480b674",
-            "invalid-without-records": "788ba3b9c7a6217540915a37193fbe6d8162e40e8dc88d6b186de986e114925a"}
+# the decision log's rewrite: the decision texts in the explainer entries and the entries they link (before it:
+# 93942584eb33... and 788ba3b9c7a6..., the method documents' rewrite)
+PRE_D179 = {"clean": "4c1c885dda124f1a9536ff47a660f52b3d52f712777b13ebffc059b878b848f5",
+            "invalid-without-records": "04914d21d2f4f43ede164f6619dcb33698553d649e6a7e0b8856adf711a3ca57"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
