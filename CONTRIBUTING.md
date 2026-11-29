@@ -35,8 +35,9 @@ python -m obench.cli run --plan ../plans/quick.yaml --tier XS --round-index 1 --
 
 ## Checks
 
-`tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `PY`, `CFN_LINT`, `SHELLCHECK`
-and `NPM` select the tools. Check the real exit code:
+`tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `--only <check>[,<check>...]`
+runs the named checks only; `--list` prints their names. `PY`, `CFN_LINT`, `SHELLCHECK` and `NPM` select the tools.
+Check the real exit code:
 
 ```
 PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
@@ -46,11 +47,14 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 |---|---|
 | harness | `cd harness && python -m pytest -q -p no:cacheprovider tests` |
 | generator | `cd generator && python -m pytest -q -p no:cacheprovider tests` |
-| data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` (`check_all.sh` runs `test_purge_v2.py` only) |
+| data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` |
 | workloads appendix | `python3 tools/workloads_appendix.py --check` |
 | ClickStack texts | `python tools/clickstack_overlay.py --check` (the harness suite checks it too) |
 | dashboard app | in `mission-control/`: `npm ci`, `npm run typecheck`, `npm run build`, `npm test` |
 | templates and scripts | cfn-lint on `infra/campaign/base.yaml` and `infra/mission-control/template.yaml`; `shellcheck -S warning` on the scripts |
+
+The same checks run on every pull request and on every push to main, in the GitHub Actions workflow
+`.github/workflows/checks.yml`; it also runs actionlint on the workflows.
 
 A change comes with a test in `harness/tests/` or `generator/tests/` that fails without it.
 

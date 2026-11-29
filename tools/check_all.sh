@@ -1,7 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Every check of the repository, in one run. Exit 0 only when all pass.
-#   tools/check_all.sh [--skip-app]
+#   tools/check_all.sh [--skip-app] [--only <check>[,<check>...]]
+#   tools/check_all.sh --list        print the name of every check, one per line, and exit
+# --only runs the named checks only (the names that --list prints). .github/workflows/checks.yml runs each check
+# in a CI job with --only.
 # Tools (override with environment variables):
 #   PY          Python 3.11+ with the harness and generator requirements (pytest, pyarrow, ...)   default: python3
 #   CFN_LINT    cfn-lint                                                                          default: cfn-lint
@@ -11,12 +14,34 @@
 # for the key-material tests). The user running the checks needs a passwd entry (getpwuid of its uid; ssh-keygen
 # and some tests look up the home directory), which matters in a container started with `-u <uid>`.
 # Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests), generator tests,
-# tools/regen tests, tools/workloads_appendix.py --check, the Mission Control app (npm ci, typecheck, build),
-# cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/, tools/ and mission-control/ scripts.
+# tools/regen tests, tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check, the Mission Control
+# app (npm ci, typecheck, build, test), cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/,
+# tools/ and mission-control/ scripts.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PY:-python3}; CFN_LINT=${CFN_LINT:-cfn-lint}; SHELLCHECK=${SHELLCHECK:-shellcheck}; NPM=${NPM:-npm}
-SKIP_APP=0; [ "${1:-}" = "--skip-app" ] && SKIP_APP=1
+CHECKS=(harness generator regen appendix overlay app cfn-lint shellcheck)
+SKIP_APP=0; ONLY=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --skip-app) SKIP_APP=1 ;;
+    --only) [ $# -ge 2 ] || { echo "--only needs a check name" >&2; exit 2; }; ONLY=$2; shift ;;
+    --list) printf '%s\n' "${CHECKS[@]}"; exit 0 ;;
+    *) echo "usage: tools/check_all.sh [--skip-app] [--only <check>[,<check>...]] | --list" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ -n "$ONLY" ]; then
+  IFS=, read -ra SEL <<< "$ONLY"
+  for c in "${SEL[@]}"; do
+    case " ${CHECKS[*]} " in *" $c "*) ;; *) echo "unknown check: $c (tools/check_all.sh --list)" >&2; exit 2 ;; esac
+  done
+fi
+want() {   # want <check>: true when this run includes the check
+  [ -z "$ONLY" ] && return 0
+  case ",$ONLY," in *",$1,"*) return 0 ;; esac
+  return 1
+}
 fails=0
 run() {   # name command...
   local name=$1; shift
@@ -27,22 +52,25 @@ run() {   # name command...
   else echo "FAIL $name (rc $rc): $last"; printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fails=$((fails + 1)); fi
 }
 cd "$ROOT" || exit 2
-run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider tests"
-run generator bash -c "cd generator && $PY -m pytest -q -p no:cacheprovider tests"
-run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider test_purge_v2.py"
-run appendix  "$PY" tools/workloads_appendix.py --check
-if [ $SKIP_APP -eq 0 ]; then
+want harness   && run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider tests"
+want generator && run generator bash -c "cd generator && $PY -m pytest -q -p no:cacheprovider tests"
+want regen     && run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider ."
+want appendix  && run appendix  "$PY" tools/workloads_appendix.py --check
+want overlay   && run overlay   "$PY" tools/clickstack_overlay.py --check
+if [ $SKIP_APP -eq 0 ] && want app; then
   # in a scratch copy, so the checkout gets no node_modules or dist
   APPDIR=$(mktemp -d)
   cp -r mission-control/. "$APPDIR/"
   run app bash -c "cd '$APPDIR' && $NPM ci --no-audit --no-fund >/dev/null && $NPM run --silent typecheck && $NPM run --silent build >/dev/null && test -f dist/index.html && $NPM test >/dev/null && echo 'typecheck, build and tests ok'"
 fi
-run cfn-lint  "$CFN_LINT" infra/campaign/base.yaml infra/mission-control/template.yaml
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  mapfile -t SH < <(git ls-files 'deploy/*.sh' 'infra/*.sh' 'tools/*.sh' 'mission-control/*.sh')
-else
-  mapfile -t SH < <(find deploy infra tools mission-control -name '*.sh' -not -path '*/node_modules/*' | sort)
+want cfn-lint  && run cfn-lint  "$CFN_LINT" infra/campaign/base.yaml infra/mission-control/template.yaml
+if want shellcheck; then
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    mapfile -t SH < <(git ls-files 'deploy/*.sh' 'infra/*.sh' 'tools/*.sh' 'mission-control/*.sh')
+  else
+    mapfile -t SH < <(find deploy infra tools mission-control -name '*.sh' -not -path '*/node_modules/*' | sort)
+  fi
+  run shellcheck "$SHELLCHECK" -S warning "${SH[@]}"
 fi
-run shellcheck "$SHELLCHECK" -S warning "${SH[@]}"
 echo "checks failed: $fails"
 [ $fails -eq 0 ]
