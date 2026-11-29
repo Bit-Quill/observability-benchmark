@@ -70,7 +70,7 @@ tail -n 5 up-<id>.log
 | Step | About |
 |---|---|
 | preflight, `[1/7]` base stack, `[2/7]` controller, `[3/7]` code and bootstrap | 5 min |
-| `[4/7]` dataset copy, every file checked | tens of minutes with tier M and its bodies |
+| `[4/7]` dataset copy, every file checked | the longest step with tier M and its bodies |
 | `[5/7]` Mission Control (creating the hub adds a temporary build host) | 3 to 6 min |
 | `[6/7]` engine started, `[7/7]` URL, user, password command | 1 min |
 
@@ -110,8 +110,8 @@ $CTL 'python3 /opt/obench-campaign/src/tools/run_status.py campaign'
 
 A job moves `pending` -> `deploying` -> `checking` -> `preparing` -> `ready` -> `running` -> `archiving` -> `done`
 (`queued` while it waits for vCPU). With `teardown: false` the stack stays up after `done`. Deploy, check and
-prepare take up to about an hour per stack. The run has started when a job is `running` with at least one unit
-done. Then wait with `run_status.py campaign --wait` (`skills/obench-operate`).
+prepare take up to about an hour per stack (the W2 spec allows 1 h). The run has started when a job is `running`
+with at least one unit done. Then wait with `run_status.py campaign --wait` (`skills/obench-operate`).
 
 ## 7. Cost
 

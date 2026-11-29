@@ -14,7 +14,7 @@ from `harness/`.
 | Place | What is there | How to reach it |
 |---|---|---|
 | Operator workstation | the clone, `deploy/*.sh`, the state directory `~/.obench/<campaign-id>/` (`bindings.yaml`, `keys/obench-<campaign-id>-ctl.pem`, `known_hosts`, a venv, `verify-empty*.json`) | - |
-| Controller (one `c7g.large` EC2 host) | the campaign engine, the Mission Control publisher; `/opt/obench-campaign/`: code `src/`, venv `venv/`, `bindings.yaml`, engine state `state/campaign-state.json`, status `www/campaign-status.json`, reports `www/reports/`, signals `signals/`, audit log `state/audit.jsonl`, one folder per stack `stacks/<stack-run>/` (`env.json`, `known_hosts`), stack keys `keys/`, engine log `logs/engine.log`, added campaigns `instances/<name>/` | `ssh -i ~/.obench/<id>/keys/obench-<id>-ctl.pem -o UserKnownHostsFile=~/.obench/<id>/known_hosts ubuntu@<controller address>` (`up` prints the address) |
+| Controller (one `c7g.large` EC2 host) | the campaign engine and the Mission Control publisher; `/opt/obench-campaign/`: code `src/`, venv `venv/`, `bindings.yaml`, `state/campaign-state.json`, `www/campaign-status.json`, `www/reports/`, `logs/engine.log`, `stacks/<stack-run>/` (`env.json`, `known_hosts`), `keys/`, added campaigns `instances/<name>/` | `ssh -i ~/.obench/<id>/keys/obench-<id>-ctl.pem -o UserKnownHostsFile=~/.obench/<id>/known_hosts ubuntu@<controller address>` (`up` prints the address) |
 | Client A of a stack | the conductor; code `~/obench/`, venv `/opt/obench/venv`, run env `~/run/env-run.json`, datasets `/opt/obench/data/`, run folders `~/runs/<run>/`, conductor log `~/runs/<run>.log`, exit marker `~/runs/<run>.done` | from the controller: `ssh -F /dev/null -i /opt/obench-campaign/keys/obench-<stack-run>.pem -o UserKnownHostsFile=/opt/obench-campaign/stacks/<stack-run>/known_hosts ubuntu@<clients[0].public_ip in env.json>` |
 | Client B, ClickHouse hosts, OS-OPT domain | the second client (same paths), 3 ClickHouse nodes, the managed domain | from client A with the key `/opt/obench/keys/intra` and the `private_ip` values in `~/run/env-run.json`; the domain only by signed HTTPS from the clients |
 | Data bucket (one per account) | the datasets `up` copied, run archives `runs/<stack-run>/conductor/<run>/`, the campaign mirror `runs/<campaign-id>/<stack-run>/` | `aws s3 ls --profile <profile> s3://<data bucket>/runs/` |
@@ -174,12 +174,15 @@ Every job loads both systems fresh and keeps its stack after the round (`teardow
 
 **1. Check the pins against what you can get.**
 
-| Pin | Value | What happens on a fresh deploy |
-|---|---|---|
-| `pins.ch_tag` | `v26.10.5.57-stable` | the engine installs this ClickHouse release |
-| `pins.os_engine_version` | `OpenSearch_3.9` | the deploy creates the domain with this engine version |
-| `pins.os_service_software` | `OpenSearch_3_9_R20261119-P2` | a new domain gets the newest build of its engine version, which can differ. The guard (gate G-01) then sets the job to `rejected` with the alert `g01_mismatch` and keeps the stack. If the pinned build is offered to the domain as an update, update it (section 4.4). If the domain is on a later build, the pin cannot be met: a run on that build is a different measurement, so pin the build the alert names in a spec of your own |
-| `dataset.pins`, `dataset.prebuilt`, `dataset.samples`, `dataset.w2_pins` | SHA-256 of each manifest | `up` refuses a dataset whose manifest differs |
+The engine installs ClickHouse `pins.ch_tag` (`v26.10.5.57-stable`) and creates each domain with
+`pins.os_engine_version` (`OpenSearch_3.9`). The dataset pins are the SHA-256 of each manifest; `up` refuses a
+dataset that differs. The service software is the pin to check first:
+
+- `pins.os_service_software` is `OpenSearch_3_9_R20261119-P2`. A new domain gets the newest build of its engine
+  version, which can differ. Gate G-01 then sets the job to `rejected` (alert `g01_mismatch`) and keeps the stack.
+- If the pinned build is offered to the domain as an update, update it (section 4.4). If the domain is on a later
+  build, the pin cannot be met: a run on that build is a different measurement, so pin the build the alert names in a
+  spec of your own.
 
 `python -m obench.cli targets --profile <profile> --region eu-west-1` (read-only) prints the defaults, every spec's
 pins, the newest ClickHouse release, the offered OpenSearch versions and each domain's build;
@@ -240,8 +243,8 @@ when the group's jobs end: `www/reports/<campaign>-<group>/` in the campaign's h
 controller's campaign, `/opt/obench-campaign/instances/<name>/home/` for an added one), for example
 `p1-os39-np2-M-A`. Section 6.2 describes these and the combined page in `results/p1-os39-np2/`.
 
-**Kept stacks.** The published run bound stacks kept from earlier campaigns with `--stack` instead of deploying new
-ones (section 4.2). The spec comments give that command.
+**Stacks that are already up.** To run either spec on kept stacks of a controller instead, bind them with
+`campaign-add --stack` (section 4.2); the spec's comments give the command.
 
 ### 4.2 Add a campaign to a running controller
 
@@ -262,11 +265,10 @@ spec's `name`):
 | `--hold` | every job waits for the signal `<job>-go` |
 | `--replace` | stops an instance of the same name and moves its directory aside (nothing is deleted) |
 
-The spec file must be the same in your checkout and in the controller's code tree (the command compares their
-SHA-256). Every stack the spec's jobs use must be given. The command refuses, before it writes anything, a stack
-that another active campaign holds, a run id the controller does not know, an `env.json` that names another run or
-says torn down, the controller's own campaign, and a spec whose region differs from the controller's. It ends with
-`ADD=ok <name>`, or `ADD=fail` (rc 3) when a job is not `checking` an existing stack or `deploying` a new one.
+The spec must be the same file in your checkout and in the controller's code tree, and every stack its jobs use
+must be given. Before it writes anything, the command refuses a stack another active campaign holds, an unknown or
+torn-down run id, the controller's own campaign and a spec of another region (`deploy/oneclick.py` and
+`harness/obench/campaign/instance.py` list every check). It ends with `ADD=ok <name>`, or `ADD=fail` (rc 3).
 
 The instance's files are in `/opt/obench-campaign/instances/<name>/` (`bindings.yaml`, `engine.log`, `home/`). Its
 signals and commands take `--bindings /opt/obench-campaign/instances/<name>/bindings.yaml`. Mission Control shows
@@ -489,10 +491,9 @@ obench report --combined p1-os39-np2 p1-os39-np2-w2 --bindings /opt/obench-campa
 obench report --public-copy <dir>/summary.html <public copy>.html
 ```
 
-The build recomputes every number on the page with a second implementation and writes nothing (exit 2) on any
-difference. `--live` re-reads every stack read-only and shows it beside the runs' readings. `--public-copy` replaces
-bucket names, ARNs and AWS endpoints by placeholders and refuses to write while an identifier is left.
-`results/p1-os39-np2/README.md` lists what differs from the generated page.
+The build checks every number with a second implementation and writes nothing (exit 2) on a difference. `--live`
+adds a read-only re-read of every stack. `--public-copy` masks bucket names, ARNs and endpoints and refuses to write
+while an identifier is left; `results/p1-os39-np2/README.md` lists what it changed.
 
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
@@ -632,7 +633,7 @@ a build host, not on a small workstation, and keep its output: `tools/check_all.
 
 | Check | Covers |
 |---|---|
-| harness | `harness/tests`: catalog rendering, answer rules, plan selection, conductor states, gates, saturation and knee search, drivers on fake backends, campaign engine and commands, Mission Control publisher, report build, redaction, deploy script help |
+| harness | `harness/tests`: catalog, answer rules, plans, conductor, gates, drivers on fake backends, campaign engine, Mission Control publisher, reports, deploy script help |
 | generator | `generator/tests`: determinism over worker counts, invariants, scrub of capture-host values |
 | regen | `tools/regen/test_purge_v2.py` |
 | appendix | `tools/workloads_appendix.py --check`: the workloads appendix equals what the catalog, plans and schemas generate |
