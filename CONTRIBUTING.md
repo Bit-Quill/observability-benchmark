@@ -83,6 +83,9 @@ Code, docs, data, tests and commit messages contain no real account ids, host na
 ids, bucket names or ARNs. Use placeholders (`<account>`, `<profile>`, `<bucket>`, `<your-ip>/32`) and documentation
 addresses (`192.0.2.0/24`). Datasets come only from `generator/`. Raw run data stays in the run archives; a published
 page goes under `results/` as a public copy ([results/p1-os39-np2/README.md](results/p1-os39-np2/README.md)).
+The `scan` workflow rejects a pull request that adds such a value or a secret, in its files, its commits or their
+messages. Run the same check locally with `python3 tools/check_identifiers.py --commits origin/main..HEAD`; a fake
+value that the check reports goes in `tools/check_identifiers.allow`, with the reason.
 
 ### Cloud resources
 
