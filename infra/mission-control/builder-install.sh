@@ -22,7 +22,7 @@ sudo mkdir -p $D
 sudo chown -R "$(id -un)":"$(id -gn)" $D
 N=$D/src.new.$$; mkdir -p $N && tar -xzf "$SRC" -C $N
 [ -f $N/harness/obench/report/combined/builder.py ] || { echo "the tarball has no harness/obench/report/combined/builder.py" >&2; exit 2; }
-if [ -d $D/src ]; then mv $D/src $D/src.old.$(date +%s); fi
+if [ -d $D/src ]; then mv $D/src "$D/src.old.$(date +%s)"; fi
 mv $N $D/src
 find $D -maxdepth 1 -name 'src.old.*' -mmin +1 -exec rm -r {} + 2>/dev/null || true
 ARGS="--bindings $BINDINGS${BUCKET:+ --bucket $BUCKET}${DEP:+ --deployment $DEP}"
