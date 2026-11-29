@@ -1432,8 +1432,8 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=("up", "down", "start", "verify-empty", "account-add", "dataset-check",
                                     "campaign-add", "os-update"))
     ap.add_argument("--campaign-id")
-    ap.add_argument("--spec", default=None, help="campaign spec, relative to the repository (default "
-                    "campaigns/smoke-v1.yaml; campaign-add: required)")
+    ap.add_argument("--spec", default=None, help="campaign spec, relative to the repository, a file in campaigns/ "
+                    "(required for up, dataset-check and campaign-add)")
     ap.add_argument("--profile")
     ap.add_argument("--region", default="us-west-2")
     ap.add_argument("--az-id", default="usw2-az2")
@@ -1482,11 +1482,10 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout-h", type=float, default=6.0, help="os-update: per stack, until the update completes")
     ap.add_argument("--poll-s", type=float, default=60.0, help="os-update: seconds between describe-domain reads")
     a = ap.parse_args(argv)
-    if a.cmd == "campaign-add":
-        if not a.spec:
-            raise SystemExit("--spec campaigns/<name>.yaml is required")
-    else:
-        a.spec = a.spec or "campaigns/smoke-v1.yaml"
+    if a.cmd in ("up", "dataset-check", "campaign-add") and not a.spec:
+        raise SystemExit("--spec campaigns/<name>.yaml is required for %s; the specs: %s" % (a.cmd, ", ".join(
+            sorted("campaigns/" + p.name for p in (ROOT / "campaigns").glob("*.yaml")))))
+    if a.cmd != "campaign-add":
         a.ttl = a.ttl or (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if a.cmd == "dataset-check":
         if not a.dataset_root:

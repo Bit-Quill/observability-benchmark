@@ -16,7 +16,7 @@ stacks.
 - **Reports.** When the queue is empty and every group has ended, one report per tier merges the groups' units,
   recording the stack and conductor run of each unit, with links to each run's own report.
 - **Polls.** One ssh call per stack and poll (`obench.campaign.quicksum`).
-- **Own stacks** (`params.deploy: true`, campaigns/quick-fresh.yaml). The job deploys each stack of `params.stacks`
+- **Own stacks** (`params.deploy: true`). The job deploys each stack of `params.stacks`
   itself (the spec's topology, placed by free vCPU like a round job), runs the groups on them, and after the report
   tears every one down and verifies it gone (`teardown: true`, the default). A fresh environment needs no other
   campaign's stacks.
