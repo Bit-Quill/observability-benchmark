@@ -1,8 +1,21 @@
 # Decisions
 
-Each row: one decision, the alternatives considered and the technical reason. Status: proposed. Rows dated
-2026-11-06 after the pilot apply its results ([pilot report](pilot/pilot-report.md), experiments E1-E9).
-Ids are stable; gaps are ids that are no longer used.
+The decision log of the benchmark: one row per decision, with the alternatives considered and the technical reason.
+Plans, specs, code comments and the other documents cite a row by its id (`D-xxx`) where a reader may want the
+rationale; the reports show the rows they cite.
+
+| Column | Content |
+|---|---|
+| ID | `D-` and a number, in the order the decisions were taken |
+| Date | the day of the decision |
+| Decision | what was decided |
+| Alternatives | the options not taken |
+| Reason | why |
+
+The log is append-only: a row is never edited or removed, and gaps are ids that are not used. A later decision can
+supersede an earlier one; the later row names the rows it replaces, and the earlier row is marked as superseded. To
+find the decision behind a rule, search the log for a term of the rule and read the newest row that states it, or
+follow the id that the plan, spec or code comment cites. Labels are defined in the [glossary](glossary.md).
 
 | ID | Date | Decision | Alternatives | Reason |
 |---|---|---|---|---|

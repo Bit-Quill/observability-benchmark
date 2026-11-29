@@ -15,8 +15,8 @@ latency, client CPU, cost per billion rows, beside the same round's TC-ING-01 OS
 engines at the same format. Optional second reading (`extra_conc`): time-boxed steps at other inserts-in-flight
 values, each on a fresh scratch database, measured over the steady window (`ramp_s` .. `ramp_s + step_s`).
 
-Runs on the ClickHouse schemas (`systems: [ch, cs]`); the OS-OPT row is the round's TC-ING-01 result. Plans: plans/ing02-M.yaml
-and plans/ing02-S.yaml, run as a post-plan on a round's stack and load (operations.md, TC-ING-02).
+Runs on the ClickHouse schemas (`systems: [ch, cs]`); the OS-OPT row is the round's TC-ING-01 result. Plan:
+plans/ing02-M.yaml, run as a post-plan on a round's stack and load (operations.md, TC-ING-02).
 """
 from __future__ import annotations
 

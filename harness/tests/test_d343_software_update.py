@@ -427,7 +427,7 @@ def test_report_note_and_both_views():
 
 
 # --------------------------------------------------------------------------------------- the specs' pin (D-343)
-@pytest.mark.parametrize("name", ["p1-os39-nr1", "p1-os39-nr2"])
+@pytest.mark.parametrize("name", ["p1-os39-np2"])
 def test_next_round_specs_pin_p2_and_g01_refuses_p1(name):
     from obench.campaign.engine import Engine
     from obench.campaign.spec import load_spec

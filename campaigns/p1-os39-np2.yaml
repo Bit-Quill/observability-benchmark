@@ -1,38 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
-# The final W1 run of the no-pipeline layouts after D-404 (it replaces campaigns/p1-os39-np1.yaml, D-385): the
-# ch-exact-np logs index (D-375: the ch-exact mapping with no ingest pipeline, attributes.session.id not indexed;
-# D-404: resource.attributes.service.name index: false) and the improved-np spans index (D-377: no ingest pipeline, no
-# span_name.text, rum.sessionId not indexed; D-404: span_attributes.http.route index: false). With a filter field
-# indexed the OS-OPT scan takes a Lucene path that loses the time-range pruning, so both stay Parquet columns.
-# On the five kept stacks of campaigns/p1-os39-chx1.yaml in parallel: XA (tier XS), SA and SB (tier S), MA and MB
-# (tier M). Every job loads both systems fresh (plans/p1-np2-full-<tier>.yaml, the tests of
-# plans/p1-nr1-daily-full-M.yaml: TC-ING-01 drops the round's indexes and tables left by an earlier run, then loads
-# obench-logs-r1, obench-spans-i1 and both ClickHouse tables, then every test), with the shard pre-filter threshold
-# the domain's own (read, never set, D-345). The two jobs of tier S (and of tier M) run the same plan on two stacks of
-# the same spec: their ratio per query is the stack-to-stack spread. Each job reports under its own group (XS, S-A,
-# S-B, M-A, M-B).
-# Every job (D-321, D-323): both OpenSearch index caches off on every index (os_index_caches "off"), ClickHouse with
-# use_query_condition_cache = 0 and enable_filesystem_cache = 0 on every query of the timed units.
-# Every job (D-378, D-386, D-403): the domain must hold search.concurrent.max_slice_count equal to its data nodes'
-# processor count ("CPU": 16 on or2.4xlarge.search, also the default); the run halts before its first unit otherwise.
-# The domain's owner sets it; the benchmark sets no cluster setting (D-270).
-# `deploy/campaign-add.sh --spec campaigns/p1-os39-np2.yaml --stack XA=<XA run> --stack SA=<SA run> --stack
-# SB=<SB run> --stack MA=<MA run> --stack MB=<MB run> --tree <commit>` binds the five kept stacks (D-170, D-173).
-# Topology, region, pins (the service-software pin of D-343 included), dataset, pre-built bodies and frozen loader
-# settings are those of campaigns/p1-os39-chx1.yaml. No run signal: adding the campaign is the operator's go. The
-# stacks are kept after the rounds (teardown: false, D-118).
+# The W1 half of the published run (results/p1-os39-np2/; the W2 half is campaigns/p1-os39-np2-w2.yaml): OpenSearch
+# 3.9 (OS-OPT) against ClickHouse 26.10.5.57 in eu-west-1, on five kept stacks in one AZ ID. XA runs tier XS, SA and
+# SB tier S, MA and MB tier M; the five jobs run in parallel.
+# Every job loads both systems fresh, then runs every test (plans/p1-np2-full-<tier>.yaml): TC-ING-01 drops the
+# round's indexes and tables left by an earlier run, then loads obench-logs-r1, obench-spans-i1 and both ClickHouse
+# tables. The two jobs of tier S (and of tier M) run the same plan on two stacks of the same topology: their ratio per
+# query is the stack-to-stack spread. Each job reports under its own group (XS, S-A, S-B, M-A, M-B).
+# OpenSearch index layouts (D-404): logs ch-exact-np (the ch-exact mapping, no ingest pipeline,
+# attributes.session.id not indexed), spans improved-np (no ingest pipeline, no span_name.text,
+# resource_attributes.rum.sessionId not indexed). The filter fields resource.attributes.service.name and
+# span_attributes.http.route are not indexed either: with a filter field indexed, the OS-OPT scan takes a Lucene path
+# that loses the time-range pruning, so both stay Parquet columns.
+# Caches (D-321): both OpenSearch index caches are off on every index; ClickHouse runs every query of the timed units
+# with use_query_condition_cache = 0 and enable_filesystem_cache = 0.
+# Cluster settings: the domain must hold search.concurrent.max_slice_count equal to its data nodes' processor count
+# ("CPU": 16 on or2.4xlarge.search, also the default), or the run halts before its first unit. The domain's owner sets
+# it; the benchmark sets no cluster setting and reads the shard pre-filter threshold as the domain has it (D-270).
+# Bind the stacks with `deploy/campaign-add.sh --spec campaigns/p1-os39-np2.yaml --stack XA=<XA run> --stack
+# SA=<SA run> --stack SB=<SB run> --stack MA=<MA run> --stack MB=<MB run> --tree <commit>`. The spec has no run
+# signal: adding the campaign starts it. The stacks stay up after the rounds (teardown: false).
 schema: obench-campaign/1
 name: p1-os39-np2
 topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
 region: eu-west-1
-# estimates (D-404, those of D-385 and D-368): XA 1.5 h; SA and SB 2.5 h; MA and MB 9.0 h, the critical path
+# estimates: XA 1.5 h; SA and SB 2.5 h; MA and MB 9.0 h, the critical path
 estimate_h: 9.0
 pins:
   az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
   az_choice: "all five stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
   os_engine_version: OpenSearch_3.9   # the deploy's --os-version; the guard checks the domain's EngineVersion
   os_label: OS 3.9                 # the OpenSearch system's name in the reports
-  # D-343: the build of the five kept stacks; G-01 rejects a stack on any other build
+  # the domains' service software build; G-01 rejects a stack on any other build (D-343)
   os_service_software: OpenSearch_3_9_R20261119-P2
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
@@ -40,11 +38,11 @@ placements:
   euw1-az2: [XA, SA, SB, MA, MB]
 dataset:
   tier: M
-  # D-123, D-167: tiers XS, S and M v5, from seed v4 with typed attribute values (D-164); S and M at the pins of
-  # campaigns/flv1-os37.yaml, XS at the pin of campaigns/eu-xs-dry-run-03.yaml (samples/v5/XS.manifest.json).
-  # Tier XS: 10,006,642 log records and 9,975,987 spans in 21 files; tier S: 100,116,080 log records and 99,969,540
-  # spans in 201 files; tier M: 1,001,747,257 log records and 999,936,151 spans in 201 files. Each round installs
-  # only its own tier on its stack's clients (`params.tiers`). COMPAT's G-15 reads the sample below.
+  # tiers XS, S and M of dataset v5 (generator seed 42, typed attribute values, D-164); each pin is the SHA-256 of the
+  # tier's manifest, samples/v5/<tier>.manifest.json. Tier XS: 10,006,642 log records and 9,975,987 spans in 21 files;
+  # tier S: 100,116,080 log records and 99,969,540 spans in 201 files; tier M: 1,001,747,257 log records and 999,936,151
+  # spans in 201 files. Each round installs only its own tier on its stack's clients (`params.tiers`). COMPAT's G-15
+  # reads the sample below.
   tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42, M: datasets/v5/M/42}
   pins:
     XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
@@ -59,9 +57,9 @@ dataset:
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
-# The loader settings frozen by the headline campaign's TC-ING-01 sweeps (same instance types and client count), as in
-# campaigns/p1-os39-chx1.yaml: every job's TC-ING-01 loads at them (`loader_from`; tier M also from the pre-built
-# bodies).
+# Loader settings frozen from TC-ING-01 loader sweeps on the same instance types and client count (`evidence` names
+# the sweep and when it was frozen): every job's TC-ING-01 loads at them (`loader_from`); tier M also loads the
+# pre-built bodies, at the sweep-pb setting.
 frozen:
   sweep:
     evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z

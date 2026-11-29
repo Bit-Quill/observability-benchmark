@@ -397,7 +397,7 @@ def sweep_detail(pg) -> str | None:
 
 
 def decision_of(plan) -> str | None:
-    """plans/m-core-q-d80.yaml -> 'D-80'."""
+    """The decision a plan file's name carries: plans/<name>-d80.yaml -> 'D-80'."""
     m = re.search(r"[-_]d(\d{2,3})(?=$|[-_.])", os.path.basename(str(plan or "")), re.I)
     return "D-%s" % m.group(1) if m else None
 
@@ -3359,7 +3359,7 @@ def read_registry(primary_bindings: str) -> dict:
 
 
 # Hub mode (D-109): one Mission Control stack per account that every deployment's publisher feeds.
-# A hub deployment id has letters and digits only (no '-'): campaign ids do contain '-' (full-s-v1), so the key
+# A hub deployment id has letters and digits only (no '-'): campaign ids do contain '-' (p1-os39-np2), so the key
 # <deployment>-<campaign> is unambiguous only when the deployment is everything before its first '-'.
 DEPLOYMENT = re.compile(r"^[a-z0-9]{2,21}$")
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")             # the API's campaign segment (api/<key>/..., reports/<key>/...)
@@ -3370,7 +3370,7 @@ HALTED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
 def campaign_key(deployment: str, cid: str) -> str:
     """A campaign's key in the hub, unique in the account: <deployment>-<campaign id>. The deployment id has no '-'
     (DEPLOYMENT), so the deployment is everything before the key's first '-'; with a '-' in both, two pairs could
-    give one key (prod + full-s-v1 and prod-full + s-v1). A key longer than 40 characters keeps its first 33 and gets
+    give one key (prod + p1-os39-np2 and prod-p1 + os39-np2). A key longer than 40 characters keeps its first 33 and gets
     6 hex digits of the whole one's SHA-256, so it stays valid for the API's campaign segment and still starts with
     <deployment>-."""
     if not DEPLOYMENT.match(str(deployment)):

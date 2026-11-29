@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-177: the catalog's answer explanations name the OpenSearch system and the version the run observed instead of a
 fixed "OS-OPT 3.7"; Q23 has a text for its mismatch; the merged report's JSON names an external target as its pages
-do. A run on a domain of the stack (OS-OPT 3.7) still reads as before; spec campaigns/eu-xs-dry-run-03.yaml."""
+do. A run on a domain of the stack (OS-OPT 3.7) still reads as before."""
 import json
 import re
 from pathlib import Path
@@ -84,13 +84,3 @@ def test_report_json_is_relabelled_for_an_external_target_only():
     assert "OS-OPT" not in json.dumps(out) and out["n"] == 3 and out["OS 3.9 (external)"] == 1
     assert out["readings"]["label"] == "OS 3.9 (external) TC-SER-01 / CH TC-SER-04"
     assert json.loads(json.dumps(out, indent=1)) == out           # still valid JSON, label with parentheses
-
-
-def test_eu_xs_dry_run_03_is_02_under_its_own_name():
-    a = yaml.safe_load(open(ROOT / "campaigns" / "eu-xs-dry-run-02.yaml"))
-    b = yaml.safe_load(open(ROOT / "campaigns" / "eu-xs-dry-run-03.yaml"))
-    assert b["name"] == "eu-xs-dry-run-03" and [j["id"] for j in b["jobs"]] == ["eu-xs-dry-run-03-a"]
-    for k in ("topology", "region", "pins", "placements", "dataset", "frozen"):
-        assert a[k] == b[k], k
-    assert dict(a["jobs"][0], id=None) == dict(b["jobs"][0], id=None) and b["jobs"][0]["stack"] == "EA1"
-    assert len("p0eu1ea1-eu-xs-dry-run-03-a") <= 36

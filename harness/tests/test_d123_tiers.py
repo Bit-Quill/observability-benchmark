@@ -12,11 +12,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-xs-v2", "p0-s-v2", "p0-m-v2",
-             "xs-dry-run-01", "s-dry-run-01", "s-dry-run-02", "m-dry-run-01",
-             "m-dry-run-02", "s-dry-run-03", "eu-xs-dry-run-01", "m-dry-run-03",
-             "eu-xs-dry-run-02", "s-dry-run-04", "eu-xs-dry-run-03", "eu-s-dry-run-01", "eu-s-dry-run-02",
-             "eu-m-dry-run-01", "eu-s-dry-run-03")
+NEW_SPECS = ("p1-os39-np2", "p1-os39-np2-w2")
 
 
 @pytest.fixture(scope="module")
@@ -75,13 +71,6 @@ def test_new_campaigns_read_the_new_tiers(oc, name):
     assert (ds.get("samples") or {}).get("XS-sortbug-repro", {}).get("prefix") == "samples/v3/XS-sortbug-repro"
 
 
-def test_finished_campaign_specs_keep_their_v3_pins(oc):
-    for name in ("p0-sm-v1", "headline-v1", "full-m-v1", "full-s-v1"):
-        ds = _ds(name)
-        assert all(p.startswith("datasets/v3/") for p in ds["tiers"].values())
-        assert oc.unbuilt_pins(ds) == []
-
-
 def test_unbuilt_pins_cover_prebuilt_and_samples(oc):
     ds = {"tier": "S", "tiers": {"S": "x"}, "pins": {"S": "a" * 64},
           "prebuilt": {"M": {"prefix": "p", "manifest_sha256": "unbuilt"}},
@@ -92,11 +81,11 @@ def test_unbuilt_pins_cover_prebuilt_and_samples(oc):
 
 
 def _unbuilt_quick(tmp_path):
-    """campaigns/p0-quick.yaml with its tier XS pin not built yet (every committed spec is built now)."""
+    """campaigns/p1-os39-np2.yaml with its tier XS pin not built yet (every committed spec is built)."""
     import re
-    s = (ROOT / "campaigns" / "p0-quick.yaml").read_text()
+    s = (ROOT / "campaigns" / "p1-os39-np2.yaml").read_text()
     s = re.sub(r"(?m)^(    XS: )[0-9a-f]{64}$", r"\1unbuilt", s)
-    p = tmp_path / "p0-quick-unbuilt.yaml"
+    p = tmp_path / "p1-os39-np2-unbuilt.yaml"
     p.write_text(s)
     return str(p)
 

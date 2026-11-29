@@ -14,7 +14,8 @@ from obench.campaign import commands, engine as eng_mod, quick, registry
 from test_campaign import FakeEngine, eng, fake_env  # noqa: F401  (fixture)
 
 ROOT = Path(__file__).resolve().parents[2]
-QSPEC = ROOT / "campaigns" / "quick-v1.yaml"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "campaigns"
+QSPEC = FIXTURES / "quick-v1.yaml"
 
 
 def _plan():
@@ -287,7 +288,7 @@ def test_datascan_after_prep_alerts_on_old_data(qeng):
     assert not any("known-accounts" in c and "--known-file" not in c and "rm -f" not in c for c in qeng.ssh_log)
 
 
-# ------------------------------------------------------------------ own stacks (campaigns/quick-fresh.yaml)
+# ------------------------------------------------------------------ own stacks (fixtures/campaigns/quick-fresh.yaml)
 @pytest.fixture
 def feng(tmp_path):
     b = {"campaign_id": "fq", "home": str(tmp_path / "fhome"), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
@@ -296,7 +297,7 @@ def feng(tmp_path):
          "stacks": {"Q1": {"run_id": "fqq1", "prefer": ["a"]}, "Q2": {"run_id": "fqq2", "prefer": ["a"]}}}
     bp = tmp_path / "fb.yaml"
     bp.write_text(yaml.safe_dump(b))
-    e = FakeEngine(str(ROOT / "campaigns" / "quick-fresh.yaml"), str(bp), log=lambda m: None)
+    e = FakeEngine(str(FIXTURES / "quick-fresh.yaml"), str(bp), log=lambda m: None)
     e.cap = {"a": 40}
     e.launched = []
     e.launch_report = lambda cmd, cwd, log: (e.launched.append(cmd), os.getpid())[1]

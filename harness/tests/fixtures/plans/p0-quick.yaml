@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a plan that tests read for generic behaviour; not used by any campaign.
+schema: obench-plan/1
+extends: ../../../../plans/quick.yaml
+name: p0-quick
+keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-ING-01, TC-VAL-01, TC-VAL-02,
+             TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CAP-01]
+tests:
+  - {id: TC-CAL-02, title: Query-path floor, type: floor, phase: validate, after: TC-CAL-01, queries: [Q0],
+     params: {query: Q0, frontend_noops: 100, engine_noops: 100, same_text: 10,
+              same_window: ['2026-01-07 14:00:00', '2026-01-08 00:00:00'], unique_windows: 100, timeout_s: 10,
+              budget_s: 60}}
+  - {id: TC-SER-06, title: Over-limit queries, type: overlimit, after: TC-SER-01, queries: all,
+     params: {from: [TC-SER-01, TC-SER-02], timeout_s: 300, warmup: 1, iters: 3, budget_s: 600,
+              unique_block: TC-SER-05}}

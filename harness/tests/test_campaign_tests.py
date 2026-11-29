@@ -29,7 +29,7 @@ def ser(p50):
 def main_run(tmp, rid, r, p50, rows_s, knee2s):
     run = tmp / "runs" / rid
     run.mkdir(parents=True)
-    (run / "versions.lock.json").write_text(json.dumps({"plan": {"name": "m-core-q"}}))
+    (run / "versions.lock.json").write_text(json.dumps({"plan": {"name": "p1-nr1-single-M"}}))
     (run / "env.redacted.json").write_text(json.dumps({"prices": {"os": 5.0, "ch": 2.5, "client": 1.0},
                                                        "clients": [{}, {}]}))
     (run / "report").mkdir()
@@ -87,7 +87,7 @@ def test_every_test_per_round_merged_with_panels_reports_and_not_run(tmp_path):
     assert 'href="round-ry-a1.html"' in html and d["round_reports"][1]["round"] == 2
     # the full plan's tests that did not run, with the reason
     nr = {x["test"]: x["reason"] for x in d["not_run"]}
-    assert "TC-AA-01" in nr and "D-78" in nr["TC-AA-01"] and "2.5 h" in nr["TC-CON-05"]
+    assert "TC-SCL-01" in nr and "D-78" in nr["TC-SCL-01"] and "2.5 h" in nr["TC-CON-05"]
     assert "logs and spans" in nr["TC-CON-01"] and "TC-SER-01" not in nr
     # the D-80 rerun is current; the 2 s main attempt and the D-79 post-plan are superseded
     cur = {(u["round"], u["test"], u["system"]): u["run"] for u in d["gates"]["units"]}
