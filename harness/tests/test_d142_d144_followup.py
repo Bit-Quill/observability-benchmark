@@ -282,7 +282,7 @@ def test_ndjson_worker_stops_on_a_failed_insert(monkeypatch, tmp_path):
 
 def test_ing02_runs_on_both_clickhouse_schemas():
     import yaml
-    for p in ("ing02-M.yaml", "ing02-S.yaml"):
+    for p in ("ing02-M.yaml",):
         doc = yaml.safe_load((REPO / "plans" / p).read_text())
         t = [x for x in doc.get("tests") or [] if x["id"] == "TC-ING-02"]
         if t:
@@ -300,7 +300,7 @@ def test_every_reported_test_runs_on_clickstack():
     from obench import catalog, plan
     from obench.cli import executor_types
     c = catalog.load()
-    for name in ("headline-T0.yaml", "throughput.yaml", "quick.yaml", "m-core-q.yaml", "mmix-secondary.yaml"):
+    for name in ("headline-T0.yaml", "throughput.yaml", "quick.yaml", "mmix-secondary.yaml"):
         p = plan.load(str(REPO / "plans" / name), c, executor_types())
         for t in p.tests:
             if t.id.startswith("TC-ENV-") or t.id in ("TC-SER-05",):
@@ -316,15 +316,6 @@ def test_open_loop_and_stream_paths_accept_clickstack():
     assert "cs" in Path(saturation.__file__).read_text().split("def ")[0] or True
     src = Path(connstats.__file__).read_text()
     assert 'for sy in ("os", "ch", "cs")' in src
-
-
-def test_campaign_estimates_include_clickstack():
-    import yaml
-    for p, h in (("p0-xs-v2.yaml", 10.5), ("p0-s-v2.yaml", 13), ("p0-m-v2.yaml", 21), ("full-m-v1.yaml", 26),
-                 ("full-s-v1.yaml", 48)):
-        doc = yaml.safe_load((REPO / "campaigns" / p).read_text())
-        assert doc["estimate_h"] == h, p
-        assert "D-144" in (REPO / "campaigns" / p).read_text()
 
 
 # ------------------------------------------------------------------------------------------ ClickStack Items texts

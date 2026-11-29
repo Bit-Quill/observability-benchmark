@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test fixture: a campaign spec that tests read for generic behaviour; not used by any campaign.
+schema: obench-campaign/1
+name: s-dry-run-02
+topology: headline-v2
+region: us-west-2
+estimate_h: 5.3
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA]
+  usw2-az1: [SB]
+dataset:
+  tier: S
+  tiers: {S: datasets/v5/S/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: s-dry-run-02-a, kind: round, stack: SA, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 5.3, teardown: false, params: {tiers: [S]}}
+  - {id: s-dry-run-02-b, kind: round, stack: SB, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep],
+     estimate_h: 4.8, teardown: false, params: {tiers: [S]}}

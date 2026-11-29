@@ -370,37 +370,6 @@ def test_create_domain_keeps_encryption_and_https(tmp_path, topology, region):
     assert arg("--software-update-options") == "AutoSoftwareUpdateEnabled=false"
 
 
-# ------------------------------------------------------------------------------------------------ D-276
-def test_the_p1_spec_two_stacks_behind_signals():
-    from obench.campaign import campreport
-    from obench.campaign.spec import load_spec
-    p = REPO / "campaigns" / "p1-os39.yaml"
-    s = load_spec(str(p))
-    d = s.doc
-    assert d["name"] == "p1-os39" and d["region"] == "eu-west-1" and d["topology"] == "headline-v2-euw1"
-    assert d["pins"]["os_engine_version"] == "OpenSearch_3.9" and d["pins"]["os_label"] == "OS 3.9"
-    assert "os_service_software" not in d["pins"] and d["pins"]["ch_tag"] == "v26.10.5.57-stable"
-    assert d["pins"]["types"] == {"os": "or2.4xlarge.search", "ch": "r8g.4xlarge", "client": "c7g.8xlarge"}
-    assert d["placements"] == {"euw1-az2": ["SA", "MA"]} and d["pins"]["az_id"] == "euw1-az2"
-    ref = yaml.safe_load((REPO / "campaigns" / "flv1-os37.yaml").read_text())
-    assert d["dataset"]["pins"] == ref["dataset"]["pins"] and d["frozen"] == ref["frozen"]
-    pb = d["dataset"]["prebuilt"]["M"]
-    assert pb["prefix"] == "datasets/v5/M/42/os-bulk-d273" and pb["prefix"] != ref["dataset"]["prebuilt"]["M"]["prefix"]
-    assert len(pb["manifest_sha256"]) == 64 and int(pb["manifest_sha256"], 16) >= 0
-    js = {j.id: j for j in s.jobs}
-    assert set(js) == {"p1-os39-s", "p1-os39-m"}
-    S, M = js["p1-os39-s"], js["p1-os39-m"]
-    assert (S.stack, S.plan, S.round, S.loader_from) == ("SA", "plans/p0-S.yaml", 1, ["sweep"])
-    assert (M.stack, M.plan, M.round, M.loader_from) == ("MA", "plans/p0-M.yaml", 1, ["sweep", "sweep-pb"])
-    assert not S.needs and not M.needs and not S.teardown and not M.teardown
-    assert (S.params["run_signal"], M.params["run_signal"]) == ("p1-os39-s-go", "p1-os39-m-go")
-    assert S.params["tiers"] == ["S"] and M.params["tiers"] == ["M"]
-    assert sorted(x or "" for x in campreport.groups(type("E", (), {"spec": s})())) in (["M", "S"], [""])
-    txt = p.read_text()
-    assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
-    assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
-
-
 def test_the_topology_and_its_prices():
     t = yaml.safe_load((REPO / "infra" / "deploy" / "topologies.yaml").read_text())
     e, h, x = t["headline-v2-euw1"], t["headline-v2"], t["headline-v2-extos"]

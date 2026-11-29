@@ -27,11 +27,8 @@ verifies it is gone. [docs/architecture.md](../../docs/architecture.md) has the 
 
 | Spec | Runs | Wall time (about) |
 |---|---|---|
-| `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S, 53 units, 1 smoke stack | 7 min `up`, 15 min stack deploy, 1 h 30 min round, 16 min archive and teardown |
-| `campaigns/full-s-v1.yaml` | the tier M campaign's jobs on tier S: three full rounds of `plans/full-S.yaml`, each with the throughput post-plan, then the reproduction round; 4 smoke stacks (needs 4 x 28 + 8 = 120 free vCPU to run them at once) | about 15 h per job; 30 h with the reproduction round after round 1 |
-| `campaigns/quick-fresh.yaml` | quick mode (D-73) on tiers XS and S, 2 smoke stacks; reports are functional checks only | 1.5 h |
-| `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign on the same controller | 20 min |
-| `campaigns/headline-v1.yaml` | the scored tier M campaign (sweeps, rounds, tuning) on headline stacks | days |
+| `campaigns/p1-os39-np2.yaml` | W1: tiers XS, S and M on five kept stacks in eu-west-1, every test of `plans/p1-np2-full-<tier>.yaml` | 9 h (tier M) |
+| `campaigns/p1-os39-np2-w2.yaml` | W2: tiers XS, S and M on three kept stacks in eu-west-1, `plans/w2-<tier>.yaml` | 7 h (XS, then M) |
 
 `<venv>/bin/python -m obench.campaign.cli plan --spec ../campaigns/<spec>.yaml` (from `harness/`) lists a spec's
 jobs without AWS. A venv with `boto3==1.35.99` and `PyYAML==6.0.2` is enough for it and for `obench.targets`;
@@ -91,7 +88,7 @@ information.
 ## 5. Deploy
 
 ```bash
-./deploy/up.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/smoke-v1.yaml \
+./deploy/up.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/<spec>.yaml \
     --ssh-cidr <your-ip>/32 --dataset-root s3://<dataset-bucket>/ \
     [--allow-cidr <browser-ip>/32] [--controls true] > up-<campaign-id>.log 2>&1; echo rc=$?
 ```

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# D-356: plans/p1-nr1-daily-full-M.yaml on tier XS (the Improved layout and both ClickHouse tables loaded on an
-# empty stack, then the tests).
-schema: obench-plan/1
-extends: p1-nr1-daily-full-M.yaml
-name: p1-nr1-daily-full-XS
-tier: XS

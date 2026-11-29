@@ -2,7 +2,7 @@
 """D-340 to D-342: a campaign added to a running controller deploys new stacks (`--new-stack`), which become kept
 stacks of the controller (its stacks/ directory and its bindings), bindable by a later `--stack`, torn down by
 deploy/down.sh and started by deploy/start.sh; the `provision` job kind deploys, checks and prepares a stack and ends
-done with it kept; campaigns/p1-os39-pool2.yaml pre-creates SB and MB that way; a campaign on four kept stacks runs
+done with it kept; fixtures/campaigns/p1-os39-pool2.yaml pre-creates SB and MB that way; a campaign on four kept stacks runs
 its four jobs side by side. With the fake AWS and SSH of test_campaign and the fake systemctl of test_campaign_add."""
 import argparse
 import hashlib
@@ -22,9 +22,11 @@ from obench.campaign import instance, registry
 from obench.campaign import engine as eng_mod
 from obench.campaign.spec import load_spec
 from test_campaign import FakeEngine, fake_env
+from test_campaign_add import code_tree
 
 ROOT = Path(__file__).resolve().parents[2]
-POOL2 = "campaigns/p1-os39-pool2.yaml"
+POOL2 = "campaigns/p1-os39-pool2.yaml"     # in the ctl fixture's code tree (from fixtures/campaigns/)
+NP2 = "campaigns/p1-os39-np2.yaml"          # in this checkout: what deploy/oneclick.py campaign-add reads
 PINS = {"ch_tag": "v26.10.5.57-stable", "os": "OpenSearch_3.9"}
 
 
@@ -111,7 +113,8 @@ def ctl(tmp_path, monkeypatch):
     a subnet for euw1-az2, kept stacks SA=p1eu1sa and MA=p1eu1ma with env.json and known_hosts, the Mission Control
     hub, and its own campaign p1-os39 registered with both jobs done."""
     home = tmp_path / "opt"
-    b = {"campaign_id": "p1eu1", "region": "eu-west-1", "home": str(home), "src": str(ROOT),
+    src = code_tree(tmp_path / "src", "p1-os39-pool2.yaml")
+    b = {"campaign_id": "p1eu1", "region": "eu-west-1", "home": str(home), "src": str(src),
          "key_dir": str(home / "keys"), "mirror": "s3://d-data/runs/p1eu1/",
          "status_s3": "s3://d-data/runs/p1eu1/status/", "ttl": "2027-01-20T00:00:00Z", "ssh_cidrs": ["198.51.100.9/32"],
          "registry": str(home / "campaigns.json"), "mc_hub": True,
@@ -181,7 +184,7 @@ def _four_tree(home, name="p1-os39-four", jobs=None):
     (st / "harness" / "obench" / "campaign").mkdir(parents=True)
     (st / "harness" / "obench" / "campaign" / "engine.py").write_text("# the tree's engine\n")
     jobs = jobs or [("SA", "s"), ("MA", "m"), ("SB", "sb"), ("MB", "mb")]
-    rows = "\n".join("  - {id: %s-%s, kind: round, stack: %s, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], "
+    rows = "\n".join("  - {id: %s-%s, kind: round, stack: %s, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep], "
                      "teardown: false, params: {tiers: [S]}}" % (name, x, lg) for lg, x in jobs)
     (st / "campaigns" / (name + ".yaml")).write_text((FOUR % rows).replace("p1-os39-four", name).replace(
         "STACKS", ", ".join(lg for lg, _ in jobs)))
@@ -441,7 +444,7 @@ def _spec(tmp_path, job):
 @pytest.mark.parametrize("extra,msg", [
     ({}, "needs teardown: false"),
     ({"teardown": True}, "needs teardown: false"),
-    ({"teardown": False, "plan": "plans/p0-S.yaml"}, "plan is not allowed"),
+    ({"teardown": False, "plan": "plans/p0-M.yaml"}, "plan is not allowed"),
     ({"teardown": False, "round": 1}, "round is not allowed"),
     ({"teardown": False, "loader_from": ["sweep"]}, "loader_from is not allowed"),
     ({"teardown": False, "post_plan": "plans/x.yaml"}, "post_plan is not allowed"),
@@ -455,7 +458,7 @@ def test_a_provision_job_keeps_its_stack_and_names_nothing_that_loads(tmp_path, 
 def test_a_provision_job_gets_no_post_plan_and_no_addendum(tmp_path):
     doc = {"schema": "obench-campaign/1", "name": "x", "post_plan": {"plan": "plans/x.yaml", "kinds": ["provision"]},
            "jobs": [{"id": "p", "kind": "provision", "stack": "A", "teardown": False},
-                    {"id": "a", "kind": "addendum", "stack": "A", "after": "p", "plan": "plans/p0-S.yaml", "round": 1}]}
+                    {"id": "a", "kind": "addendum", "stack": "A", "after": "p", "plan": "plans/p0-M.yaml", "round": 1}]}
     p = tmp_path / "x.yaml"
     p.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError, match="addendum a: `after` must name a stack job that loads its stack"):
@@ -463,22 +466,6 @@ def test_a_provision_job_gets_no_post_plan_and_no_addendum(tmp_path):
     doc["jobs"].pop()
     p.write_text(yaml.safe_dump(doc))
     assert load_spec(str(p)).job("p").post_plan is None
-
-
-def test_the_pool2_spec_pre_creates_sb_and_mb_as_p1_os39_pins_them():
-    s = load_spec(str(ROOT / POOL2))
-    ref = load_spec(str(ROOT / "campaigns" / "p1-os39.yaml")).doc
-    d = s.doc
-    assert d["name"] == "p1-os39-pool2" and d["topology"] == "headline-v2-euw1" and d["region"] == "eu-west-1"
-    assert d["pins"] == dict(ref["pins"], az_choice=d["pins"]["az_choice"])
-    assert d["placements"] == {"euw1-az2": ["SB", "MB"]} and d["dataset"] == ref["dataset"]
-    assert [(j.id, j.kind, j.stack, j.teardown, j.params, j.plan, j.post_plan, j.needs) for j in s.jobs] == [
-        ("p1-os39-pool2-sb", "provision", "SB", False, {"tiers": ["S"]}, None, None, []),
-        ("p1-os39-pool2-mb", "provision", "MB", False, {"tiers": ["M"]}, None, None, [])]
-    assert instance.new_run_id("p1eu1", "SB") == "p1eu1sb" and instance.new_run_id("p1eu1", "MB") == "p1eu1mb"
-    txt = (ROOT / POOL2).read_text()
-    assert "amazonaws" not in txt and "arn:" not in txt and "obench-data" not in txt
-    assert not [w for w in txt.replace(",", " ").split() if w.isdigit() and len(w) == 12]
 
 
 def test_the_engine_ends_a_provision_job_at_ready_on_an_existing_stack_too(ctl):
@@ -579,8 +566,8 @@ def test_oneclick_preflight_prints_the_arithmetic_then_runs_the_add_and_register
     _dsok(oc, monkeypatch, calls=calls)
     insts = [_inst("running", 1, "p1eu1"), _inst("running", 56, "p1eu1sa"), _inst("running", 56, "p1eu1ma"),
              _inst("running", 8, "other"), _inst("stopped", 56, "p1eu1xx")]
-    e = _oenv(oc, tmp_path, Clients(vcpu_quota=512, insts=insts), hashlib.sha256((ROOT / POOL2).read_bytes()).hexdigest())
-    assert e.campaign_add(POOL2, [], new=["SB", "MB"]) == 0
+    e = _oenv(oc, tmp_path, Clients(vcpu_quota=512, insts=insts), hashlib.sha256((ROOT / NP2).read_bytes()).hexdigest())
+    assert e.campaign_add(NP2, [], new=["SB", "MB"]) == 0
     log = capsys.readouterr().out
     for line in ("preflight: new stacks SB, MB, topology headline-v2-euw1",
                  "preflight: vCPU per stack 112 = ClickHouse 3 x r8g.4xlarge (48) + clients 2 x c7g.8xlarge (64)",
@@ -593,9 +580,9 @@ def test_oneclick_preflight_prints_the_arithmetic_then_runs_the_add_and_register
                  "preflight: Elastic IPs free 2 = quota L-0263D0A3 5 - 3 allocated in the region",
                  "preflight: datasets in the controller's data bucket: S e369b49fe356... (201 files)"):
         assert line in log, line
-    assert calls == [(POOL2, "s3://d-data/", "p1-os39-pool2")]
+    assert calls == [(NP2, "s3://d-data/", "p1-os39-np2")]
     run = [c for c in e.cmds if c[0] == "run"][0][2]
-    assert run.endswith("--spec %s  --wait-s 600 --new-stack SB --new-stack MB" % POOL2), run
+    assert run.endswith("--spec %s  --wait-s 600 --new-stack SB --new-stack MB" % NP2), run
     b = yaml.safe_load(e.bpath.read_text())
     assert b["stacks"]["SB"] == {"run_id": "p1eu1sb", "prefer": ["a"], "az_id": "euw1-az2"}
     assert b["stacks"]["MB"] == {"run_id": "p1eu1mb", "prefer": ["a"], "az_id": "euw1-az2"}
@@ -609,12 +596,12 @@ def test_oneclick_preflight_prints_the_arithmetic_then_runs_the_add_and_register
 ])
 def test_oneclick_refuses_before_anything_runs_on_the_controller(oc, tmp_path, monkeypatch, clients, ds_ok, msg):
     _dsok(oc, monkeypatch, ok=ds_ok)
-    e = _oenv(oc, tmp_path, clients, hashlib.sha256((ROOT / POOL2).read_bytes()).hexdigest())
+    e = _oenv(oc, tmp_path, clients, hashlib.sha256((ROOT / NP2).read_bytes()).hexdigest())
     if msg is None:                                  # no Elastic IP is needed, so a full EIP quota does not refuse
-        assert e.campaign_add(POOL2, [], new=["SB", "MB"]) == 0
+        assert e.campaign_add(NP2, [], new=["SB", "MB"]) == 0
         return
     with pytest.raises(SystemExit, match=msg):
-        e.campaign_add(POOL2, [], new=["SB", "MB"])
+        e.campaign_add(NP2, [], new=["SB", "MB"])
     assert e.cmds == [] and not list(tmp_path.glob("bindings.yaml.bak-*"))
 
 
@@ -624,7 +611,7 @@ def test_oneclick_refuses_before_anything_runs_on_the_controller(oc, tmp_path, m
 def test_oneclick_refuses_bad_new_stacks_before_any_call(oc, tmp_path, args, msg):
     e = _oenv(oc, tmp_path, Clients(insts=[]), "x")
     with pytest.raises(SystemExit, match=msg):
-        e.campaign_add(POOL2, args[0], new=args[1])
+        e.campaign_add(NP2, args[0], new=args[1])
     assert e.cmds == []
 
 
@@ -632,9 +619,9 @@ def test_oneclick_main_passes_new_stack_and_keep_free(oc, monkeypatch, tmp_path)
     got = {}
     monkeypatch.setattr(oc.Env, "__init__", lambda self, a: None)
     monkeypatch.setattr(oc.Env, "campaign_add", lambda self, spec, stacks, **k: got.update(k, spec=spec) or 0)
-    assert oc.main(["campaign-add", "--campaign-id", "p1eu1", "--spec", POOL2, "--new-stack", "SB", "--new-stack",
+    assert oc.main(["campaign-add", "--campaign-id", "p1eu1", "--spec", NP2, "--new-stack", "SB", "--new-stack",
                     "MB", "--keep-free-vcpu", "16", "--state", str(tmp_path)]) == 0
-    assert got["new"] == ["SB", "MB"] and got["keep_free"] == 16 and got["spec"] == POOL2
+    assert got["new"] == ["SB", "MB"] and got["keep_free"] == 16 and got["spec"] == NP2
 
 
 # ------------------------------------------------------------------ down and start see the new stacks
