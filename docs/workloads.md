@@ -112,7 +112,7 @@ others under `covers`.
 | Source | Ids | What it is |
 |---|---|---|
 | Persona suites | `S` (SRE, logs), `A` (developer and APM, spans), `L` (analyst, long ranges) | the questions each persona asks; 21 of them are also kept as probes in [`queries/probe/`](../queries/probe/), run on both systems in the pilot ([pilot report](pilot/pilot-report.md), E4) |
-| OTel logs PPL query set v1.2 | `QA` (dashboards and alerting), `QB` (search and investigation) | 27 PPL queries over an OpenTelemetry logs mapping; 9 run as their own rows, 13 are covered by other rows |
+| OTel logs PPL query set v1.2 | `QA` (dashboards and alerting), `QB` (search and investigation) | 27 PPL queries over an OpenTelemetry logs mapping; 9 run as their own rows, 15 are covered by other rows, 3 are left out (section 5) |
 | Engine test queries | `T1-01` to `T1-19` (the catalog's ids, not the T1 tuning tier) | PPL queries written to exercise the engine's commands |
 
 The texts differ from their sources where the benchmark data or an engine needs it. Each catalog entry's
