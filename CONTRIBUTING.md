@@ -3,6 +3,19 @@
 How to set up for development, which checks to run, and the rules every change follows. [README.md](README.md) explains
 the project; [docs/design.md](docs/design.md) describes the components.
 
+## How contributions are handled
+
+We accept contributions on a best-effort basis: we cannot promise to review or merge a change by a given date. With
+each pull request, share:
+
+- the test artifacts that show the difference the change makes: the output of the checks below and, for a change
+  that can affect results, the reports of a run before and after the change, with the figures that differ;
+- the exact environment you tested in: the commit, the campaign spec and plan, the region and Availability Zone ID,
+  the instance types and storage, the OpenSearch version and service software version, the ClickHouse version, and
+  the data tier and seed.
+
+Leave out environment identifiers, as [No environment identifiers](#no-environment-identifiers) describes.
+
 ## Set up
 
 Use a Linux build host with Python 3.12, Node 20 or later, git, the AWS CLI v2, OpenSSH, cfn-lint and shellcheck. The
