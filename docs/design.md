@@ -195,8 +195,8 @@ A read-only web dashboard of every campaign a controller runs, with optional run
 - **ETA rule.** A running job ends at the later of its start plus its estimate and a projection from measured
   progress, plus the post-plan estimate. Jobs not yet running follow their dependencies; the campaign ETA is the end
   of the critical path. Every ETA states its basis.
-- **Reports.** The full report of every finished run is copied with account identifiers removed and shown in a
-  sandboxed frame; the newest 5 runs per campaign are kept.
+- **Reports.** The full report of every finished run is copied with secrets, host names, addresses and instance ids
+  removed (account ids and ARNs are kept) and shown in a sandboxed frame; the newest 5 runs per campaign are kept.
 - **Hub.** One Mission Control per account. Each deployment's publisher writes its campaigns under
   `data/<deployment>-<campaign>/` and its own index file; an index function merges the index files.
 - **Failures.** `failures.json` per campaign has one record per unit attempt that did not end `done`: what (test,
