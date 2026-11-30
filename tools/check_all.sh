@@ -6,14 +6,15 @@
 # --only runs the named checks only (the names that --list prints). .github/workflows/checks.yml runs each check
 # in a CI job with --only.
 # Tools (override with environment variables):
-#   PY          Python 3.12 with the harness and generator requirements (pytest, pyarrow, ...)   default: python3
+#   PY          Python 3.12 with the harness and generator requirements (pytest, pytest-xdist, ...) default: python3
 #   CFN_LINT    cfn-lint                                                                          default: cfn-lint
 #   SHELLCHECK  shellcheck                                                                        default: shellcheck
 #   NPM         npm (Node 20+) for the Mission Control app                                       default: npm
 # Also on PATH: git; aws (AWS CLI v2; some tests run it with fake credentials and no network); ssh-keygen (OpenSSH,
 # for the key-material tests). The user running the checks needs a passwd entry (getpwuid of its uid; ssh-keygen
 # and some tests look up the home directory), which matters in a container started with `-u <uid>`.
-# Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests), generator tests,
+# Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests; they run in parallel with
+# pytest-xdist, one worker per CPU), generator tests,
 # tools/regen tests, tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check,
 # tools/check_identifiers.py (no environment identifiers in the tracked files), the Mission Control
 # app (npm ci, typecheck, build, test), cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/,
@@ -53,7 +54,7 @@ run() {   # name command...
   else echo "FAIL $name (rc $rc): $last"; printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fails=$((fails + 1)); fi
 }
 cd "$ROOT" || exit 2
-want harness   && run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider tests"
+want harness   && run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider -n auto tests"
 want generator && run generator bash -c "cd generator && $PY -m pytest -q -p no:cacheprovider tests"
 want regen     && run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider ."
 want appendix  && run appendix  "$PY" tools/workloads_appendix.py --check

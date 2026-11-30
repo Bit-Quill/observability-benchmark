@@ -45,7 +45,7 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 
 | Check | Command |
 |---|---|
-| harness | `cd harness && python -m pytest -q -p no:cacheprovider tests` |
+| harness | `cd harness && python -m pytest -q -p no:cacheprovider -n auto tests` (in parallel, one worker per CPU) |
 | generator | `cd generator && python -m pytest -q -p no:cacheprovider tests` |
 | data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` |
 | workloads appendix | `python3 tools/workloads_appendix.py --check` |
@@ -57,7 +57,10 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 The same checks run on every pull request and on every push to main, in the GitHub Actions workflow
 `.github/workflows/checks.yml`; it also runs actionlint on the workflows.
 
-A change comes with a test in `harness/tests/` or `generator/tests/` that fails without it.
+A change of behaviour comes with a test that fails without the change. Extend the topic test file that covers the
+behaviour (for example `harness/tests/test_campaign.py`), or add a test to it; add a new topic file only for a new
+topic. Every test must pass alone and in a parallel run (`-n auto`), so a test does not depend on another test or on
+the order of the tests.
 
 ## Rules for changes
 
