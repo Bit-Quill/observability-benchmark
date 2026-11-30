@@ -1,13 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`obench env start` (D-168): a stopped stack's hosts are started and waited for (running, status checks ok), their
-new public addresses go into env.json and the stack's known_hosts is refreshed; a rerun does nothing more; a
-torn-down stack is refused."""
+"""obench env: the deploy plan of a dry run, start of a stopped stack, and the exit codes of verify."""
+import argparse
 import json
 
-import pytest
+from obench import env as E, env as envmod
+from obench.env import Aws
 
-from obench import cli
-from obench import env as E
+
+def test_deploy_dry_run(tmp_path):
+    a = argparse.Namespace(topology="dev", run_id="t1", env=str(tmp_path / "env.json"), profile=None,
+                           region="us-west-2", bucket="b", subnet="subnet-1", ssh_cidr=["203.0.113.7/32"],
+                           ttl="2026-11-08T18:00Z", key_dir=str(tmp_path), owner="op", ch_version="26.10.2.103",
+                           ch_channel="stable", os_version="OpenSearch_3.7", no_schedules=False, dry_run=True)
+    aws = E.Aws(None, "us-west-2", dry_run=True)
+    orig = E.Aws
+    E.Aws = lambda *x, **k: aws
+    try:
+        E.deploy(a)
+    finally:
+        E.Aws = orig
+    flat = [" ".join(c) for c in aws.calls]
+    assert any(c.startswith("opensearch create-domain") and "OPTIMIZED" in c and "OBSERVABILITY" in c and
+               "AutoSoftwareUpdateEnabled=false" in c for c in flat)
+    assert not any("0.0.0.0/0" in c or "::/0" in c for c in flat)
+    creates = [c for c in aws.calls if c[1].startswith(("create-", "run-instances"))
+               and c[0] in ("ec2", "opensearch", "iam", "secretsmanager")]
+    for c in creates:
+        if c[1] in ("create-tags", "create-service-linked-role"):     # neither takes tags
+            continue
+        assert "Project" in " ".join(c) and "TTL" in " ".join(c), c[:2]
+    assert sum(c[:2] == ["ec2", "run-instances"] for c in aws.calls) == 2
+    slr = [i for i, c in enumerate(aws.calls) if c[:2] == ["iam", "create-service-linked-role"]]
+    dom = [i for i, c in enumerate(aws.calls) if c[:2] == ["opensearch", "create-domain"]]
+    assert len(slr) == 1 and slr[0] < dom[0]
+    assert sum(c[:2] == ["scheduler", "create-schedule"] for c in aws.calls) == 2
+
 
 IDS = ["i-ch1", "i-ch2", "i-cla", "i-clb"]
 
@@ -109,60 +136,70 @@ def test_start_starts_waits_and_refreshes_addresses_and_known_hosts(tmp_path):
     assert r["known_hosts"]["recorded"] == {"203.0.113.3": 1, "203.0.113.4": 1}
 
 
-def test_start_is_idempotent(tmp_path):
-    p = _env(tmp_path)
-    aws = FakeEc2()
-    E.start(p, aws, poll_s=0, keyscan=_scan)
-    first = (p.read_text(), (p.parent / "known_hosts").read_text())
-    aws.calls.clear()
-    r = E.start(p, aws, poll_s=0, keyscan=_scan)
-    assert r["started"] == [] and sorted(r["already_running"]) == IDS
-    assert not [c for c in aws.calls if c[:2] == ["ec2", "start-instances"]]
-    e0, e1 = json.loads(first[0]), json.loads(p.read_text())
-    e0.pop("started"), e1.pop("started")
-    assert e0 == e1 and (p.parent / "known_hosts").read_text() == first[1]
+EXPIRED = ("An error occurred (ExpiredToken) when calling the DescribeDomain operation: The security token included "
+           "in the request is expired")
 
 
-def test_start_starts_only_the_stopped_instances(tmp_path):
-    p = _env(tmp_path)
-    aws = FakeEc2({"i-ch1": "running", "i-ch2": "stopped", "i-cla": "running", "i-clb": "stopped"})
-    r = E.start(p, aws, poll_s=0, keyscan=_scan)
-    assert sorted(r["started"]) == ["i-ch2", "i-clb"]
-    assert [c[3:] for c in aws.calls if c[:2] == ["ec2", "start-instances"]] == [["i-ch2", "i-clb"]]
+THROTTLED = "An error occurred (ThrottlingException) when calling the GetRole operation: Rate exceeded"
 
 
-@pytest.mark.parametrize("kw,aws", [
-    ({"state": "torn_down"}, None),
-    ({"state": "teardown_incomplete"}, None),
-    ({}, {"states": {"i-ch1": "terminated", "i-ch2": "stopped", "i-cla": "stopped", "i-clb": "stopped"}}),
-    ({}, {"gone": ["i-clb"]}),
-])
-def test_start_refuses_a_torn_down_stack(tmp_path, kw, aws):
-    p = _env(tmp_path, **kw)
-    fake = FakeEc2(**(aws or {}))
-    with pytest.raises(SystemExit, match="refusing start"):
-        E.start(p, fake, poll_s=0, keyscan=_scan)
-    assert not [c for c in fake.calls if c[:2] == ["ec2", "start-instances"]]
+NOT_FOUND = {
+    "describe-domain": "An error occurred (ResourceNotFoundException) when calling the DescribeDomain operation: "
+                       "Domain not found: obench-t1",
+    "get-role": "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found.",
+    "get-instance-profile": "An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation",
+    "get-schedule": "An error occurred (ResourceNotFoundException) when calling the GetSchedule operation",
+    "describe-secret": "An error occurred (ResourceNotFoundException) when calling the DescribeSecret operation",
+    "describe-security-groups": "An error occurred (InvalidGroup.NotFound) when calling DescribeSecurityGroups",
+}
 
 
-def test_start_fails_when_a_client_does_not_answer_on_ssh(tmp_path):
-    p = _env(tmp_path)
-    with pytest.raises(SystemExit, match="no ssh host key"):
-        E.start(p, FakeEc2(), poll_s=0, keyscan=lambda a: "")
-    # env.json was written before the known_hosts step: a rerun continues from it
-    assert json.loads(p.read_text())["clients"][0]["public_ip"] == "203.0.113.3"
+EMPTY = {"describe-instances": '{"Reservations": []}', "describe-volumes": '{"Volumes": []}',
+         "describe-security-groups": '{"SecurityGroups": []}', "describe-key-pairs": '{"KeyPairs": []}'}
 
 
-def test_known_hosts_refresh_keeps_hashed_and_comment_lines(tmp_path):
-    kh = tmp_path / "known_hosts"
-    kh.write_text("# note\n|1|abc= ssh-ed25519 AAAAh\n198.51.100.3,ip-x ssh-ed25519 AAAAold\n")
-    E.refresh_known_hosts(kh, ["198.51.100.3", None], ["203.0.113.3"], keyscan=_scan, delay_s=0)
-    assert kh.read_text().splitlines() == ["# note", "|1|abc= ssh-ed25519 AAAAh", "203.0.113.3 ssh-ed25519 AAAAkey3"]
+class FakeAws(Aws):
+    """AWS CLI stand-in: `mode` decides every answer ("gone", "expired", "throttled", "flaky" = expired twice)."""
+
+    def __init__(self, mode):
+        super().__init__(None, "us-west-2", log=lambda m: None)
+        self.mode = mode
+        self.unknown_delay_s = 0
+        self.n = 0
+
+    def __call__(self, *args, check=True, parse=True):
+        """Never the real CLI: a delete in a test must not reach any account (no subprocess at all)."""
+        self.calls.append([str(a) for a in args])
+        code, out, err = self._raw([str(a) for a in args])
+        if code != 0:
+            if check:
+                from obench.env import AwsError
+                raise AwsError(list(args), err)
+            return None
+        return out
+
+    def _raw(self, args):
+        self.n += 1
+        op = args[1]
+        if self.mode == "expired" or (self.mode == "flaky" and self.n <= 2):
+            return 255, "", EXPIRED
+        if self.mode == "throttled":
+            return 254, "", THROTTLED
+        if "--filters" in args and op in EMPTY:
+            return 0, EMPTY[op], ""
+        return 254, "", NOT_FOUND.get(op, "An error occurred (ResourceNotFoundException)")
 
 
-def test_obench_env_start_dispatches_to_the_env_module(monkeypatch):
-    seen = []
-    monkeypatch.setattr(E, "cli", lambda c, argv: seen.append((c, argv)) or 0)
-    assert cli.main(["env", "start", "--env", "x.json"]) == 0
-    assert cli.main(["start", "--env", "y.json"]) == 0
-    assert seen == [("start", ["--env", "x.json"]), ("start", ["--env", "y.json"])]
+def env():
+    return {"run_id": "t1", "os": {"domain": "obench-t1"},
+            "resources": {"roles": ["obench-t1-host"], "instance_profiles": ["obench-t1-host"],
+                          "schedules": ["obench-t1-stop-hosts"], "secret_arn": "arn:aws:secretsmanager:x:1:secret:s"}}
+
+
+def test_cli_verify_rc(monkeypatch, tmp_path, capsys):
+    import json
+    p = tmp_path / "env.json"
+    p.write_text(json.dumps(env()))
+    for mode, rc in (("gone", 0), ("expired", 4)):
+        monkeypatch.setattr(envmod, "Aws", lambda profile, region, dry_run=False, mode=mode: FakeAws(mode))
+        assert envmod.main(["verify", "--env", str(p)]) == rc

@@ -36,7 +36,7 @@ env:
 jobs:
   harness:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30            # measured on 2 arm64 CPUs: 15 min
+    timeout-minutes: 30            # the tests run in parallel, one pytest-xdist worker per CPU
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
