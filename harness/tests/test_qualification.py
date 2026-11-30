@@ -7,6 +7,8 @@ import copy
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import types
 from pathlib import Path
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import yaml
 
 from obench import archive, catalog, cli, conductor, env as E, env as env_mod, oslayout, setupcap
 from obench.backends import fake
@@ -304,6 +307,175 @@ def test_g01_external_reads_get_root(tmp_path, monkeypatch):
     r = compat.g01(e, str(tmp_path))
     assert [p for p in r["problems"] if "OpenSearch" in p or "GET /" in p] == []      # (no CH hosts in this fake)
     assert r["current"]["os_build_hash"] == "unknown" and r["current"]["os_version_number"] == "3.9.0"
+
+
+CTL = "203.0.113.5"
+OTHER = "203.0.113.77"
+FAKE_AWS = r"""#!/usr/bin/env python3
+import hashlib, os, pathlib, shutil, sys
+log = pathlib.Path(os.environ["LOG"])
+a, i = [], 1
+while i < len(sys.argv):                       # drop --region R and --profile P
+    if sys.argv[i] in ("--region", "--profile"):
+        i += 2
+        continue
+    a.append(sys.argv[i]); i += 1
+with open(log / "aws.log", "a") as f:
+    f.write(" ".join(a) + "\n")
+s3 = log / "s3"
+def opt(n):
+    return a[a.index(n) + 1] if n in a else None
+def etag(f):
+    return '"%s"' % hashlib.md5(f.read_bytes()).hexdigest()
+if a[:2] == ["s3api", "get-object"]:            # s3api get-object --bucket B --key K OUTFILE [--query ETag ...]
+    f = s3 / opt("--bucket") / opt("--key")
+    rest, j = a[2:], 0
+    while rest[j].startswith("--"):
+        j += 2
+    if not f.exists():
+        sys.stderr.write("An error occurred (NoSuchKey) when calling the GetObject operation\n")
+        sys.exit(254)
+    shutil.copy(f, rest[j])
+    print(etag(f))
+    if os.environ.get("CHANGE_AFTER_READ") and f.name == "allowlist.txt":    # a writer that holds no lock
+        with open(f, "a") as w:
+            w.write("198.51.100.99/32 # operator\n")
+    sys.exit(0)
+if a[:2] == ["s3api", "put-object"]:
+    if os.environ.get("OLD_CLI") and "--if-none-match" in a:
+        sys.stderr.write("Unknown options: --if-none-match, *\n")
+        sys.exit(252)
+    f = s3 / opt("--bucket") / opt("--key")
+    if (opt("--if-none-match") == "*" and f.exists()) or (opt("--if-match") and (not f.exists() or
+                                                                                  etag(f) != opt("--if-match"))):
+        sys.stderr.write("An error occurred (PreconditionFailed) when calling the PutObject operation\n")
+        sys.exit(254)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(opt("--body"), f)
+    print(etag(f))
+    sys.exit(0)
+if a[:2] == ["s3api", "delete-object"]:
+    f = s3 / opt("--bucket") / opt("--key")
+    if f.exists():
+        f.unlink()
+    sys.exit(0)
+if "describe-stacks" in a:
+    if os.environ.get("NO_STACK"):
+        sys.exit(255)
+    q = a[a.index("--query") + 1] if "--query" in a else ""
+    vals = {"Bucket": "hubb", "Url": "https://mc.example/mc/", "SecretId": "obench-mc-hub-basic", "ApiId": "api1",
+            "PasswordCommand": "aws secretsmanager get-secret-value --secret-id obench-mc-hub-basic",
+            "AllowedCidrs": os.environ.get("STACK_CIDRS", ""), "Ttl": "2030-01-01T00:00:00Z",
+            "ControlsEnabled": os.environ.get("STACK_CONTROLS", "false")}
+    for k, v in vals.items():
+        if "'%s'" % k in q:
+            print(v)
+    sys.exit(0)
+if a[:2] == ["s3", "cp"]:
+    src, dst = a[2], a[3]
+    if src.startswith("s3://"):
+        f = s3 / src[5:]
+        if not f.exists():
+            sys.exit(1)
+        if dst == "-":
+            sys.stdout.write(f.read_text())
+        else:
+            shutil.copy(f, dst)
+    else:
+        f = s3 / dst[5:]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src, f)
+    sys.exit(0)
+if a[:2] == ["s3", "sync"] and a[2].startswith("s3://"):
+    srcd = s3 / a[2][5:]
+    for f in (srcd.rglob("*") if srcd.is_dir() else []):    # no copytree(dirs_exist_ok): any python3 runs this
+        if f.is_file():
+            d = pathlib.Path(a[3]) / f.relative_to(srcd)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, d)
+    sys.exit(0)
+if "update-stack" in a and os.environ.get("UPDATE_ERR"):
+    sys.stderr.write(os.environ["UPDATE_ERR"] + "\n")
+    sys.exit(254)
+sys.exit(0)
+"""
+
+
+FAKE_VERIFY = """#!/bin/sh
+echo "$1" >> "$LOG/verify.log"
+n=$(grep -c "^$1$" "$LOG/verify.log")
+eval "f=\\${FAIL_$1:-0}"
+[ "$n" -gt "$f" ] && { echo "VERIFY $1=ok"; exit 0; }
+echo "VERIFY $1=fail"; exit 1
+"""
+
+
+FAKE_MCUP = """#!/bin/bash
+echo "$*" >> "$LOG/mcup.log"
+while [ $# -gt 0 ]; do [ "$1" = --cidrs-file ] && cp "$2" "$LOG/mcup-cidrs.txt"; shift; done
+exit ${MCUP_RC:-0}
+"""
+
+
+FAKE_SSH = """#!/bin/bash
+echo "ssh $*" >> "$LOG/ssh.log"
+case "$*" in *"mktemp -d"*) echo /tmp/obench-x1; exit 0;; esac
+case "$*" in *"bash -s"*) cat >> "$LOG/ssh-stdin.log"; exit ${PUBLISH_RC:-0};; esac
+exit 0
+"""
+
+
+FAKE_SCP = """#!/bin/bash
+echo "scp $*" >> "$LOG/scp.log"
+"""
+
+
+def _exe(p: Path, text: str):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+
+
+def tree(tmp_path, real_mc_up=False):
+    t = tmp_path / "tree"
+    for f in ("mc-hub.sh", "mc-allow.sh", "allowlist.py") + (("mc-up.sh",) if real_mc_up else ()):
+        (t / "deploy").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "deploy" / f, t / "deploy" / f)
+    if not real_mc_up:
+        _exe(t / "deploy" / "mc-up.sh", FAKE_MCUP)
+    _exe(t / "mission-control" / "verify.sh", FAKE_VERIFY)
+    _exe(t / "tools" / "workloads_appendix.py",
+         "import sys\nopen(sys.argv[sys.argv.index('--json') + 1], 'w').write('{}')\n")
+    _exe(t / "tools" / "mc_publisher_lib.py", "import sys\nopen(sys.argv[1], 'w').write('')\n")
+    for f in ("harness/obench/mc/publish.py", "harness/obench/mc/explain.py", "harness/obench/mc/truthcheck.py",
+              "harness/obench/campaign/status.py"):
+        (t / f).parent.mkdir(parents=True, exist_ok=True)
+        (t / f).write_text("")
+    b = tmp_path / "bin"
+    _exe(b / "aws", FAKE_AWS)
+    _exe(b / "ssh", FAKE_SSH)
+    _exe(b / "scp", FAKE_SCP)
+    log = tmp_path / "log"
+    (log / "s3").mkdir(parents=True)
+    for n in ("verify.log", "aws.log", "mcup.log", "ssh.log", "ssh-stdin.log"):
+        (log / n).write_text("")
+    return t, b, log
+
+
+def hub(tmp_path, t, b, log, *args, **env):
+    e = dict(os.environ, PATH="%s%s%s" % (b, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
+             MC_GATE_POLL_S="0", OBENCH_PROBE_IP="198.51.100.200", **env)
+    return subprocess.run(["bash", str(t / "deploy" / "mc-hub.sh"), *args], capture_output=True, text=True, env=e,
+                          timeout=60)
+
+
+CTL_ARGS = ["--ssh-key", "k", "--ssh-host", "ubuntu@" + CTL, "--known-hosts", "kh", "--bindings-remote",
+            "/opt/c/bindings.yaml", "--python-remote", "/opt/c/venv/bin/python"]
+
+
+def kept(log):
+    f = log / "s3" / "hubb" / "admin" / "allowlist.txt"
+    return f.read_text() if f.exists() else None
 
 
 class _S3:
@@ -1001,7 +1173,6 @@ def test_g15_success_path_makes_the_same_calls_plus_a_recorded_delete(tmp_path, 
 # ------------------------------------------------------------------ D-174 failed loads on an external target
 def test_failed_load_rows_need_no_aws_on_an_external_target(tmp_path, monkeypatch):
     import boto3
-    import test_d174_failed_loads as FL
     from obench import failedexec
     from obench.report import campaign_tests, concise, extos
     monkeypatch.setattr(boto3, "client", lambda *a, **k: pytest.fail("AWS client"))
@@ -1009,7 +1180,7 @@ def test_failed_load_rows_need_no_aws_on_an_external_target(tmp_path, monkeypatc
     real = subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda c, *a, **k: pytest.fail("aws CLI") if str(c[0]).endswith("aws")
                         else real(c, *a, **k))
-    fl = failedexec.load_failures(FL._attempt(tmp_path))
+    fl = failedexec.load_failures(_attempt(tmp_path))
     assert fl["failed_total"] == 2
     u = {"round": 1, "test": "TC-ING-01", "system": "os", "run": "p0eu1ea1-eu-xs-dry-run-02-a", "status": "failed",
          "gates_failed": ["G-03"], "failed_loads": fl}
@@ -1021,10 +1192,9 @@ def test_failed_load_rows_need_no_aws_on_an_external_target(tmp_path, monkeypatc
 
 # ------------------------------------------------------------------ Mission Control's request explanation
 def test_mission_control_names_basic_auth_for_an_external_domain(tmp_path):
-    import test_mc_publish as MP
     from obench.mc import explain
     from obench.mc import publish as P
-    b, _ = MP.home(tmp_path)
+    b, _ = home(tmp_path)
     p = P.Publisher(str(b), None, str(tmp_path / "out"))
     p.bind["src"] = str(ROOT)
     spec = {"jobs": [{"id": "j", "plan": "plans/p0-XS.yaml"}]}
@@ -1032,6 +1202,29 @@ def test_mission_control_names_basic_auth_for_an_external_domain(tmp_path):
     p.bind["os"] = {"external": True}
     assert "HTTP Basic" in p.explain_doc(spec)["request"]["os"]["auth"]
     assert explain.REQUEST["os"]["auth"] == "SigV4 (stripped)"                       # the module text is unchanged
+
+
+def _attempt(tmp_path, with_text=True):
+    ad = tmp_path / "r2-TC-ING-01-os" / "a1"
+    a, b = ad / "load" / "client-cli-a", ad / "load" / "client-cli-b"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    rec = {"t": 1795189183.5, "lat": 0.072, "index": "obench-logs-r2", "docs": 7272, "bytes": 0, "code": 502,
+           "items_429": 0, "items_err": 0}
+    if with_text:
+        rec.update(file="part-000003.parquet", bulk=41, error="<html>502 Bad Gateway from 10.1.2.3</html>")
+    ok = {"t": 1795189180.0, "lat": 0.5, "index": "obench-logs-r2", "docs": 7000, "code": 200, "items_429": 0,
+          "items_err": 0}
+    (a / "bulks-11.jsonl").write_text(json.dumps(ok) + "\n" + json.dumps(rec) + "\n")
+    (a / "worker.json").write_text(json.dumps({"per_file": [{"error": "AmbiguousBulkError: obench-logs-r2: bulk of "
+                                                                      "7272 documents answered 502; its outcome ..."}]}))
+    ins = [{"t0": 1795189170.0, "t": 1795189171.0, "lat": 1.0, "target": "spans", "file": "part-000001.parquet",
+            "slice": 3, "rows": 1000000, "status": 200},
+           {"t0": 1795189172.0, "t": 1795189174.25, "lat": 2.25, "target": "spans", "file": "part-000001.parquet",
+            "slice": 4, "rows": 1000000, "status": 500, "error": "Code: 241. DB::Exception: memory limit exceeded",
+            "ambiguous": [{"status": 500, "outcome": "unresolved"}]}]
+    (b / "inserts.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ins))
+    return str(ad)
 
 
 MAPT = pa.map_(pa.string(), pa.string())
@@ -1139,6 +1332,43 @@ def domain(monkeypatch, tmp_path):
     monkeypatch.setattr(os_bulk, "OsHttp", _Http)
     monkeypatch.setattr(os_bulk, "_bulk_file", bulk)
     return SimpleNamespace(os=os_, jobs=jobs, root=tmp_path / "data")
+
+
+def home(tmp_path):
+    h = tmp_path / "home"
+    for d in ("state", "www", "stacks/r1/sweep"):
+        (h / d).mkdir(parents=True)
+    st = {"campaign": "c1", "created": "2026-01-01T00:00:00Z", "spec_hash": "s" * 64,
+          "jobs": {"j1": {"kind": "round", "phase": "running", "run": "r1", "account": "a", "stack": "C",
+                          "code_hash": "h" * 64, "conductor_run": "r1-j1",
+                          "conductor": {"current": "r1-TC-SER-01", "rounds": {"1": [3, 10]}, "state": "running",
+                                        "steps": 5, "steps_done": 2},
+                          "guards": {"ok": True, "problems": [], "public_ip": "198.51.100.9"},
+                          "history": [{"t": "2026-01-01T00:00:00Z", "from": "pending", "to": "running", "note": ""}]},
+                   "j2": {"kind": "tune", "phase": "pending", "history": []}},
+          "events": [{"id": 1, "t": "2026-01-01T00:00:00Z", "job": None, "kind": "x", "text": "t", "level": "info"}],
+          "frozen": {"sweep": {"os": {"conc": 96}}}, "stacks": {}, "signals": {}}
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    status = {"campaign": "c1", "checked": "2026-01-01T00:01:00Z", "spend_usd": 1.5,
+              "jobs": [{"id": "j1", "phase": "running", "units": 10, "units_done": 3}],
+              "stacks": [{"run": "r1", "down": None}], "alerts": []}
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    env = {"run_id": "r1", "bucket": "b", "data_bucket": "b", "az_id": "usw2-az2", "topology": "smoke",
+           "os": {"instance_type": "or2.xlarge.search", "domain": "obench-r1", "endpoint": "https://x"},
+           "ch": {"instance_type": "r8g.xlarge", "tag": "v1", "hosts": ["10.0.0.1"], "secret_arn": "arn:x"},
+           "client_spec": {"instance_type": "c7g.2xlarge"},
+           "clients": [{"name": "cli-a", "public_ip": "198.51.100.1"}]}
+    (h / "stacks" / "r1" / "env.json").write_text(json.dumps(env))
+    (h / "stacks" / "r1" / "record-j1.json").write_text(json.dumps(
+        {"job": "j1", "code_commit": "abc", "dataset": {"manifest_sha256": "m" * 64}, "az_id": "usw2-az2",
+         "loader_setting": {"os": {"conc": 96}}}))
+    (h / "stacks" / "r1" / "sweep" / "sweep-os.json").write_text(json.dumps(
+        {"system": "os", "rule": {"errors": 0}, "steps": [{"step": "os-c24", "conc": 24, "rows_per_s": 10.0,
+                                                          "rule_ok": True}]}))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000", "profile": None}},
+                                 "controller": {"account": "a"}, "stacks": {"C": {"run_id": "r1"}}}))
+    return b, h
 
 
 DS = {"ARN": "arn:aws:es:us-west-2:123456789012:domain/obench-x1", "DomainName": "obench-x1",

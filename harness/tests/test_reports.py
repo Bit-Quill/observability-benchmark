@@ -20,12 +20,14 @@ from obench import catalog, cli, failedexec, gates, loaderrors
 from obench.campaign import campreport, quickreport
 from obench.catalog import REPO_ROOT
 from obench.conductor import redact as env_redact
+from obench.drivers import ingest
+from obench.loaders.os_bulk import merge_check
 from obench.mc import publish as P
 from obench.report import caches as rcaches, campaign as C_campaign, campaign as campaign_report, compare as C_compare, concise, concise as C, envinfo, notes, stackspread, viz
 from obench.report.build import build
 from obench.report.campaign import build_campaign
 from obench.report.merge import merge
-from obench.rundir import REQ_SCHEMA, Requests
+from obench.rundir import REQ_SCHEMA, Requests, write_json
 
 import compare_fixtures as CF
 
@@ -113,6 +115,110 @@ def test_the_full_report_names_the_connection_and_the_concise_one_only_counts(tm
     doc = json.loads((out / "campaign-report.json").read_text())
     le = doc["tests"]["per_test"]["TC-ING-01"]["os"]["load_errors"]["2"]
     assert [n["node"] for n in le["http_at_stop"]["nodes"]] == ["data-1", "data-2", "data-3"]
+
+
+SCRIPT = re.compile(r"<script\b([^>]*)>")
+
+
+def _build(tmp_path):
+    from obench.report.campaign import build_campaign
+    a = main_run(tmp_path, "rs-a1", 1, 1.0)
+    b = main_run(tmp_path, "rs-b1", 2, 1.5)
+    for run, k in ((a[0], 1.0), (b[0], 1.5)):      # per-query medians and readings as obench.stats.compare_query writes
+        rj = run / "report" / "report.json"
+        d = json.loads(rj.read_text())
+        for q, e in d["per_query"].items():
+            e.update(os_median=20.0 * k * e["ratio"], ch_median=20.0 * k, reading="lower latency: ch")
+        rj.write_text(json.dumps(d))
+    out = tmp_path / "out"
+    build_campaign([str(a[0]), str(b[0])], str(out), name="synthetic", post_paths=[str(a[1]), str(b[1])],
+                   secondary_paths=[str(a[2]), str(b[2])])
+    return out
+
+
+def _doc():
+    hw = {"os": {"count": 3, "instance_type": "or2.4xlarge.search", "masters": {"count": 3, "instance_type":
+                                                                              "m7g.large.search"},
+                 "ebs": {"gb": 1000, "iops": 9000, "throughput": 1000}, "replicas": 0, "engine_mode": "OPTIMIZED",
+                 "endpoint": "https://vpc-obench-x-abcdefghijklmnop.us-west-2.es.amazonaws.com",
+                 "role_arn": "arn:aws:iam::123456789012:role/obench-x-host"},
+          "ch": {"count": 3, "data": {"gb": 1000, "iops": 9000, "throughput": 1000},
+                 "hosts": [{"instance_id": "i-0abc1234def567890", "instance_type": "r8g.4xlarge",
+                            "private_dns": "ip-10-1-2-3.us-west-2.compute.internal", "private_ip": "10.1.2.3"}]},
+          "clients": [{"instance_id": "i-0fed9876cba543210", "instance_type": "c7g.8xlarge", "public_ip": "198.51.100.7"}] * 2,
+          "region": "us-west-2", "az_id": "usw2-az2", "topology": "headline-v2"}
+    ver = {"os_engine_version": "OpenSearch_3.7", "os_service_software": "OpenSearch_3_7_R20261023-P2",
+           "os_version_number": "3.7.0", "ch_versions": ["26.10.5.57"], "ch_git_hashes": ["25ea79f784e1" + "0" * 28]}
+    runs = [{"run_id": "s1-r%d" % i, "rounds": [i]} for i in (1, 2)]
+    q = {"Q1": {"geomean": 2.0, "spread": 1.05, "per_stack": [1.95, 2.05], "n": 2, "common": True, "os_ms": 20.0,
+                "ch_ms": 10.0, "per_stack_os_ms": [19.5, 20.5], "per_stack_ch_ms": [10.0, 10.0],
+                "readings": ["lower latency: ch"] * 2},
+         "Q2": {"geomean": 2.1, "spread": 1.1, "per_stack": [2.0, 2.2], "n": 2, "common": False, "os_ms": 30.0,
+                "ch_ms": 14.0, "per_stack_os_ms": [29.0, 31.0], "per_stack_ch_ms": [14.0, 14.0],
+                "readings": ["lower latency: ch"] * 2}}
+    units = [{"round": r, "test": t, "system": s, "status": "done", "gates_failed": [], "run": "s1-r%d" % r}
+             for r in (1, 2) for t in ("TC-SER-01", "TC-VAL-01") for s in ("os", "ch")]
+    return {"runs": runs, "merged": {"queries": q, "overall": {"geomean": 2.0, "per_stack": [1.95, 2.05], "n": 1},
+                                     "categories": {"lvl1": {"geomean": 2.0}}, "common": {"ids": ["Q1"], "n": 1},
+                                     "ingest": {}},
+            "exclusions": [{"qid": "Q2", "per_run": ["TC-VAL-02 G-20: empty answers in 5 of 12 literal sets (limit 25%)",
+                                                     "TC-VAL-02 G-20: empty answers in 8 of 12 literal sets (limit 25%)"]},
+                           {"qid": "Q3", "per_run": ["answer gate: TC-VAL-01 error in 3 of 3 literal sets: execution "
+                                                     "failed: os error, ch ok"] * 2}],
+            "tests": {"tests_ran": ["TC-VAL-01", "TC-SER-01"], "gates": {"units": units},
+                      "per_test": {"TC-VAL-01": {str(r): {"counts": {"match": 2, "approx": 0, "mismatch": 0,
+                                                                     "error": 1}} for r in (1, 2)}}},
+            "systems": {"versions": {r["run_id"]: ver for r in runs}, "same_versions": True,
+                        "hardware": {r["run_id"]: dict(hw, az_id="usw2-az%d" % (3 - r["rounds"][0])) for r in runs},
+                        "datasets": {"S": {"tier": "S", "seed": 42, "generator": "obgen", "generator_version": "0.3.0",
+                                           "manifest_sha256": "9fd4e319d41d" + "0" * 52,
+                                           "window": {"start_ns": 1767225600000000000, "end": "2026-01-08T00:00:00Z",
+                                                      "days": 7},
+                                           "rows": {"logs": 1000, "spans": 900},
+                                           "parquet": {"logs": {"files": 1, "bytes": 64000},
+                                                       "spans": {"files": 1, "bytes": 54000}},
+                                           "shape": {"users": 10, "nodes": 2, "replicas_per_service": 2,
+                                                     "pod_names_total": 5, "incidents": 1},
+                                           "log_formats": {"plain": 1.0}}}}}
+
+
+def _wa():
+    def q(qid, title, sql):
+        return {"title": title, "level": 1, "data": "logs", "facts": [["What it measures", "x < y & z"],
+                                                                     ["Use cases", "SRE / on-call"], ["Window", "15m (offsets 0d)"]],
+                "rendered": {"round": 1, "literal_set": 0, "literals": {"svc": "<cart>"},
+                             "ppl": "source = obench-logs-r1 | where body = '</pre><script>alert(1)</script>'",
+                             "clickhouse_sql": sql, "clickhouse_database": "obench_r1"}}
+    return {"queries": {"Q1": q("Q1", "First", "SELECT 1"), "Q2": q("Q2", "Second", "SELECT 2"),
+                        "Q3": q("Q3", "Third", "SELECT 3")},
+            "test_purpose": {"TC-VAL-01": {"what": "Compares answers.", "pass": "every answer matches"},
+                             "TC-SER-01": {"what": "Hot latency.", "pass": "0 errors (G-07)"}},
+            "tests": {"TC-VAL-01": {"title": "Answer equivalence"}, "TC-SER-01": {"title": "Serial hot latency"}}}
+
+
+def test_concise_view_reads_plain_reasons_and_shows_no_host_or_account_ids():
+    page = C.render(_doc(), "s-test", REPO_ROOT, _wa())
+    # statuses and reasons: scored, excluded with the G-20 rounds merged into a range, not timed with the engine error
+    assert 'id="lat-Q1">' in page and 'id="lat-Q2" class="dim"' in page and 'id="lat-Q3" class="dim"' in page
+    assert "Too many empty answers: 5-8 of 12 literal sets returned no rows (G-20, limit 25%)." in page
+    assert "OS-OPT returns an error for this query as written (TC-VAL-01)." in page
+    assert ">not timed</span>" in page and ">not scored</span>" in page
+    # summary: versions, hardware with the published sizes, placement per round, the dataset, the tests
+    for s in ("Amazon OpenSearch Service 3.7.0 (OpenSearch_3.7), service software OpenSearch_3_7_R20261023-P2, "
+              "OpenSearch Optimized engine", "ClickHouse 26.10.5.57, open source (git 25ea79f784e1)",
+              "3 &times; r8g.4xlarge (16 vCPU, 128 GiB)", "round 1 in usw2-az2; round 2 in usw2-az1",
+              "7 days, 2026-01-01 to 2026-01-08 (UTC)", "every round: 2 same, 0 within tolerance, 0 differ, 1 errors",
+              "OS-OPT / CH 2.00× over 1 query"):
+        assert s in page, s
+    # nothing that names a host, instance, address, endpoint or account
+    for bad in ("i-0abc1234def567890", "i-0fed9876cba543210", "10.1.2.3", "ip-10-1-2-3", "198.51.100.7",
+                "123456789012", "vpc-obench", "arn:aws"):
+        assert bad not in page, bad
+    # query texts are escaped, not markup
+    assert "<script>alert(1)" not in page and "&lt;/pre&gt;&lt;script&gt;alert(1)" in page
+    assert SCRIPT.findall(page) == [""]
+    # no full-report ids were given, so the page makes no deep links into it
+    assert "index.html#" not in page
 
 
 def make_unit(run, name, res, status="done", typ="serial"):
@@ -225,110 +331,6 @@ def test_campaign_report_builds_missing_round_reports_outside_the_run_folders(tm
     assert (out / "rounds" / "rs-a1" / "report.json").exists()
     assert (out / "round-rs-a1.html").read_text() == (out / "rounds" / "rs-a1" / "index.html").read_text()
     assert not (out / "rounds" / "rs-b1").exists()   # a run with its own report keeps it
-
-
-SCRIPT = re.compile(r"<script\b([^>]*)>")
-
-
-def _build(tmp_path):
-    from obench.report.campaign import build_campaign
-    a = main_run(tmp_path, "rs-a1", 1, 1.0)
-    b = main_run(tmp_path, "rs-b1", 2, 1.5)
-    for run, k in ((a[0], 1.0), (b[0], 1.5)):      # per-query medians and readings as obench.stats.compare_query writes
-        rj = run / "report" / "report.json"
-        d = json.loads(rj.read_text())
-        for q, e in d["per_query"].items():
-            e.update(os_median=20.0 * k * e["ratio"], ch_median=20.0 * k, reading="lower latency: ch")
-        rj.write_text(json.dumps(d))
-    out = tmp_path / "out"
-    build_campaign([str(a[0]), str(b[0])], str(out), name="synthetic", post_paths=[str(a[1]), str(b[1])],
-                   secondary_paths=[str(a[2]), str(b[2])])
-    return out
-
-
-def _doc():
-    hw = {"os": {"count": 3, "instance_type": "or2.4xlarge.search", "masters": {"count": 3, "instance_type":
-                                                                              "m7g.large.search"},
-                 "ebs": {"gb": 1000, "iops": 9000, "throughput": 1000}, "replicas": 0, "engine_mode": "OPTIMIZED",
-                 "endpoint": "https://vpc-obench-x-abcdefghijklmnop.us-west-2.es.amazonaws.com",
-                 "role_arn": "arn:aws:iam::123456789012:role/obench-x-host"},
-          "ch": {"count": 3, "data": {"gb": 1000, "iops": 9000, "throughput": 1000},
-                 "hosts": [{"instance_id": "i-0abc1234def567890", "instance_type": "r8g.4xlarge",
-                            "private_dns": "ip-10-1-2-3.us-west-2.compute.internal", "private_ip": "10.1.2.3"}]},
-          "clients": [{"instance_id": "i-0fed9876cba543210", "instance_type": "c7g.8xlarge", "public_ip": "198.51.100.7"}] * 2,
-          "region": "us-west-2", "az_id": "usw2-az2", "topology": "headline-v2"}
-    ver = {"os_engine_version": "OpenSearch_3.7", "os_service_software": "OpenSearch_3_7_R20261023-P2",
-           "os_version_number": "3.7.0", "ch_versions": ["26.10.5.57"], "ch_git_hashes": ["25ea79f784e1" + "0" * 28]}
-    runs = [{"run_id": "s1-r%d" % i, "rounds": [i]} for i in (1, 2)]
-    q = {"Q1": {"geomean": 2.0, "spread": 1.05, "per_stack": [1.95, 2.05], "n": 2, "common": True, "os_ms": 20.0,
-                "ch_ms": 10.0, "per_stack_os_ms": [19.5, 20.5], "per_stack_ch_ms": [10.0, 10.0],
-                "readings": ["lower latency: ch"] * 2},
-         "Q2": {"geomean": 2.1, "spread": 1.1, "per_stack": [2.0, 2.2], "n": 2, "common": False, "os_ms": 30.0,
-                "ch_ms": 14.0, "per_stack_os_ms": [29.0, 31.0], "per_stack_ch_ms": [14.0, 14.0],
-                "readings": ["lower latency: ch"] * 2}}
-    units = [{"round": r, "test": t, "system": s, "status": "done", "gates_failed": [], "run": "s1-r%d" % r}
-             for r in (1, 2) for t in ("TC-SER-01", "TC-VAL-01") for s in ("os", "ch")]
-    return {"runs": runs, "merged": {"queries": q, "overall": {"geomean": 2.0, "per_stack": [1.95, 2.05], "n": 1},
-                                     "categories": {"lvl1": {"geomean": 2.0}}, "common": {"ids": ["Q1"], "n": 1},
-                                     "ingest": {}},
-            "exclusions": [{"qid": "Q2", "per_run": ["TC-VAL-02 G-20: empty answers in 5 of 12 literal sets (limit 25%)",
-                                                     "TC-VAL-02 G-20: empty answers in 8 of 12 literal sets (limit 25%)"]},
-                           {"qid": "Q3", "per_run": ["answer gate: TC-VAL-01 error in 3 of 3 literal sets: execution "
-                                                     "failed: os error, ch ok"] * 2}],
-            "tests": {"tests_ran": ["TC-VAL-01", "TC-SER-01"], "gates": {"units": units},
-                      "per_test": {"TC-VAL-01": {str(r): {"counts": {"match": 2, "approx": 0, "mismatch": 0,
-                                                                     "error": 1}} for r in (1, 2)}}},
-            "systems": {"versions": {r["run_id"]: ver for r in runs}, "same_versions": True,
-                        "hardware": {r["run_id"]: dict(hw, az_id="usw2-az%d" % (3 - r["rounds"][0])) for r in runs},
-                        "datasets": {"S": {"tier": "S", "seed": 42, "generator": "obgen", "generator_version": "0.3.0",
-                                           "manifest_sha256": "9fd4e319d41d" + "0" * 52,
-                                           "window": {"start_ns": 1767225600000000000, "end": "2026-01-08T00:00:00Z",
-                                                      "days": 7},
-                                           "rows": {"logs": 1000, "spans": 900},
-                                           "parquet": {"logs": {"files": 1, "bytes": 64000},
-                                                       "spans": {"files": 1, "bytes": 54000}},
-                                           "shape": {"users": 10, "nodes": 2, "replicas_per_service": 2,
-                                                     "pod_names_total": 5, "incidents": 1},
-                                           "log_formats": {"plain": 1.0}}}}}
-
-
-def _wa():
-    def q(qid, title, sql):
-        return {"title": title, "level": 1, "data": "logs", "facts": [["What it measures", "x < y & z"],
-                                                                     ["Use cases", "SRE / on-call"], ["Window", "15m (offsets 0d)"]],
-                "rendered": {"round": 1, "literal_set": 0, "literals": {"svc": "<cart>"},
-                             "ppl": "source = obench-logs-r1 | where body = '</pre><script>alert(1)</script>'",
-                             "clickhouse_sql": sql, "clickhouse_database": "obench_r1"}}
-    return {"queries": {"Q1": q("Q1", "First", "SELECT 1"), "Q2": q("Q2", "Second", "SELECT 2"),
-                        "Q3": q("Q3", "Third", "SELECT 3")},
-            "test_purpose": {"TC-VAL-01": {"what": "Compares answers.", "pass": "every answer matches"},
-                             "TC-SER-01": {"what": "Hot latency.", "pass": "0 errors (G-07)"}},
-            "tests": {"TC-VAL-01": {"title": "Answer equivalence"}, "TC-SER-01": {"title": "Serial hot latency"}}}
-
-
-def test_concise_view_reads_plain_reasons_and_shows_no_host_or_account_ids():
-    page = C.render(_doc(), "s-test", REPO_ROOT, _wa())
-    # statuses and reasons: scored, excluded with the G-20 rounds merged into a range, not timed with the engine error
-    assert 'id="lat-Q1">' in page and 'id="lat-Q2" class="dim"' in page and 'id="lat-Q3" class="dim"' in page
-    assert "Too many empty answers: 5-8 of 12 literal sets returned no rows (G-20, limit 25%)." in page
-    assert "OS-OPT returns an error for this query as written (TC-VAL-01)." in page
-    assert ">not timed</span>" in page and ">not scored</span>" in page
-    # summary: versions, hardware with the published sizes, placement per round, the dataset, the tests
-    for s in ("Amazon OpenSearch Service 3.7.0 (OpenSearch_3.7), service software OpenSearch_3_7_R20261023-P2, "
-              "OpenSearch Optimized engine", "ClickHouse 26.10.5.57, open source (git 25ea79f784e1)",
-              "3 &times; r8g.4xlarge (16 vCPU, 128 GiB)", "round 1 in usw2-az2; round 2 in usw2-az1",
-              "7 days, 2026-01-01 to 2026-01-08 (UTC)", "every round: 2 same, 0 within tolerance, 0 differ, 1 errors",
-              "OS-OPT / CH 2.00× over 1 query"):
-        assert s in page, s
-    # nothing that names a host, instance, address, endpoint or account
-    for bad in ("i-0abc1234def567890", "i-0fed9876cba543210", "10.1.2.3", "ip-10-1-2-3", "198.51.100.7",
-                "123456789012", "vpc-obench", "arn:aws"):
-        assert bad not in page, bad
-    # query texts are escaped, not markup
-    assert "<script>alert(1)" not in page and "&lt;/pre&gt;&lt;script&gt;alert(1)" in page
-    assert SCRIPT.findall(page) == [""]
-    # no full-report ids were given, so the page makes no deep links into it
-    assert "index.html#" not in page
 
 
 # ------------------------------------------------------------------ records -> summary, flag, both views, MC
@@ -656,11 +658,8 @@ def test_merge_failures_and_the_floor_render_together_in_both_views(tmp_path, mo
     OS-OPT figures of round 1 carry the merge marker (kind 3 reads the merged index), and the JSON has both."""
     import re
 
-    import test_report_viz
-    from test_d179_merges_reported import _with_merges
-    from test_report_concise import _build
     _with_merges(monkeypatch)
-    prev = test_report_viz.unit
+    prev = make_unit
 
     def unit(run, name, res, status="done", typ="serial"):
         prev(run, name, res, status, typ)
@@ -677,7 +676,7 @@ def test_merge_failures_and_the_floor_render_together_in_both_views(tmp_path, mo
                                 "pull_unique_minus_engine_p50_ms": 21.0 - k["engine"]["p50"],
                                 "pull_same_minus_engine_p50_ms": 20.0 - k["engine"]["p50"]}, "unscored": True},
                 status, "floor")
-    monkeypatch.setattr(test_report_viz, "unit", unit)
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
     out = _build(tmp_path)
     full, page = (out / "index.html").read_text(), (out / "concise.html").read_text()
     doc = json.loads((out / "campaign-report.json").read_text())
@@ -689,6 +688,66 @@ def test_merge_failures_and_the_floor_render_together_in_both_views(tmp_path, mo
     assert "2 - 1: entering the query engine" in blk and "+8.00 ms" in blk and "10 of 10 answers passed" in blk
     assert "[merges failed" in blk and 'id="merge-failures"' in full
     assert 'id="merge-failures"' in page and "unscored; p50 cost of entering the query engine" in page
+
+
+PER = {"obench-logs-r1": [21, 22, 28, 22, 24, 21], "obench-spans-r1": [21, 15, 22, 20, 16, 20]}
+FAILED = {"obench-logs-r1": (3, 10811, 138), "obench-spans-r1": (2, 10602, 114)}
+
+
+class _Stats:
+    def __init__(self, failed=None, per=None):
+        self.failed, self.per, self.paths = failed or {}, per if per is not None else PER, []
+
+    def json(self, method, path, body=None, **k):
+        self.paths.append(path)
+        idx = path.split("/")[1]
+        n, tot, seg = self.failed.get(idx, (0, 10, 6))
+        shards = {str(i): [{"routing": {"primary": True}, "segments": {"count": c}},
+                           {"routing": {"primary": False}, "segments": {"count": c + 1}}]
+                  for i, c in enumerate(self.per.get(idx) or [])}
+        doc = {"_shards": {"total": 12, "successful": 12, "failed": 0},
+               "indices": {idx: {"primaries": {"merges": {"total": tot, "total_time_in_millis": 5,
+                                                          "unreferenced_file_cleanups_performed": n},
+                                               "segments": {"count": seg}}, **({"shards": shards} if shards else {})}}}
+        return 200, doc
+
+
+def check_doc():
+    return merge_check({}, sorted(FAILED), http=_Stats(FAILED))
+
+
+def _man(ad, wall_s):
+    m = json.loads((ad / "manifest.json").read_text()) if (ad / "manifest.json").exists() else {}
+    m["wall_start_ns"] = int(wall_s * 1e9)
+    write_json(str(ad / "manifest.json"), m)
+
+
+def _with_merges(monkeypatch, failed=True, all_done=True):
+    """The synthetic campaign of test_report_concise, every unit done (all_done) or as it is built; each OS-OPT load
+    has its merge readings, round 1's with failed merges when `failed`."""
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        orig(run, name, res, "done" if all_done else status, typ)
+        if failed and name.startswith("r1-") and name.endswith("-os"):     # start times: load, first query, others
+            _man(run / name / "a1", {"TC-ING-01": 1000.0, "TC-SER-01": 10000.0}.get(name[3:-3], 20000.0))
+        if name.endswith("-TC-ING-01-os"):
+            ad = run / name / "a1"
+            if failed and name.startswith("r1-"):
+                write_json(str(ad / "merge-check.json"), check_doc())
+                ingest.final_merges({}, "os", str(ad), ["logs", "spans"], check=lambda env, ix: check_doc())
+                write_json(str(ad / "settle.json"), {"targets": {
+                    "logs": {"settled": True, "time_to_settled_s": 2213.968},
+                    "spans": {"settled": True, "time_to_settled_s": 1797.101}}})
+                r = json.loads((ad / "result.json").read_text())
+                r["identity"] = {"logs": True, "spans": True}
+                r["targets"] = {"logs": {"last_ack_wall": 7000.0}, "spans": {"last_ack_wall": 7400.0}}
+                (ad / "result.json").write_text(json.dumps(r))
+            else:
+                write_json(str(ad / "merge-check.json"), merge_check({}, sorted(FAILED), http=_Stats()))
+                ingest.final_merges({}, "os", str(ad), ["logs", "spans"],
+                                    check=lambda env, ix: merge_check({}, ix, http=_Stats()))
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
 
 
 OPEN_LOOP = ("sweep", "hold", "peak", "dashboard")
@@ -1022,14 +1081,12 @@ def test_mission_control_keeps_the_ch_version_and_the_domain_arn_on_the_concise_
     concise page keeps "ClickHouse 26.10.5.57" and the full domain ARN, account included; the published JSON keeps
     them in the identity block, so the Compare view (and compare.py) shows both."""
     from pathlib import Path
-    import test_report_concise
-    import test_report_viz
     from obench.mc import publish as P
     acct, ep = "123456789012", "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com"
     arn = "arn:aws:es:eu-west-1:%s:domain/bench-dom" % acct
-    orig = test_report_viz.main_run
+    orig = main_run
 
-    def main_run(tmp, rid, rnd, k):
+    def external_run(tmp, rid, rnd, k):
         out = orig(tmp, rid, rnd, k)
         run = out[0]
         env = json.loads((run / "env.redacted.json").read_text())
@@ -1044,9 +1101,8 @@ def test_mission_control_keeps_the_ch_version_and_the_domain_arn_on_the_concise_
         d.mkdir(parents=True, exist_ok=True)
         (d / "health-before.json").write_text(json.dumps({"cluster_name": acct + ":bench-dom"}))
         return out
-    monkeypatch.setattr(test_report_viz, "main_run", main_run)
-    monkeypatch.setattr(test_report_concise, "main_run", main_run)
-    out = test_report_concise._build(tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "main_run", external_run)
+    out = _build(tmp_path)
     pub = P.Publisher.__new__(P.Publisher)
     pub.out, pub._hash, pub.bucket, pub.key = tmp_path / "pub", {}, None, None
     href = pub.publish_concise({"campaign": "c1"}, {"dir": "c1", "path": Path(out)})
