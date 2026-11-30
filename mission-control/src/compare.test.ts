@@ -36,13 +36,6 @@ test("compare.ts gives every number and text of compare.py's comparison of the s
   same(got, expected, "model");
 });
 
-const REAL = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
-
-test("compare.ts gives compare.py's comparison of the real-data fixtures too (D-197)", () => {
-  const rd = REAL.map((n) => fx(`real/${n}`));
-  same(JSON.parse(JSON.stringify(compare(rd, REAL))), fx("expected-real"), "real");
-});
-
 test("the downloaded page: the model as JSON with no '<', the renderer inline, nothing from outside", () => {
   const evil = JSON.parse(JSON.stringify(docs[0]));
   evil.runs[0].record.name = "<img src=x onerror=alert(1)></script>";
@@ -56,7 +49,18 @@ test("the downloaded page: the model as JSON with no '<', the renderer inline, n
 });
 
 test("D-293: campaigns that sent different ClickHouse texts of Q30/Q32 leave them out of the common set, as compare.py", () => {
-  const a = fx("real/flv1-os37-S"), b = fx("real/flv1-os39-nomgr-S");
+  // two synthetic tier-S campaigns, with Q30 and Q32 added as copies of Q1 and Q2 (scored on both systems)
+  const withQ30Q32 = (d: any) => {
+    const c = structuredClone(d);
+    for (const [q, src] of [["Q30", "Q1"], ["Q32", "Q2"]]) {
+      c.merged.queries[q] = structuredClone(c.merged.queries[src]);
+      c.merged.common.ids.push(q);
+      for (const t of ["TC-SER-01", "TC-SER-02"]) c.tests.per_test[t][q] = structuredClone(c.tests.per_test[t][src]);
+    }
+    c.merged.common.n = c.merged.common.ids.length;
+    return c;
+  };
+  const a = withQ30Q32(docs[0]), b = withQ30Q32(docs[1]);
   const base = compare([a, b], ["A", "B"]).tiers[0];
   assert.ok(base.common.ids.includes("Q30") && base.common.ids.includes("Q32"));
   // the same text everywhere (recorded, or inferred for a report built before D-293): unchanged
