@@ -8,7 +8,7 @@ package and the controller's own `obench` is the engine's code tree, which can b
 imports from `obench_mc_lib` are copied here as that package, with every module they import relatively (found in
 their source at module level), so the publisher runs the code of its own commit. An import inside a function of a
 packaged module is not followed: the publisher calls none of those functions (obench.mergefail.read_json reads a run
-folder), and harness/tests/test_d191_publisher.py runs the installed publisher over results that reach every call it makes.
+folder), and harness/tests/test_mc_publish.py runs the installed publisher over results that reach every call it makes.
 
   python3 tools/mc_publisher_lib.py OUT.tgz     write the package (obench_mc_lib/...) and print its modules
 

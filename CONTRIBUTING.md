@@ -82,7 +82,7 @@ Never edit them by hand. Regenerate them and commit them with the change that ca
 | `harness/tests/fixtures/report-ref/` | `OBENCH_WRITE_REPORT_REF=1 python -m pytest -q -p no:cacheprovider tests/test_report_reference.py` in `harness/` | the report builder, or a document text the reports show |
 
 After you rewrite the report references, decompress the old and new files and confirm that only the intended text
-differs. `harness/tests/test_d179_merges_reported.py` pins their hashes; update those for the same reason only.
+differs.
 
 ### Machine-read documents
 
