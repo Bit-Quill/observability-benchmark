@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Headline plan: T0 documented baseline, tier M, 3 rounds (docs/test-plan.md sections 7, 10, 13).
+# Headline plan: T0 baseline, tier M, 3 rounds (docs/test-plan.md sections 7, 10, 13).
 # Every test case of test-plan section 7 is listed with the parameters of that section. The harness has no built-in
 # test list: this file decides what runs, in which round, on which system and with which parameters.
 # Query sets marked "provisional" are the harness defaults until plan v1.0 fixes them.

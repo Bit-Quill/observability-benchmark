@@ -10,7 +10,7 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | W1 | Generated OpenTelemetry logs and spans, queries `Q0`-`Q44`. | [workloads](workloads.md) |
 | W2 | One table of generated container log lines, queries `W01`-`W19`. | [workloads](workloads.md) section 6 |
 | Tier (XS, S, M, L) | A dataset size over the same 7 days. W1 (logs and spans each): XS 10 M, S 100 M, M 1 B (20 M, 200 M and 2 B rows in total); L (optional) 10 B logs, 5 B spans. W2: XS 1 M, S 100 M, M 1 B rows. | [test plan 4](test-plan.md#4-datasets-and-volumes) |
-| T0, T1 | T0: each system's documented configuration (the headline). T1: equal-effort tuning by a fixed rule. | [test plan 6](test-plan.md#6-tuning-tiers) |
+| T0, T1 | T0: the headline configuration: ClickStack's published tables at ClickHouse's server defaults, and the published OS-OPT index layouts at the service defaults except the cluster settings the report lists. T1: equal-effort tuning by a fixed rule. | [test plan 6](test-plan.md#6-tuning-tiers) |
 | P0-P3 | Test priorities: P0 serial latency, P1 storage, P2 ingest and throughput, P3 scenarios. | [test strategy 7](test-strategy.md#7-priorities) |
 | P1-P6 (phase) | Execution phases; P4 is the fresh-deploy reproduction of one round. | [execution plan](execution-plan.md) |
 | TC-xxx | A test id; `COMPAT` and `SAT-PROBE` are test ids too. | [test plan 7](test-plan.md#7-test-cases), [test purposes](test-purpose.md) |
@@ -44,6 +44,6 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | Loader setting | Bulks or inserts in flight per system, from a loader sweep, frozen in the spec. | [test plan 7](test-plan.md#7-test-cases) (TC-ING-01) |
 | Pre-built bodies | OS-OPT `_bulk` bodies built once from the tier M files. | [operations](operations.md) section 7 |
 | Layout | How OS-OPT indexes logs (`single`, `daily`, `ch-exact`, `ch-exact-np`) or spans (`current`, `improved`, `improved-np`). | [test plan 3.2](test-plan.md#32-topology) |
-| `ch-exact-np` | The published logs layout: ClickStack's `otel_logs` index set, sorted by time, then service, no pipeline. | [test plan 3.2](test-plan.md#32-topology) |
-| `improved-np` | The published spans layout: ClickStack's `otel_traces` index set, sorted by service, span name, time, no pipeline. | [test plan 3.2](test-plan.md#32-topology) |
+| `ch-exact-np` | The published logs layout: modelled on ClickStack's `otel_logs` index set (the differences are in test plan 3.2), sorted by time, then service, no pipeline. | [test plan 3.2](test-plan.md#32-topology) |
+| `improved-np` | The published spans layout: modelled on ClickStack's `otel_traces` index set (the differences are in test plan 3.2), sorted by service, span name, time, no pipeline. | [test plan 3.2](test-plan.md#32-topology) |
 | Mission Control | The dashboard of campaigns, runs and reports. | [architecture](architecture.md) |
