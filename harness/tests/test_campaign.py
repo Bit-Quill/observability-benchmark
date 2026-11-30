@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Campaign engine, loader sweep rule, multi-client load summary and --round-index selection (no AWS)."""
+"""The campaign engine on a fake AWS and fake SSH: the life cycle of jobs (add, deploy, prepare, run, halt, resume,
+rerun, post-plan, archive, teardown), new and kept stacks, capacity, memory kills, gates between rounds, and the
+operator commands."""
 import json
 import os
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -9,13 +12,20 @@ from pathlib import Path
 import pytest
 import yaml
 
-from obench.campaign import engine as eng_mod
-from obench.campaign.spec import load_spec
-from obench.loaders import multi
-from obench import sweep
+from obench import catalog, cli, conductor
+from obench.backends import fake
+from obench.campaign import commands, engine as eng_mod, instance, quick, registry, rerun as rr
+from obench.campaign.cli import main as campaign_main
+from obench.qualify import hooks
+from obench.select import Selection
+
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
 SPEC_LIVE = FIXTURES / "campaigns" / "headline-v1.yaml"   # the engine tests' spec: every job kind
 
 
@@ -38,108 +48,6 @@ def _full_scope_spec() -> Path:
 
 
 SPEC = _full_scope_spec()
-
-
-# ------------------------------------------------------------------ spec and selection
-def test_spec_loads_and_orders():
-    sp = load_spec(str(SPEC))
-    ids = [j.id for j in sp.jobs]
-    assert ids[:2] == ["rehearsal", "sweep"]
-    assert sp.job("t0-r2").round == 2 and sp.job("t0-r2").loader_from == ["sweep", "sweep-pb"]
-    assert sp.job("repro").needs == ["t0-r1", "t0-r2", "t0-r3"]
-
-
-def test_spec_cycle_rejected(tmp_path):
-    doc = {"schema": "obench-campaign/1", "name": "x", "jobs": [
-        {"id": "a", "kind": "round", "stack": "A", "needs": ["b"]},
-        {"id": "b", "kind": "round", "stack": "B", "needs": ["a"]}]}
-    p = tmp_path / "c.yaml"
-    p.write_text(yaml.safe_dump(doc))
-    with pytest.raises(ValueError, match="cycle"):
-        load_spec(str(p))
-
-
-def _keys(round_index):
-    from obench.cli import load_plan
-    from obench.select import Selection, build_steps
-    plan, _ = load_plan(str(ROOT / "plans" / "headline-T0.yaml"))
-    return [s.key for s in build_steps(plan, Selection(round_index=round_index))]
-
-
-def test_round_index_selection():
-    r1, r2, r3 = _keys(1), _keys(2), _keys(3)
-    for keys, r in ((r1, 1), (r2, 2), (r3, 3)):
-        assert all(k.startswith("r%d-" % r) for k in keys)
-        for t in ("TC-ENV-01", "TC-ENV-04", "COMPAT", "TC-CAL-01", "TC-ING-01", "TC-SER-01"):
-            assert "r%d-%s" % (r, t) in keys
-    assert "r1-TC-AA-01" in r1 and "r1-TC-SCL-01" in r1
-    assert not any(t in k for k in r2 for t in ("TC-AA-01", "TC-SCL-01", "TC-SOAK-01", "TC-LIM-01"))
-    assert "r3-TC-SOAK-01" in r3 and "r3-TC-LIM-01" in r3 and "r3-TC-CAP-01" in r3
-    assert "r1-TC-SOAK-01" not in r1
-
-
-# ------------------------------------------------------------------ multi-client load
-def test_interleave_deal_split():
-    jobs = multi.interleave({"logs": ["l1", "l2", "l3"], "spans": ["s1"], "qlogs": ["q1", "q2"]})
-    assert jobs[:3] == [("logs", "l1"), ("spans", "s1"), ("qlogs", "q1")]
-    assert len(jobs) == 6
-    a, b = multi.deal(jobs, 2)
-    assert len(a) == 3 and len(b) == 3 and set(a).isdisjoint(b)
-    assert multi.split_conc(25, 2) == [13, 12]
-
-
-def _w(p, recs):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
-
-
-def test_summarize_os_window(tmp_path):
-    t0 = 1000.0
-    recs = [{"t": t0 + i, "lat": 0.5, "index": "ix-logs" if i % 2 else "ix-spans", "docs": 100, "bytes": 10000,
-             "code": 200, "items_429": 0, "items_err": 0} for i in range(0, 100)]
-    recs.append({"t": t0 + 50.5, "lat": 1.0, "index": "ix-logs", "docs": 100, "bytes": 10000, "code": 429})
-    recs.append({"t": t0 + 51.5, "lat": 1.0, "index": "ix-logs", "docs": 100, "bytes": 10000, "code": 200,
-                 "items_429": 10, "items_err": 2})
-    _w(tmp_path / "client-cli-a" / "bulks-1.jsonl", recs)
-    _w(tmp_path / "client-cli-a" / "cpu.jsonl", [{"t": t0 + 20 + i, "cpu_pct": 40.0} for i in range(40)])
-    _w(tmp_path / "client-cli-b" / "cpu.jsonl", [{"t": t0 + 20 + i, "cpu_pct": 60.0} for i in range(40)])
-    s = multi.summarize(str(tmp_path), "os", t0 + 20, t0 + 60)
-    assert s["window_s"] == 40
-    # 40 good bulks of 100 docs + one of 88 accepted docs over 40 s
-    assert abs(s["rows_per_s"] - (40 * 100 + 88) / 40) < 1e-6
-    assert s["throttled_429"] == 11 and s["errors"] == 2
-    assert s["client_cpu_max_avg_pct"] == 60.0
-    assert set(s["per_target"]) == {"ix-logs", "ix-spans"}
-
-
-def test_summarize_ch_spreads_insert_rows(tmp_path):
-    _w(tmp_path / "client-cli-b" / "inserts.jsonl", [
-        {"t0": 0.0, "t": 100.0, "lat": 100.0, "target": "logs", "rows": 1000, "bytes": 1000, "status": 200},
-        {"t0": 50.0, "t": 60.0, "lat": 10.0, "target": "spans", "rows": 10, "bytes": 10, "status": 500,
-         "error": "x"}])
-    s = multi.summarize(str(tmp_path), "ch", 25.0, 75.0)
-    assert abs(s["rows_per_s"] - 10.0) < 1e-9      # half the insert's rows inside the window, 50 s
-    assert s["errors"] == 1
-
-
-# ------------------------------------------------------------------ sweep rule
-def _step(conc, rows, ok=True, mb=10, cpu=30.0):
-    return {"step": "os-c%d-b%g" % (conc, mb), "conc": conc, "bulk_mb": mb, "rule_ok": ok,
-            "summary": {"rows_per_s": rows, "client_cpu_max_avg_pct": cpu}}
-
-
-def test_sweep_best_and_extension():
-    st = [_step(24, 70e3), _step(48, 120e3), _step(72, 150e3), _step(96, 170e3)]
-    assert sweep.best_of(st)["conc"] == 96
-    assert sweep.next_point(st, 24, 2) == 144          # best at the top edge: extend by max(grid step, best/2)
-    st.append(_step(144, 160e3))
-    assert sweep.best_of(st)["conc"] == 96 and sweep.next_point(st, 24, 2) is None
-    st2 = [_step(24, 100e3), _step(48, 90e3), _step(72, 80e3)]
-    assert sweep.next_point(st2, 24, 2) == 12           # best at the bottom edge: halve
-    st3 = [_step(24, 100e3, ok=False), _step(48, 200e3, ok=False)]
-    assert sweep.best_of(st3) is None and sweep.next_point(st3, 24, 2) == 12
-    st4 = [_step(24, 70e3), _step(48, 300e3, ok=False)]   # 48 fails the rule (errors or CPU): no extension
-    assert sweep.best_of(st4)["conc"] == 24
 
 
 # ------------------------------------------------------------------ engine with fakes
@@ -248,69 +156,6 @@ def eng(tmp_path):
     return e
 
 
-def test_placement_queues_without_capacity_and_reserves(eng):
-    j = eng.spec.job("t0-r1")
-    eng.cap = {"a": 120, "b": 0}
-    eng.step(j)
-    assert eng.state["jobs"]["t0-r1"]["phase"] == "deploying"
-    js = eng.state["jobs"]["t0-r1"]
-    assert js["account"] == "a"
-    assert eng.reserved("a") == 112          # counted until its instances are visible to describe-instances
-    j2 = eng.spec.job("t0-r2")
-    eng.cap = {"a": 0, "b": 0}
-    eng.step(j2)
-    assert eng.state["jobs"]["t0-r2"]["phase"] == "queued" and "queued_since" in eng.state["jobs"]["t0-r2"]
-
-
-def test_round_job_waits_for_frozen_setting_then_runs(eng):
-    j = eng.spec.job("t0-r2")
-    eng.cap = {"a": 0, "b": 200}
-    eng.remote = {"prep.done": "PREP=ok code abc"}
-    for _ in range(4):
-        eng.step(j)
-    js = eng.state["jobs"]["t0-r2"]
-    assert js["account"] == "b" and js["phase"] == "ready"
-    eng.step(j)
-    assert js["phase"] == "ready" and "waiting for the loader setting" in js.get("note", "")
-    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
-    eng.step(j)
-    assert js["phase"] == "ready"                     # sweep-pb not frozen yet
-    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 96, "bulk_mb": 10, "prebuilt": True}}
-    eng.step(j)
-    assert js["phase"] == "running"
-    upd = [c for c in eng.ssh_log if "env-run.json" in c and "loader" in c]
-    assert upd and '"os_procs": 96' in upd[-1] and '"ch_procs": 24' in upd[-1] and "concurrent_targets" in upd[-1]
-    assert '"prebuilt": true' in upd[-1] and "datasets/v3/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
-    assert js["record"]["loader_setting"]["os"]["conc"] == 96 and js["record"]["round_index"] == 2
-    run_sh = (eng.home / "stacks" / "rd" / "run-t0-r2.sh").read_text()
-    assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh
-
-
-def test_run_signal_counts_by_exact_name_or_name_at_tag(eng):
-    """A run gate opens on `<name>` or `<name>@<tag>` (the same rule as the post-plan signal); a writer that tagged
-    its start signal (`rounds-go@gate`) left the rounds in `ready` before this rule."""
-    eng.bind["run_signals"] = {"t0-r2": "rounds-go"}
-    j = eng.spec.job("t0-r2")
-    eng.cap = {"a": 0, "b": 200}
-    eng.remote = {"prep.done": "PREP=ok code abc"}
-    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
-    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 96, "bulk_mb": 10, "prebuilt": True}}
-    for _ in range(5):
-        eng.step(j)
-    js = eng.state["jobs"]["t0-r2"]
-    assert js["phase"] == "ready" and "rounds-go" in js["note"]
-    for near in ("rounds-gox", "rounds-go-x@gate", "rounds-g@gate"):
-        eng.state["signals"][near] = eng_mod.iso()
-        eng.step(j)
-        assert js["phase"] == "ready", near
-    eng.state["signals"]["rounds-go@gate"] = eng_mod.iso()
-    eng.step(j)
-    assert js["phase"] == "running"
-    assert eng.signal_given("rounds-go") and not eng.signal_given("rounds")
-    eng.state["signals"] = {"rounds-go": eng_mod.iso()}
-    assert eng.signal_given("rounds-go")
-
-
 def _to_running(eng, jid):
     j = eng.spec.job(jid)
     eng.cap = {"a": 300, "b": 300}
@@ -321,183 +166,6 @@ def _to_running(eng, jid):
         eng.step(j)
     assert eng.state["jobs"][jid]["phase"] == "running"
     return j
-
-
-def test_one_auto_resume_then_halt(eng):
-    """A conductor that ended without a halt decision of its own (it crashed mid-step) is resumed once."""
-    j = _to_running(eng, "t0-r1")
-    crashed = json.dumps({"state": "measuring", "halted": None, "current": "r1-TC-SER-01", "steps": []})
-    eng.remote = {"cat ~/runs/": "EXIT=1\n---\n%s\n---\n" % crashed}
-    eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
-    assert js["phase"] == "running" and js["resumes"] == 1
-    assert any("RESUME=--resume" in c for c in eng.ssh_log)
-    eng.step(j)
-    assert js["phase"] == "halted" and js["history"][-1]["note"].startswith("second halt")
-    assert any(e["kind"] == "halted" for e in eng.state["events"])
-
-
-def test_failed_units_halt_is_not_resumed(eng):
-    """The halt rule "N failed units" fires again after the next step of a resume (failed units are not rerun):
-    the job halts at once, names the failed units and the rerun signal, and nothing is launched."""
-    j = _to_running(eng, "t0-r1")
-    st = json.dumps({"state": "halted", "halted": {"reason": "2 failed units", "step": "r1-TC-DSH-01"},
-                     "failed_units": 2, "steps": [
-                         {"key": "r1-TC-CAL-01", "round": 1, "status": "invalid", "units": ["r1-TC-CAL-01-ch"],
-                          "units_result": [{"unit": "r1-TC-CAL-01-ch", "status": "failed"}]},
-                         {"key": "r1-TC-DSH-01", "round": 1, "status": "invalid", "units": ["r1-TC-DSH-01-ch"],
-                          "units_result": [{"unit": "r1-TC-DSH-01-ch", "status": "invalid",
-                                            "gates_failed": ["G-08"]}]}]})
-    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
-    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
-    eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
-    assert js["phase"] == "halted" and js["resumes"] == 0
-    note = js["history"][-1]["note"]
-    assert "r1-TC-CAL-01-ch, r1-TC-DSH-01-ch" in note and "rerun-t0-r1@" in note
-    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0
-    assert not any(e["kind"] == "auto_resume" for e in eng.state["events"])
-    # an explicit binding keeps the old behaviour (one automatic resume)
-    j2 = _to_running(eng, "t0-r2")
-    eng.bind["resume_failed_units_halt"] = True
-    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
-    eng.step(j2)
-    assert eng.state["jobs"]["t0-r2"]["phase"] == "running" and eng.state["jobs"]["t0-r2"]["resumes"] == 1
-
-
-def test_engine_keeps_running_while_a_job_is_halted(eng):
-    """A halted job waits for an operator (restart or rerun signal, dashboard command), so the engine does not exit
-    while one is halted; it exits once every job is done, failed to deploy or was rejected, and the merged report
-    of that job set has been built (D-113)."""
-    from obench.campaign import campreport
-
-    def built():
-        eng.state["campaign_report"] = {"state": "ready", "built_from": campreport.built_from(eng)}
-    for j in eng.spec.jobs:
-        eng.state["jobs"][j.id]["phase"] = "done"
-    assert not eng.finished()                      # the merged report is due
-    built()
-    assert eng.finished()
-    eng.state["jobs"]["t0-r1"]["phase"] = "halted"
-    assert not eng.finished()
-    eng.state["jobs"]["t0-r1"]["phase"] = "rejected"
-    eng.state["jobs"]["t0-r2"]["phase"] = "failed_deploy"
-    built()
-    assert eng.finished()
-    eng.state["campaign_report"]["state"] = "building"
-    assert not eng.finished()
-
-
-def test_round_units_status_from_the_conductor_state():
-    """The engine publishes a round's finished units at each poll (from state.json), so the dashboard does not
-    wait for the archived events. The running step is left to the engine's `current`; a rerun unit ends at its
-    rerun time."""
-    st = {"steps": [
-        {"key": "r1-TC-ENV-02", "status": "done", "started": "2026-01-01T04:50:43Z", "ended": "2026-01-01T04:52:22Z",
-         "units": ["r1-TC-ENV-02-ch"], "units_result": [{"unit": "r1-TC-ENV-02-ch", "status": "done",
-                                                          "gates_failed": []}]},
-        {"key": "r1-TC-CAL-01", "status": "done", "started": "2026-01-01T05:26:52Z", "ended": "2026-01-01T05:27:15Z",
-         "units": ["r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"],
-         "units_result": [{"unit": "r1-TC-CAL-01-os", "status": "done"}, {"unit": "r1-TC-CAL-01-ch", "status": "done"}],
-         "reruns": [{"unit": "r1-TC-CAL-01-ch", "status": "done", "at": "2026-01-01T07:00:00Z"}]},
-        {"key": "r1-COMPAT", "status": "running", "started": "2026-01-01T05:30:00Z",
-         "units": ["r1-COMPAT-os", "r1-COMPAT-ch"]},
-        {"key": "r1-TC-WIN-01", "status": "pending", "units": ["r1-TC-WIN-01-os"]}]}
-    rows = {r["unit"]: r for r in eng_mod.round_units_status(st, "cr1")}
-    assert set(rows) == {"r1-TC-ENV-02-ch", "r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"}
-    assert rows["r1-TC-ENV-02-ch"] == {"unit": "r1-TC-ENV-02-ch", "conductor_run": "cr1", "status": "done",
-                                       "started_at": "2026-01-01T04:50:43Z", "ended_at": "2026-01-01T04:52:22Z",
-                                       "gates_failed": [], "error": None, "step": "r1-TC-ENV-02"}
-    assert rows["r1-TC-CAL-01-ch"]["ended_at"] == "2026-01-01T07:00:00Z" and rows["r1-TC-CAL-01-ch"]["started_at"] is None
-
-
-def test_gate_halt_is_not_resumed(eng):
-    j = _to_running(eng, "t0-r1")
-    st = json.dumps({"state": "qual_failed", "halted": {"reason": "TC-ENV-04 did not pass"}, "steps": []})
-    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
-    eng.step(j)
-    assert eng.state["jobs"]["t0-r1"]["phase"] == "halted" and eng.state["jobs"]["t0-r1"]["resumes"] == 0
-
-
-def test_finished_run_archives_and_tears_down(eng):
-    j = _to_running(eng, "t0-r1")
-    st = json.dumps({"state": "archived", "steps": []})
-    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
-    eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
-    # D-71: the round's plan ended, so the post-plan runs next on the same stack and load
-    assert js["phase"] == "running" and js["post"]["run"] == js["main_conductor_run"] + "-tp"
-    sh = (eng.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
-    assert "--plan ../plans/throughput.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] in sh
-    assert js["conductor_run"] == js["post"]["run"]
-    for _ in range(3):
-        eng.step(j)
-    assert js["post"].get("ended") and any(e["kind"] == "post_plan_finished" for e in eng.state["events"])
-    assert js["phase"] == "done"
-    assert "rc" in eng.state["stacks"] and eng.state["stacks"]["rc"].get("down")
-
-
-def test_g01_mismatch_rejects_stack(eng):
-    eng.sso = "OpenSearch_3_7_R20261201"
-    j = eng.spec.job("sweep")
-    eng.step(j)        # existing stack -> checking
-    eng.step(j)
-    assert eng.state["jobs"]["sweep"]["phase"] == "rejected"
-    assert any(e["kind"] == "g01_mismatch" for e in eng.state["events"])
-
-
-def test_update_in_window_halts_scoring(eng):
-    j = _to_running(eng, "t0-r1")
-    eng.update = {"UpdateAvailable": True, "NewVersion": "X", "AutomatedUpdateDate": eng_mod.iso(time.time() + 3600)}
-    eng.remote = {"cat ~/runs/": "\n---\n{}\n---\nALIVE"}
-    eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
-    assert js["phase"] == "halted" and any("STOP" in c for c in eng.ssh_log)
-
-
-def test_sweep_freezes_setting(eng):
-    j = eng.spec.job("sweep")
-    eng.remote = {"prep.done": "PREP=ok code abc"}
-    for _ in range(4):
-        eng.step(j)
-    assert eng.state["jobs"]["sweep"]["phase"] == "running"
-    res = lambda s, c, mb: json.dumps({"system": s, "best": "x", "setting": {"conc": c, "bulk_mb": mb, "step": "x"},
-                                       "rule": {}, "steps": []})
-    eng.remote = {"sweep.done": "EXIT=0", "sweep-os.json": res("os", 120, 10), "sweep-ch.json": res("ch", 24, 10)}
-    eng.step(j)
-    assert eng.state["frozen"]["sweep"]["os"]["conc"] == 120
-    assert any(e["kind"] == "setting_frozen" for e in eng.state["events"])
-    eng.step(j)                                   # archive done; the stack is kept for sweep-pb
-    assert eng.state["jobs"]["sweep"]["phase"] == "done" and not eng.state["stacks"].get("rb", {}).get("down")
-    pbj = eng.spec.job("sweep-pb")
-    eng.remote = {"prep.done": "PREP=ok code abc"}
-    for _ in range(4):
-        eng.step(pbj)
-    assert eng.state["jobs"]["sweep-pb"]["phase"] == "running"
-    sh = (eng.home / "stacks" / "rb" / "run-sweep-pb.sh").read_text()
-    assert "--system os" in sh and "--prebuilt" in sh and "--system ch" not in sh and "--grid 96,144,192" in sh
-    pres = json.dumps({"system": "os", "best": "y", "setting": {"conc": 192, "bulk_mb": 10, "step": "y",
-                                                                "prebuilt": True}, "rule": {}, "steps": []})
-    eng.remote = {"sweep.done": "EXIT=0", "sweep-os-pb.json": pres}
-    eng.step(pbj)
-    assert eng.state["frozen"]["sweep-pb"]["os"]["prebuilt"] is True
-    fr = eng.frozen_for(eng.spec.job("t0-r1"))
-    assert fr["os"]["conc"] == 192 and fr["ch"]["conc"] == 24 and fr["sources"] == ["sweep", "sweep-pb"]
-
-
-def test_adopt_stops_at_round_boundary_and_tune_starts(eng):
-    j = eng.spec.job("rehearsal")
-    exp = {"state": "halted", "halted": {"reason": "STOP file", "before": "r1-TC-STO-01"}, "steps": []}
-    eng.remote = {"state.json": json.dumps(exp)}
-    eng.step(j)
-    assert eng.state["jobs"]["rehearsal"]["phase"] == "running"
-    end = {"state": "halted", "halted": {"reason": "STOP file", "before": "r2-TC-ENV-01"}, "steps": []}
-    eng.remote = {"state.json": json.dumps(end)}
-    eng.step(j)
-    assert eng.state["jobs"]["rehearsal"]["phase"] == "done"
-    t = eng.spec.job("tune")
-    eng.step(t)                                   # no operator signal: the tune job prepares the stack by itself
-    assert eng.state["jobs"]["tune"]["phase"] == "preparing"
 
 
 def test_capacity_failure_requeues_without_spending_the_retry(eng):
@@ -516,38 +184,6 @@ def test_capacity_failure_requeues_without_spending_the_retry(eng):
     eng.cap = {"a": 200, "b": 0}
     eng.step(j)
     assert js["phase"] == "deploying" and js["account"] == "a"
-
-
-def test_report_merge_and_campaign_page(tmp_path):
-    from obench import cli
-    from obench.report.campaign import merge
-    runs = [{"categories": {"sre": {"geomean": 0.5}, "lvl2": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
-             "per_query": {"Q7": {"ratio": 0.5}}, "ingest": {"os": {"rows_per_s": 100.0}, "ch": {"rows_per_s": 400.0}}},
-            {"categories": {"sre": {"geomean": 0.8}, "lvl2": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
-             "per_query": {"Q7": {"ratio": 0.8}, "Q11": {"ratio": 1.0}},
-             "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
-    mg = merge(runs)
-    # D-114: categories over the common query set (Q7), from the catalog, in report order (levels, then use cases)
-    from obench.report import categories as CATS
-    assert list(mg["categories"]) == CATS.ordered(CATS.of("Q7")) and mg["common"]["ids"] == ["Q7"]
-    for v in mg["categories"].values():
-        assert abs(v["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9 and abs(v["spread"] - 1.6) < 1e-9
-    assert mg["categories"]["lvl2"]["per_stack_own"] == [2.0, 2.0]     # each round's own-set figure, not merged
-    assert mg["queries"]["Q11"]["n"] == 1 and mg["queries"]["Q11"]["spread"] is None
-    assert abs(mg["ingest"]["ratio_os_over_ch"] - 110.0 / 390.0) < 1e-9
-    # end to end on two fake one-round runs and a fake rehearsal
-    plan = str(ROOT / "plans" / "smoke-S.yaml")
-    rr = str(tmp_path / "runs")
-    for rid in ("s1", "s2", "reh"):
-        assert cli.main(["run", "--plan", plan, "--env", "fake", "--runs", rr, "--run-id", rid,
-                         "--only", "TC-ING-01,TC-SER-01", "--query", "Q7,Q26,Q19"]) == 0
-    out = tmp_path / "camp"
-    assert cli.main(["report", "--campaign", rr + "/s1", rr + "/s2", "--rehearsal", rr + "/reh", "--out",
-                     str(out), "--post", rr + "/s2"]) == 0
-    page = (out / "index.html").read_text()
-    assert "Rehearsal (not scored)" in page and "Latency across rounds" in page and "Method notes" in page and "D-80" in page
-    d = json.loads((out / "campaign-report.json").read_text())
-    assert len(d["runs"]) == 2 and d["rehearsal"]["run_id"] == "reh"
 
 
 def test_teardown_unverified_then_verified(eng):
@@ -580,62 +216,6 @@ def test_teardown_unverified_then_verified(eng):
     eng.step(j)                                  # new re-verify, rc 0
     eng.step(j)
     assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
-
-
-def test_capacity_unknown_places_nothing(eng):
-    from obench.env import AwsUnknown
-    j = eng.spec.job("t0-r1")
-
-    def boom(acct_key):
-        raise AwsUnknown("aws ec2 describe-instances: ExpiredToken")
-    eng.capacity = boom
-    with pytest.raises(AwsUnknown):
-        eng.step(j)
-    assert eng.state["jobs"]["t0-r1"]["phase"] == "pending"
-
-
-def test_state_survives_restart(eng):
-    j = eng.spec.job("t0-r1")
-    eng.step(j)
-    eng.save()
-    e2 = FakeEngine(str(SPEC), eng._bp, log=lambda m: None)
-    assert e2.state["jobs"]["t0-r1"]["phase"] == eng.state["jobs"]["t0-r1"]["phase"]
-    from obench.campaign.status import build
-    out = build(e2)
-    assert {x["id"] for x in out["jobs"]} >= {"rehearsal", "sweep", "t0-r1", "t0-r2", "t0-r3", "repro"}
-    assert (e2.home / "www" / "index.html").exists()
-
-
-def test_d79_post_plan_waits_for_its_signal_installs_code_then_reruns(tmp_path):
-    """The live spec (D-79, D-80): after the M-core plan, t0-r1 waits for d80-go-t0-r1, installs the engine code on
-    both clients (code only), then runs plans/m-core-q-d80.yaml on the same load; its stack stays afterwards."""
-    e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
-    j = _to_running(e, "t0-r1")
-    js = e.state["jobs"]["t0-r1"]
-    st = json.dumps({"state": "archived", "steps": []})
-    pg = json.dumps({"written_at": "2026-11-09T00:00:00Z", "unit": "r1-TC-CON-04-os", "counters": {
-        "step": "5%", "offered_rps": 10.5, "step_ok": 120, "step_errors": 0, "p99_ms_60s": 1500.0}})
-    e.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n---\n%s\n" % (st, pg)}
-    e.step(j)
-    assert js["phase"] == "running" and not js.get("post") and "d80-go-t0-r1" in js["note"]
-    assert js["progress"]["counters"]["step"] == "5%"
-    e.step(j)
-    assert not js.get("post")                                   # still waiting: no signal
-    e.state["signals"]["d80-go-t0-r1@x"] = eng_mod.iso()
-    e.step(j)
-    assert js["post_code"]["hash"] and not js.get("post")       # code install started
-    sh = (e.home / "stacks" / js["run"] / "code.sh").read_text()
-    assert "treehash.py" in sh and "CODE=ok" in sh and "prepare" not in sh
-    e.remote = {"code-": "CODE=ok code x", "cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
-    e.step(j)
-    assert js["post"]["plan"] == "plans/m-core-q-d80.yaml" and js["code_hash"] == js["post_code"]["hash"]
-    run_sh = (e.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
-    assert "--plan ../plans/m-core-q-d80.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] \
-        in run_sh
-    for _ in range(3):
-        e.step(j)
-    assert js["phase"] == "done" and "stack kept" in str(e.state["events"][-1]["text"])
-    assert not (e.state["stacks"].get(js["run"]) or {}).get("down")
 
 
 def eng_fixture_bindings(tmp_path):
@@ -690,64 +270,650 @@ def test_d80_repost_stops_the_running_post_plan_after_its_unit_then_runs_the_new
     assert "--plan ../plans/m-core-q-d80.yaml --round-index 1 --reuse-load --results-from %s " % main in sh
 
 
-def test_d80_repost_of_a_halted_post_plan(tmp_path):
-    e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
-    j = _to_running(e, "t0-r1")
-    js = e.state["jobs"]["t0-r1"]
-    main = js["conductor_run"]
-    js.update(post={"plan": "plans/m-core-q-d79.yaml", "run": main + "-tp", "after": main, "started": "x"},
-              main_conductor_run=main, conductor_run=main + "-tp")
-    e.set_phase("t0-r1", "halted", "second halt: 2 failed units")
-    halted = json.dumps({"state": "halted", "halted": {"reason": "2 failed units"}, "steps": []})
-    e.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n---\n" % halted}
-    e.state["signals"]["repost-t0-r1@d80"] = eng_mod.iso()
+POOL2 = "campaigns/p1-os39-pool2.yaml"     # in the ctl fixture's code tree (from fixtures/campaigns/)
+
+
+PINS = {"ch_tag": "v26.10.5.57-stable", "os": "OpenSearch_3.9"}
+
+
+def eu_env(run):
+    """fake_env as the headline-v2-euw1 deploy writes it: eu-west-1, AZ ID euw1-az2, the spec's ClickHouse tag."""
+    e = fake_env(run)
+    e["az_id"] = "euw1-az2"
+    e["ch"]["tag"] = PINS["ch_tag"]
+    e["region"] = "eu-west-1"
+    return e
+
+
+class EuEngine(FakeEngine):
+    """FakeEngine in eu-west-1: describe calls answer euw1-az2 and the pinned engine version."""
+
+    def bg(self, name, cmd, cwd=None):
+        rec = super().bg(name, cmd, cwd)
+        if "obench.env deploy" in cmd:
+            run = name.split("-")[1]
+            self.stack_env_path(run).write_text(json.dumps(eu_env(run)))
+            self.deploys = getattr(self, "deploys", []) + [(run, cmd)]
+        return rec
+
+    def aws(self, acct_key):
+        base = super().aws(acct_key)
+
+        def call(*args, check=True, parse=True):
+            if args[:2] == ("ec2", "describe-instances"):
+                r = base(*args)
+                for i in r["Reservations"][0]["Instances"]:
+                    i["Placement"]["AvailabilityZone"] = "eu-west-1a"
+                return r
+            if args[:2] == ("ec2", "describe-availability-zones"):
+                return {"AvailabilityZones": [{"ZoneName": "eu-west-1a", "ZoneId": "euw1-az2"}]}
+            if args[:2] == ("opensearch", "describe-domain"):
+                return {"DomainStatus": {"ServiceSoftwareOptions": {"CurrentVersion": "OpenSearch_3_9_R1"},
+                                         "EngineVersion": PINS["os"],
+                                         "ClusterConfig": {"InstanceType": "or2.4xlarge.search"},
+                                         "VPCOptions": {"AvailabilityZones": ["eu-west-1a"]}}}
+            return base(*args)
+        call.must = call
+        call.exists = call
+        return call
+
+
+def _engine(home, cid, cls=EuEngine):
+    inst = home / "instances" / cid
+    env = dict(l.split("=", 1) for l in (inst / "instance.env").read_text().split())
+    e = cls(env["SPEC"], env["BINDINGS"], log=lambda m: None)
+    e.remote = {"prep.done": "PREP=ok code abc"}
+    return e
+
+
+class Sh:
+    """systemctl and sudo, faked. `enable --now` runs the instance engine's first poll (one step per job, then its
+    status and registry entry) as the unit's first poll does."""
+
+    def __init__(self, home, active=()):
+        self.home, self.active, self.calls = home, set(active), []
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        if argv[:3] == ["sudo", "install", "-m"] or argv[:4] == ["sudo", "install", "-D", "-m"]:
+            Path(argv[-1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(argv[-1]).write_bytes(Path(argv[-2]).read_bytes())
+        if argv[:3] == ["sudo", "rm", "-f"]:
+            Path(argv[3]).unlink(missing_ok=True)
+        if argv[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(argv, 0, "active\n" if argv[2] in self.active else "inactive\n", "")
+        if argv[:4] == ["sudo", "systemctl", "enable", "--now"]:
+            cid = argv[4][len("obench-campaign@"):-len(".service")]
+            e = _engine(self.home, cid)
+            for j in e.spec.jobs:
+                e.step(j)
+            e.save()
+            registry.upsert(e)
+            self.active.add(argv[4])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+@pytest.fixture
+def ctl(tmp_path, monkeypatch):
+    """A controller home shaped like p1eu1's (read on the controller): deployment p1eu1 in eu-west-1, account a with
+    a subnet for euw1-az2, kept stacks SA=p1eu1sa and MA=p1eu1ma with env.json and known_hosts, the Mission Control
+    hub, and its own campaign p1-os39 registered with both jobs done."""
+    home = tmp_path / "opt"
+    src = code_tree(tmp_path / "src", "p1-os39-pool2.yaml")
+    b = {"campaign_id": "p1eu1", "region": "eu-west-1", "home": str(home), "src": str(src),
+         "key_dir": str(home / "keys"), "mirror": "s3://d-data/runs/p1eu1/",
+         "status_s3": "s3://d-data/runs/p1eu1/status/", "ttl": "2027-01-20T00:00:00Z", "ssh_cidrs": ["198.51.100.9/32"],
+         "registry": str(home / "campaigns.json"), "mc_hub": True,
+         "controller": {"account": "a", "instance_type": "c7g.large"},
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "d-data", "data_bucket": "d-data",
+                            "subnet": "subnet-a", "reserve_vcpu": 4, "subnets": {"euw1-az2": "subnet-a"}}},
+         "stacks": {"MA": {"run_id": "p1eu1ma", "prefer": ["a"], "az_id": "euw1-az2"},
+                    "SA": {"run_id": "p1eu1sa", "prefer": ["a"], "az_id": "euw1-az2"}}}
+    home.mkdir()
+    (home / "bindings.yaml").write_text(yaml.safe_dump(b, sort_keys=False))
+    (home / "bindings.yaml").chmod(0o600)
+    for r in ("p1eu1sa", "p1eu1ma"):
+        d = home / "stacks" / r
+        d.mkdir(parents=True)
+        (d / "env.json").write_text(json.dumps(eu_env(r)))
+        (d / "known_hosts").write_text("198.51.100.1 ssh-ed25519 AAAA %s\n" % r)
+    (home / "state").mkdir()
+    own = {"campaign": "p1-os39", "jobs": {"p1-os39-s": {"run": "p1eu1sa", "phase": "done"},
+                                           "p1-os39-m": {"run": "p1eu1ma", "phase": "done"}},
+           "stacks": {"p1eu1sa": {"account": "a"}, "p1eu1ma": {"account": "a"}}}
+    (home / "state" / "campaign-state.json").write_text(json.dumps(own))
+    (home / "campaigns.json").write_text(json.dumps({"campaigns": [
+        {"id": "p1-os39", "home": str(home), "engine_unit": "obench-campaign.service",
+         "state_path": str(home / "state" / "campaign-state.json")}], "leases": []}))
+    monkeypatch.setattr(instance, "UNIT_FILE", str(tmp_path / "etc" / "obench-campaign@.service"))
+    monkeypatch.setattr(instance, "DROPIN_DIR", str(tmp_path / "etc" / "obench-campaign@%s.service.d"))
+    return home
+
+
+def _add(home, sh, spec=POOL2, stacks=(), new=("SB", "MB"), **k):
+    lines = []
+    rc = instance.add(str(home / "bindings.yaml"), spec, list(stacks), sh=sh, sleep=lambda s: None,
+                      out=lines.append, new_items=list(new), **k)
+    return rc, lines
+
+
+FOUR = """schema: obench-campaign/1
+name: p1-os39-four
+topology: headline-v2-euw1
+region: eu-west-1
+pins: {az_id: euw1-az2, os_engine_version: OpenSearch_3.9, ch_tag: v26.10.5.57-stable,
+       types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}}
+placements: {euw1-az2: [STACKS]}
+dataset:
+  tier: S
+  tiers: {S: datasets/v5/S/42}
+  pins: {S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd}
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+frozen:
+  sweep:
+    evidence: test
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+jobs:
+%s
+"""
+
+
+def _four_tree(home, name="p1-os39-four", jobs=None):
+    """A code tree (as deploy/campaign-add.sh --tree unpacks it) whose spec runs one round on each of SA, MA, SB and
+    MB, with no `needs` between them."""
+    import shutil
+    st = home / ("stage-" + name)
+    for d in ("plans", "infra"):
+        shutil.copytree(ROOT / d, st / d)
+    (st / "campaigns").mkdir(parents=True)
+    (st / "harness" / "obench" / "campaign").mkdir(parents=True)
+    (st / "harness" / "obench" / "campaign" / "engine.py").write_text("# the tree's engine\n")
+    jobs = jobs or [("SA", "s"), ("MA", "m"), ("SB", "sb"), ("MB", "mb")]
+    rows = "\n".join("  - {id: %s-%s, kind: round, stack: %s, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep], "
+                     "teardown: false, params: {tiers: [S]}}" % (name, x, lg) for lg, x in jobs)
+    (st / "campaigns" / (name + ".yaml")).write_text((FOUR % rows).replace("p1-os39-four", name).replace(
+        "STACKS", ", ".join(lg for lg, _ in jobs)))
+    return st
+
+
+# ------------------------------------------------------------------ end to end
+def test_new_stacks_are_deployed_prepared_provisioned_kept_then_bound_by_a_four_stack_campaign(ctl):
+    sh = Sh(ctl)
+    rc, out = _add(ctl, sh)
+    assert rc == 0 and out[-1] == "ADD=ok p1-os39-pool2", out
+    inst = ctl / "instances" / "p1-os39-pool2"
+    # the instance bindings: SB and MB as new stacks of the controller's account, no env_from, not existing
+    ib = yaml.safe_load((inst / "bindings.yaml").read_text())
+    assert ib["stacks"] == {"SB": {"run_id": "p1eu1sb", "prefer": ["a"], "az_id": "euw1-az2", "account": "a"},
+                            "MB": {"run_id": "p1eu1mb", "prefer": ["a"], "az_id": "euw1-az2", "account": "a"}}
+    assert ib["ttl"] == "2027-01-20T00:00:00Z" and ib["key_dir"] == str(ctl / "keys")
+    assert ib["accounts"]["a"]["data_bucket"] == "d-data"
+    # the controller's bindings: the new entries, written atomically after a backup of the previous file
+    cb = yaml.safe_load((ctl / "bindings.yaml").read_text())
+    assert cb["stacks"] == {"MA": {"run_id": "p1eu1ma", "prefer": ["a"], "az_id": "euw1-az2"},
+                            "SA": {"run_id": "p1eu1sa", "prefer": ["a"], "az_id": "euw1-az2"},
+                            "SB": {"run_id": "p1eu1sb", "prefer": ["a"], "az_id": "euw1-az2"},
+                            "MB": {"run_id": "p1eu1mb", "prefer": ["a"], "az_id": "euw1-az2"}}
+    baks = sorted(ctl.glob("bindings.yaml.bak-*"))
+    assert len(baks) == 1 and set(yaml.safe_load(baks[0].read_text())["stacks"]) == {"SA", "MA"}
+    assert stat.S_IMODE((ctl / "bindings.yaml").stat().st_mode) == 0o600 == stat.S_IMODE(baks[0].stat().st_mode)
+    assert not list(ctl.glob(".bindings.yaml.tmp-*"))
+    # the stacks' files are in the controller's stacks/, linked from the instance home
+    for r in ("p1eu1sb", "p1eu1mb"):
+        assert (inst / "home" / "stacks" / r).is_symlink()
+        assert os.readlink(inst / "home" / "stacks" / r) == str(ctl / "stacks" / r)
+    # first poll: both jobs deploying (the engine's own deploy command: topology, run id, account a's buckets, the
+    # subnet of euw1-az2, the instance's TTL, the controller's key directory, the pins)
+    st = json.loads((inst / "home" / "state" / "campaign-state.json").read_text())
+    for jid in ("p1-os39-pool2-sb", "p1-os39-pool2-mb"):
+        assert st["jobs"][jid]["phase"] == "deploying" and st["jobs"][jid]["history"][0]["to"] == "deploying"
+    assert any("job p1-os39-pool2-sb: deploying (account a) on p1eu1sb (new stack)" == x for x in out), out
+    assert not [c for c in sh.calls if c[:3] == ["sudo", "systemctl", "stop"]]
+    assert any("publishes this campaign as p1eu1-p1-os39-pool2" in x for x in out)
+    for r in ("p1eu1sb", "p1eu1mb"):
+        envp = ctl / "stacks" / r / "env.json"          # written by the deploy through the link
+        assert json.loads(envp.read_text())["run_id"] == r
+    cmd = next(c for c in sorted((inst / "home" / "bg").iterdir()) if c.name.startswith("deploy-p1eu1sb"))
+    e = _engine(ctl, "p1-os39-pool2")
+    dcmd = e.deploy_cmd("a", "p1eu1sb", str(e.stack_env_path("p1eu1sb")))
+    for part in ("--topology headline-v2-euw1", "--run-id p1eu1sb", "--bucket d-data", "--data-bucket d-data",
+                 "--subnet subnet-a", "--ttl 2027-01-20T00:00:00Z", "--key-dir %s" % (ctl / "keys"),
+                 "--ch-version 26.10.5.57 --ch-channel stable", "--region eu-west-1", "--os-version OpenSearch_3.9"):
+        assert part in dcmd, part
+    assert cmd.exists()
+    # later polls: checking (guards, data) -> preparing -> ready -> done, nothing loaded, the stack kept
+    for _ in range(5):
+        for j in e.spec.jobs:
+            e.step(j)
+    e.save()
+    for j in e.spec.jobs:
+        js = e.state["jobs"][j.id]
+        assert js["phase"] == "done", (j.id, js["phase"], js.get("note"), js.get("last_error"))
+        assert [h["to"] for h in js["history"]] == ["deploying", "checking", "preparing", "ready", "done"]
+        assert js["history"][-1]["note"].startswith("provisioned")
+        assert "conductor_run" not in js and "record" not in js
+    assert not [c for c in e.ssh_log if "run-p1-os39" in c or "obench.conductor" in c or "obench run" in c]
+    assert any("prep.sh" in c for c in e.ssh_log)
+    for r in ("p1eu1sb", "p1eu1mb"):
+        assert (ctl / "stacks" / r / "prep.sh").exists()   # every stack file under the controller's stacks/
+        assert not (e.state["stacks"][r].get("down"))
+    assert e.finished()                                   # the engine may exit: provisioned, nothing pending
+    from obench.campaign.status import build as build_status
+    build_status(e)
+    cs = json.loads((inst / "home" / "www" / "campaign-status.json").read_text())
+    assert {s["run"] for s in cs["stacks"]} == {"p1eu1sb", "p1eu1mb"} and all(s["usd_per_h"] for s in cs["stacks"])
+    registry.upsert(e)
+    sh.active.discard("obench-campaign@p1-os39-pool2.service")      # the engine exited
+
+    # a later campaign binds all four kept stacks as existing stacks, exactly like SA and MA
+    tree = _four_tree(ctl)
+    sh2 = Sh(ctl)
+    rc, out = _add(ctl, sh2, spec="campaigns/p1-os39-four.yaml", new=(), tree_from=str(tree),
+                   tree_commit="0" * 40, stacks=["SA=p1eu1sa", "MA=p1eu1ma", "SB=p1eu1sb", "MB=p1eu1mb"])
+    assert rc == 0 and out[-1] == "ADD=ok p1-os39-four", out
+    fb = yaml.safe_load((ctl / "instances" / "p1-os39-four" / "bindings.yaml").read_text())
+    for lg, r in (("SA", "p1eu1sa"), ("MA", "p1eu1ma"), ("SB", "p1eu1sb"), ("MB", "p1eu1mb")):
+        assert fb["stacks"][lg]["existing"] is True and fb["stacks"][lg]["env_from"] == str(ctl / "stacks" / r /
+                                                                                            "env.json")
+    four = _engine(ctl, "p1-os39-four")
+    st4 = four.state["jobs"]
+    assert {j: v["phase"] for j, v in st4.items()} == {"p1-os39-four-%s" % x: "checking" for x in
+                                                       ("s", "m", "sb", "mb")}
+    assert not getattr(four, "deploys", None)
+    for _ in range(4):
+        for j in four.spec.jobs:
+            four.step(j)
+    assert {j: v["phase"] for j, v in four.state["jobs"].items()} == {
+        "p1-os39-four-%s" % x: "running" for x in ("s", "m", "sb", "mb")}        # four jobs side by side
+    assert {v["run"] for v in four.state["jobs"].values()} == {"p1eu1sa", "p1eu1ma", "p1eu1sb", "p1eu1mb"}
+    four.save()
+    registry.upsert(four)
+
+    # another campaign that needs any of the four is refused while the four-stack campaign is active
+    for stk in ("SB=p1eu1sb", "SA=p1eu1sa"):
+        tree2 = _four_tree(ctl, "p1-os39-other", jobs=[(stk.split("=")[0], "x")])
+        with pytest.raises(instance.Refused, match="job p1-os39-four-.* of campaign p1-os39-four .* is running"):
+            _add(ctl, Sh(ctl, active={"obench-campaign@p1-os39-four.service"}), spec="campaigns/p1-os39-other.yaml",
+                 new=(), stacks=[stk], tree_from=str(tree2), tree_commit="1" * 40)
+        import shutil
+        shutil.rmtree(tree2)
+    # and the new stacks cannot be deployed a second time
+    with pytest.raises(instance.Refused, match="exists, so stack p1eu1sb was deployed: bind it with --stack"):
+        _add(ctl, Sh(ctl), replace=True)
+
+
+def _halt(eng, j, units_failed=2):
+    st = json.dumps({"state": "halted", "halted": {"reason": "%d failed units" % units_failed}, "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    eng.step(j)                                  # a failed-units halt is not resumed: halted at once
+    eng.step(j)                                  # a halted job stays halted until an operator signal
+    return eng.state["jobs"][j.id]
+
+
+def _signal(eng, job, units, reason="client fault in these units", tag="t1"):
+    d = eng.home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ("rerun-%s@%s" % (job, tag))).write_text(json.dumps({"units": units, "reason": reason}))
+    eng.state["signals"]["rerun-%s@%s" % (job, tag)] = "2026-01-01T00:00:00Z"
+
+
+def _probe(answers):
+    def f(eng, env, run, units, n, idle=False):
+        a = answers[0] if len(answers) == 1 else answers.pop(0)
+        return json.loads(json.dumps(a))
+    return f
+
+
+UNITS = ["r1-TC-AA-01-os", "r1-TC-AA-01-ch"]
+
+
+IDLE = {"cpu_a": 1.0, "cpu_b": 0.5, "busy": False, "done": None,
+        "units": {u: {"attempt": 1, "status": "invalid"} for u in UNITS}}
+
+
+def test_tonights_sequence_two_halts_reruns_resume_postplan_lease_archive_teardown(eng, monkeypatch, tmp_path):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    assert js["phase"] == "halted" and js["resumes"] == 0
+    _signal(eng, "t0-r1", UNITS)
+    running = {"done": None, "units": {u: {"attempt": 2, "status": "running", "started": "2026-01-01T00:01:00Z"}
+                                       for u in UNITS}}
+    passed = {"done": "%s rc=0\n%s rc=0\nEND\n" % tuple(UNITS),
+              "units": {u: {"attempt": 2, "status": "done", "started": "2026-01-01T00:01:00Z",
+                            "ended": "2026-01-01T00:20:00Z",
+                            "history": [{"attempt": 1, "status": "invalid", "reason": "client fault"},
+                                        {"attempt": 2, "status": "done"}]} for u in UNITS}}
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE, running, passed]))
+    eng.step(j)
+    assert js["phase"] == "rerunning" and [u["unit"] for u in js["rerun"]["units"]] == UNITS
+    sh = (eng.home / "stacks" / js["run"] / "rerun-t0-r1-1.sh").read_text()
+    assert all("obench.cli rerun %s %s" % (js["conductor_run"], u) in sh for u in UNITS) and "--reason" in sh
+    eng.step(j)
+    assert js["phase"] == "rerunning" and js["rerun"]["units"][0]["state"] == "running"
+    eng.step(j)
+    assert js["phase"] == "running" and js["resumes"] == 0 and js["rerun"]["resume"]["result"] == "yes"
+    assert any("RESUME=--resume" in c for c in eng.ssh_log)
+    assert js["attempt_history"][UNITS[0]][0]["status"] == "invalid"
+    assert any(e["kind"] == "rerun_resumed" for e in eng.state["events"])
+    # the round ends: post-plan, a lease (secondary post-plan), archive and teardown as designed
+    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
+    eng.step(j)
+    assert js["phase"] == "running" and js["post"]["run"].endswith("-tp")
+    regp = tmp_path / "reg.json"
+    regp.write_text(json.dumps({"campaigns": [], "leases": []}))
+    eng.bind["registry"] = str(regp)
+    from types import SimpleNamespace as NS
+    other = NS(bind={"registry": str(regp)}, spec=NS(name="t-secondary"))
+    registry.lease(other, js["run"], "a")
+    eng.step(j)
+    assert js["phase"] == "running" and not js["post"].get("ended")
+    registry.unlease(other, js["run"])
+    for _ in range(4):
+        eng.step(j)
+    assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
+
+
+FIXTURES_quick = Path(__file__).resolve().parent / "fixtures" / "campaigns"
+
+
+QSPEC = FIXTURES_quick / "quick-v1.yaml"
+
+
+# ------------------------------------------------------------------ the quick job
+@pytest.fixture
+def qeng(tmp_path):
+    home = tmp_path / "qhome"
+    src_env = tmp_path / "hl" / "env.json"
+    src_env.parent.mkdir(parents=True)
+    src_env.write_text(json.dumps(fake_env("ra")))
+    (src_env.parent / "known_hosts").write_text("")
+    b = {"campaign_id": "q", "home": str(home), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+         "mirror": "s3://m/runs/q/", "ssh_cidrs": ["198.51.100.9/32"], "registry": str(tmp_path / "campaigns.json"),
+         "persistent": True,
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"},
+                      "b": {"account_id": "2", "profile": "pb", "bucket": "b2", "data_bucket": "d2", "subnet": "s2"}},
+         "stacks": {"A": {"run_id": "ra", "account": "a", "lease": "always", "env_from": str(src_env)},
+                    "C": {"run_id": "rc", "account": "b", "lease": "signal", "env_from": str(src_env)}}}
+    bp = tmp_path / "qb.yaml"
+    bp.write_text(yaml.safe_dump(b))
+    e = FakeEngine(str(QSPEC), str(bp), log=lambda m: None)
+    e.launched = []
+    e.launch_report = lambda cmd, cwd, log: (e.launched.append(cmd), os.getpid())[1]
+    return e
+
+
+def _done_summary(cr, tests, status="done"):
+    units = [{"unit": "r1-%s-os" % t, "test": t, "system": "os", "status": status, "duration_s": 3.0,
+              "gates_failed": [], "error": None} for t in tests]
+    return json.dumps({"run": cr, "done": "EXIT=0", "state": "archived", "units": units, "observed_at": "x",
+                       "units_status": {u["unit"]: {"status": status} for u in units}, "report": None})
+
+
+# ------------------------------------------------------------------ commands
+def _cmd(action, target, params=None, nonce=None, **kw):
+    c = {"action": action, "target": target, "params": params or {}, "nonce": nonce or ("n%013d" % time.time_ns()),
+         "requested_at": eng_mod.iso(), "requested_by_ip": "198.51.100.9"}
+    c.update(kw)
+    return json.dumps(c).encode()
+
+
+def test_commands_validate_apply_and_audit(qeng):
+    j = qeng.spec.job("quick")
+    qeng.remote = {"prep.done": "PREP=ok code abc"}
+    qeng.step(j)
+    assert commands.handle(qeng, _cmd("hold", "quick", {"reason": "x"}), "local") == "applied"
+    assert any(k.startswith("hold-quick@cmd-") for k in qeng.state["signals"])
+    n = "nonce-0000000001"
+    assert commands.handle(qeng, _cmd("lease", "C", nonce=n), "s3") == "applied"
+    assert commands.handle(qeng, _cmd("lease", "C", nonce=n), "s3") == "rejected"          # nonce reuse
+    assert commands.handle(qeng, _cmd("rm", "quick"), "s3") == "rejected"                   # not allowlisted
+    assert commands.handle(qeng, b'{"action": "hold", "target": "quick", "x": 1}', "s3") == "rejected"
+    assert commands.handle(qeng, b"not json", "s3") == "rejected"
+    assert commands.handle(qeng, _cmd("hold", "nosuchjob"), "s3") == "rejected"
+    assert commands.handle(qeng, _cmd("teardown", "quick", {"confirm": "quick"}), "s3") == "rejected"
+    old = _cmd("hold", "quick", requested_at="2020-01-01T00:00:00Z")
+    assert commands.handle(qeng, old, "s3") == "rejected"
+    assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "XS", "only": ["TC-MIX-01"]}), "s3") == \
+        "applied"
+    part = qeng.state["jobs"]["quick"]["queue"][0]
+    assert {"TC-MIX-01", "TC-ING-01", "TC-CON-01"} <= set(part["tests"])    # CON-01 at a fixed capacity
+    assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "M", "only": ["TC-MIX-01"]}), "s3") == \
+        "rejected"
+    assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "XS", "only": ["$(id)"]}), "s3") == "rejected"
+    lines = (qeng.home / "state" / "audit.jsonl").read_text().splitlines()
+    assert len(lines) == 12 and json.loads(lines[1])["result"] == "applied"
+    assert json.loads((qeng.home / "www" / "audit.json").read_text())[-1]["result"] == "rejected"
+    inbox = qeng.home / "inbox"
+    inbox.mkdir()
+    (inbox / "1.json").write_bytes(_cmd("hold", "quick"))
+    commands.poll(qeng)
+    assert (inbox / "processed" / "1.json").exists()
+
+
+# ------------------------------------------------------------------ own stacks (fixtures/campaigns/quick-fresh.yaml)
+@pytest.fixture
+def feng(tmp_path):
+    b = {"campaign_id": "fq", "home": str(tmp_path / "fhome"), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+         "mirror": "s3://m/runs/fq/", "ssh_cidrs": ["198.51.100.9/32"], "registry": str(tmp_path / "campaigns.json"),
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"}},
+         "stacks": {"Q1": {"run_id": "fqq1", "prefer": ["a"]}, "Q2": {"run_id": "fqq2", "prefer": ["a"]}}}
+    bp = tmp_path / "fb.yaml"
+    bp.write_text(yaml.safe_dump(b))
+    e = FakeEngine(str(FIXTURES_quick / "quick-fresh.yaml"), str(bp), log=lambda m: None)
+    e.cap = {"a": 40}
+    e.launched = []
+    e.launch_report = lambda cmd, cwd, log: (e.launched.append(cmd), os.getpid())[1]
+    return e
+
+
+def test_quick_fresh_deploys_runs_reports_and_tears_down(feng):
+    j = feng.spec.job("quick")
+    js = feng.state["jobs"]["quick"]
+    assert j.params["deploy"] and j.teardown and feng.spec.doc["topology"] == "smoke"
+    feng.remote = {"prep.done": "PREP=ok code abc"}
+    feng.step(j)                                     # pending -> running; Q1 deploys, Q2 waits (40 free, 28 reserved by Q1)
+    assert js["phase"] == "running" and js["stacks"]["Q1"]["state"] == "deploying"
+    assert js["stacks"]["Q2"]["state"] == "undeployed" and "vCPU" in js["stacks"]["Q2"]["note"]
+    assert "obench.env deploy --topology smoke --run-id fqq1" in js["stacks"]["Q1"]["deploy"]["cmd"]
+    assert not json.loads(Path(feng.bind["registry"]).read_text() if Path(feng.bind["registry"]).exists()
+                          else '{"leases": []}').get("leases")
+    feng.cap = {"a": 300}
+    for _ in range(6):
+        feng.step(j)
+    assert all(st["state"] in ("running", "idle") for st in js["stacks"].values()), js["stacks"]
+    assert {p["tier"] for p in js["parts"].values()} == {"XS", "S"}
+    for _ in range(12):
+        for st in js["stacks"].values():
+            if st.get("state") == "running":
+                cr = st["current"]
+                feng.remote = {"quicksum ~/runs/%s" % cr: _done_summary(cr, js["parts"][cr]["tests"]),
+                               "prep.done": "PREP=ok code abc"}
+        feng.step(j)
+        if js["phase"] == "reporting":
+            break
+    assert js["phase"] == "reporting"
+    (Path(js["report"]["work"]) / "progress.json").write_text(json.dumps(
+        {"state": "ready", "step": "uploading", "ended": "2026-11-08T04:00:00Z", "files": []}))
+    feng.step(j)                                     # report ready -> tearing_down
+    assert js["phase"] == "tearing_down"
+    feng.step(j)                                     # teardown started on both stacks
+    assert {st["state"] for st in js["stacks"].values()} == {"tearing_down"}
+    assert all("obench.env teardown" in st["teardown"]["cmd"] and "obench.env verify" in st["teardown"]["cmd"]
+               for st in js["stacks"].values())
+    feng.step(j)
+    assert js["phase"] == "done" and {st["state"] for st in js["stacks"].values()} == {"gone"}
+    assert any(e["kind"] == "job_finished" and "verified empty" in e["text"] for e in feng.state["events"])
+    from obench.campaign.status import build
+    assert build(feng)["jobs"][0]["quick_notes"][0].startswith("Sweeps, holds and peaks")
+    # a new run deploys again
+    assert quick.reset(feng, j, js) == 1 and {st["state"] for st in js["stacks"].values()} == {"undeployed"}
+
+
+SMOKE = os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml")
+
+
+CS = "r1-TC-SER-01-cs"
+
+
+MIXED = ["r1-TC-SER-01-os", CS, "r2-TC-SER-01-cs"]
+
+
+def _two_round_plan(tmp_path):
+    p = tmp_path / "smoke-2r.yaml"
+    p.write_text("schema: obench-plan/1\nextends: %s\nname: smoke-2r\nrounds: 2\n" % SMOKE)
+    return str(p)
+
+
+def test_obench_rerun_runs_a_clickstack_unit_on_the_client_the_round_assigns_to_clickhouse(tmp_path):
+    runs = str(tmp_path / "runs")
+    cat = catalog.load()
+    plan, _ = cli.load_plan(_two_round_plan(tmp_path), cat)
+    env = fake.fake_env()
+    assert [c["name"] for c in env["clients"]] == ["cli-a", "cli-b"]
+    conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-01", query="Q7", reuse_load=True), runs,
+                  run_id="cs2", report=False)
+    want = {"r1-TC-SER-01-os": "cli-a", "r1-TC-SER-01-cs": "cli-b",      # odd round: client A drives OS-OPT
+            "r2-TC-SER-01-os": "cli-b", "r2-TC-SER-01-cs": "cli-a"}      # even round: client A drives ClickHouse
+    for u in MIXED + ["r2-TC-SER-01-os"]:
+        r = conductor.rerun(runs, "cs2", u, env=fake.fake_env(), reason="client fault")
+        assert r["unit"] == u and r["status"] == "done"
+        man = json.loads(open(os.path.join(runs, "cs2", u, "manifest.json")).read())
+        last = man["attempts"][-1]
+        assert last["attempt"] == 2 and last["system"] == u.rsplit("-", 1)[1] and last["client"] == want[u]
+        assert man["attempts"][0]["client"] == want[u] and man["attempts"][0]["superseded"]["reason"] == "client fault"
+    st = json.loads(open(os.path.join(runs, "cs2", "state.json")).read())
+    rec = [s for s in st["steps"] if CS in s["units"]][0]
+    assert [x["unit"] for x in rec["reruns"]] == ["r1-TC-SER-01-os", CS]
+
+
+def test_engine_oom_halts_on_the_second_kill_of_a_unit(eng):
+    j = _to_running(eng, "t0-r1")
+    js = eng.state["jobs"]["t0-r1"]
+    st = json.dumps({"state": "measuring", "halted": None, "current": "r1-TC-HOLD-01", "steps": []})
+    units = ["r1-TC-HOLD-01-ch", "r1-TC-HOLD-01-os"]
+    high = {"at": "2026-11-16T00:00:00Z", "rss_mb": 13500.0, "mem_total_mb": 15900.0, "rss_fraction": 0.85,
+            "over": True, "limit_fraction": 0.8}
+    _poll(eng, j, "", st, high, units)               # running: the last reading is kept
+    # first kill: recorded, alerted, resumed once as before
+    _poll(eng, j, "EXIT=137", st, high, units)
+    assert js["phase"] == "running" and js["resumes"] == 1
+    assert js["ooms"][0]["units"] == units and js["ooms"][0]["rss_mb"] == 13500.0
+    assert js["ooms"][0]["sample_at"] == "2026-11-16T00:00:00Z" and js["ooms"][0]["at"]
+    oom = [e for e in eng.state["events"] if e["kind"] == "oom"]
+    assert oom[0]["level"] == "alert" and "EXIT=137" in oom[0]["text"] and "13500.0 MB" in oom[0]["text"]
+    # second kill of the same unit: halts at once with reason "out of memory"
+    js["resumes"] = 0                                # even with a resume left
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    _poll(eng, j, "EXIT=137", st, high, units[:1])
+    assert js["phase"] == "halted" and js["history"][-1]["note"].startswith("out of memory")
+    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0 and len(js["ooms"]) == 2
+    assert [e for e in eng.state["events"] if e["kind"] == "halted"][-1]["level"] == "alert"
+
+
+def test_kept_stacks_are_reminded(eng, monkeypatch):
+    from obench.campaign import engine as E
+    t = [1_000_000.0]
+    monkeypatch.setattr(E, "now", lambda: t[0])
+    monkeypatch.setattr(E, "iso", lambda x=None: E.dt.datetime.fromtimestamp(t[0] if x is None else x,
+                                                                          E.dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    job = eng.spec.jobs[0]
+    job.teardown = False
+    eng.state["jobs"][job.id].update(phase="done", run="ckept")
+    eng.remind_kept_stacks()
+    t[0] += 11 * 3600
+    eng.remind_kept_stacks()
+    assert not [e for e in eng.state["events"] if e["kind"] == "stack_kept"]
+    t[0] += 2 * 3600
+    eng.remind_kept_stacks()
+    ev = [e for e in eng.state["events"] if e["kind"] == "stack_kept"]
+    assert len(ev) == 1 and ev[0]["level"] == "warn" and "ckept" in ev[0]["text"]
+    eng.state["stacks"]["ckept"] = {"down": "x"}
+    t[0] += 13 * 3600
+    eng.remind_kept_stacks()
+    assert len([e for e in eng.state["events"] if e["kind"] == "stack_kept"]) == 1
+
+
+FIXTURES_campaign_add = Path(__file__).resolve().parent / "fixtures" / "campaigns"
+
+
+SPEC_campaign_add = "campaigns/s-dry-run-02.yaml"        # in the ctl fixture's code tree (from fixtures/campaigns/)
+
+
+def code_tree(path, *specs):
+    """This checkout at `path` (links to its files) with the named fixture specs as its only campaigns."""
+    path.mkdir()
+    for p in ROOT.iterdir():
+        if p.name not in ("campaigns", ".git"):
+            (path / p.name).symlink_to(p, target_is_directory=p.is_dir())
+    (path / "campaigns").mkdir()
+    for s in specs:
+        (path / "campaigns" / s).write_bytes((FIXTURES_campaign_add / s).read_bytes())
+    return path
+
+
+@pytest.fixture
+def ctl_campaign_add(tmp_path, monkeypatch):
+    """A controller home: its bindings (stacks MA2 -> ra2, MB1 -> rb1, MB3 -> rb3), the stacks' env.json and
+    known_hosts, the registry; the code tree is this repository with fixture specs as its campaigns."""
+    home = tmp_path / "opt"
+    src = code_tree(tmp_path / "src", "s-dry-run-02.yaml", "s-dry-run-03.yaml")
+    b = {"campaign_id": "d1", "home": str(home), "src": str(src), "key_dir": str(home / "keys"),
+         "mirror": "s3://d1-data/runs/d1/", "status_s3": "s3://d1-data/runs/d1/status/", "ttl": "2026-12-01T00:00:00Z",
+         "ssh_cidrs": ["198.51.100.9/32"], "registry": str(home / "campaigns.json"), "mc_hub": True,
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"}},
+         "stacks": {"MA2": {"run_id": "ra2", "prefer": ["a"], "az_id": "usw2-az2"},
+                    "MB1": {"run_id": "rb1", "prefer": ["a"], "az_id": "usw2-az1"},
+                    "MB3": {"run_id": "rb3", "prefer": ["a"], "az_id": "usw2-az1"}},
+         "run_signals": {"other-job": "other-go"}}
+    home.mkdir()
+    (home / "bindings.yaml").write_text(yaml.safe_dump(b))
+    for r in ("ra2", "rb1", "rb3"):
+        d = home / "stacks" / r
+        d.mkdir(parents=True)
+        (d / "env.json").write_text(json.dumps(fake_env(r)))
+        (d / "known_hosts").write_text("198.51.100.1 ssh-ed25519 AAAA %s\n" % r)
+    monkeypatch.setattr(instance, "UNIT_FILE", str(tmp_path / "etc" / "obench-campaign@.service"))
+    monkeypatch.setattr(instance, "DROPIN_DIR", str(tmp_path / "etc" / "obench-campaign@%s.service.d"))
+    return home
+
+
+def test_cli_add_reports_a_refusal_with_rc_2(ctl_campaign_add, capsys):
+    rc = campaign_main(["add", "--bindings", str(ctl_campaign_add / "bindings.yaml"), "--spec", SPEC_campaign_add, "--stack", "SA=ra2"])
+    assert rc == 2 and "refused: the spec's jobs use stacks" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ G-04
+class FakeCh:
+    merges = 2
+    down = ()
+
+    def __init__(self, env):
+        self.hosts = ["h1", "h2", "h3"]
+
+    def query(self, sql, host=None, **k):
+        if host in self.down:
+            raise ConnectionError("refused")
+        return {"rows": [[self.merges, 0, 100]]}
+
+
+@pytest.fixture
+def fake_ch(monkeypatch):
+    import obench.backends.chhttp as chh
+    FakeCh.merges, FakeCh.down = 2, ()
+    monkeypatch.setattr(chh, "ChHttp", FakeCh)
+    return FakeCh
+
+
+def test_g04_after_fails_on_a_node_that_does_not_answer(fake_ch):
+    fake_ch.down = ("h2",)
+    r = hooks.g04({}, "ch", "after", settle_s=0)
+    assert r["status"] == "fail" and r["problems"] == ["h2: no answer"]
+
+
+def _poll(e, j, done, st, mem, units):
+    pg = json.dumps({"written_at": "2026-11-16T00:00:00Z", "unit": units[0], "units_running": units,
+                     "step": "r1-TC-HOLD-01", "counters": {}, "memory": mem})
+    alive = "" if done else "ALIVE\n"                # a running conductor: no done file, the wrapper alive
+    e.remote = {"cat ~/runs/": "%s\n---\n%s\n---\n%s---\n%s\n" % (done, st, alive, pg)}
     e.step(j)
-    assert js["phase"] == "running" and js["repost"]
-    e.step(j)
-    assert js["post"] is None and js["post_history"][0]["run"] == main + "-tp" and js["phase"] == "running"
-
-
-def test_d83_spec_frozen_settings_and_archive_without_prebuilt(tmp_path, eng):
-    """A spec may carry loader settings frozen by another campaign (`frozen`); jobs name them in loader_from without a
-    sweep job. The engine archive never copies the pre-built bulk bodies, and the cross-account staging copy is
-    removed after the upload."""
-    import re
-    import tempfile
-    from obench.campaign.spec import load_spec
-    txt = SPEC_LIVE.read_text()
-    d = Path(tempfile.mkdtemp(prefix="obench-spec-")) / "campaigns"
-    d.mkdir()
-    doc = yaml.safe_load(txt)
-    doc["name"] = "full-x"
-    doc["frozen"] = {"sweep": {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 12}, "evidence": "x"},
-                     "sweep-pb": {"os": {"conc": 144, "bulk_mb": 10, "prebuilt": True}, "evidence": "x"}}
-    doc["jobs"] = [j for j in doc["jobs"] if j["id"] in ("t0-r1",)]
-    for j in doc["jobs"]:
-        j.pop("params", None)
-        j["post_plan"] = None
-    (d / "full-x.yaml").write_text(yaml.safe_dump(doc))
-    sp = load_spec(str(d / "full-x.yaml"))
-    assert sp.job("t0-r1").loader_from == ["sweep", "sweep-pb"]
-    e = FakeEngine(str(d / "full-x.yaml"), eng._bp, log=lambda m: None)
-    assert e.state["frozen"]["sweep-pb"]["inherited"] and e.frozen_for(sp.job("t0-r1"))["os"]["prebuilt"]
-    from obench.campaign import status as S
-    assert S.job_view(sp.job("t0-r1"), sp.doc)["deps"] == []
-    js = {"run": "rc", "account": "b"}
-    rec = e.start_archive(sp.job("t0-r1"), js, {})
-    assert "--exclude '*/prebuilt/*'" in rec["cmd"] and re.search(r"&& rm -r \S+/mirror/rc$", rec["cmd"])
-    rec = e.start_archive(sp.job("t0-r1"), dict(js, account="a"), {})
-    assert "--exclude '*/prebuilt/*'" in rec["cmd"] and "rm -r" not in rec["cmd"]
-
-
-def test_deploy_passes_the_specs_clickhouse_release(eng):
-    """The spec's pins.ch_tag selects the ClickHouse release deployed; the stack guard then compares the same tag."""
-    pins = eng.spec.doc.setdefault("pins", {})
-    old = pins.get("ch_tag")
-    try:
-        pins["ch_tag"] = "v26.10.4.207-stable"
-        cmd = eng.deploy_cmd("a", "r9", "/x/env.json")
-        assert "--ch-version 26.10.4.207 --ch-channel stable " in cmd and cmd.index("--ch-version") < cmd.index("&&")
-        pins["ch_tag"] = "latest"                    # not v<version>-<channel>: the env.py default applies
-        assert "--ch-version" not in eng.deploy_cmd("a", "r9", "/x/env.json")
-    finally:
-        pins["ch_tag"] = old
