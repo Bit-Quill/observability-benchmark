@@ -6,6 +6,9 @@ open-source ClickHouse (CH) for observability logs and traces. Both systems run 
 OpenTelemetry data, and every query's answers are checked on both systems before it is timed. The labels are defined
 in the [glossary](docs/glossary.md).
 
+Amazon Web Services (AWS) commissioned this benchmark from Improving. AWS's OpenSearch team contributed to the
+OpenSearch index layouts and settings; the [decision log](docs/decisions.md) records each change and its source.
+
 ## Result
 
 The published run is OpenSearch 3.9 against ClickHouse 26.10.5.57 in eu-west-1, in two campaigns on 28 November

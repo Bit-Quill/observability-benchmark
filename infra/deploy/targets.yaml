@@ -4,7 +4,7 @@
 # which prints them next to the newest releases. Campaign specs keep their own explicit pins (pins.ch_tag,
 # pins.os_service_software); the campaign engine deploys and guards against those (G-01).
 # Moving a pin: docs/design.md section 4.
-ch_version: 26.10.2.103             # ClickHouse release (GitHub ClickHouse/ClickHouse tag v<ch_version>-<ch_channel>)
+ch_version: 26.10.5.57              # ClickHouse release (GitHub ClickHouse/ClickHouse tag v<ch_version>-<ch_channel>)
 ch_channel: stable
-os_engine_version: OpenSearch_3.7   # Amazon OpenSearch Service engine version (OPTIMIZED engine mode)
-os_service_software: OpenSearch_3_7_R20261023-P2   # service-software build a new domain of that version gets
+os_engine_version: OpenSearch_3.9   # Amazon OpenSearch Service engine version (OPTIMIZED engine mode)
+os_service_software: OpenSearch_3_9_R20261119-P2   # service-software build a new domain of that version gets
