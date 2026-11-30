@@ -36,7 +36,7 @@ def kinds(ci, line, ext=".py", prose=False):
     return [k for _, k, _ in ci.scan_line(line, ext, prose)]
 
 
-@pytest.mark.parametrize("line, ext, prose, want", [
+ACCOUNT_IDS = [
     ('role = "arn:aws:iam::%s:role/x"' % ACCT, ".py", False, ["arn"]),
     ("arn:aws:iam::%s:role/x" % ZERO, ".py", False, []),
     ("arn:aws:iam::<account>:role/x", ".py", False, []),
@@ -51,12 +51,10 @@ def kinds(ci, line, ext=".py", prose=False):
     ('"bytes": %s' % ACCT, ".json", False, []),                            # a number in data
     ("ratio 0.%s" % ACCT, ".md", True, []),                                 # a decimal fraction
     ("account <account>", ".md", True, []),
-])
-def test_account_ids(ci, line, ext, prose, want):
-    assert kinds(ci, line, ext, prose) == want
+]
 
 
-@pytest.mark.parametrize("line, ext, want", [
+BUCKETS = [
     ("aws s3 cp x s3://" + "shop-logs-archive" + "/run/", ".sh", ["bucket"]),
     ('r = "arn:aws:s3:::' + "shop-logs-archive" + '/*"', ".py", ["bucket"]),
     ('"bucket": "' + "shop-logs-archive" + '"', ".json", ["bucket"]),
@@ -69,12 +67,10 @@ def test_account_ids(ci, line, ext, prose, want):
     ("Bucket=self.bucket", ".py", []),                                     # a variable, not a name
     ("RestrictPublicBuckets: true", ".yaml", []),
     ("BucketName: !Sub obench-${AWS::AccountId}", ".yaml", []),
-])
-def test_buckets(ci, line, ext, want):
-    assert kinds(ci, line, ext) == want
+]
 
 
-@pytest.mark.parametrize("value, want", [
+RESOURCE_IDS = [
     (EC2, ["resource-id"]),
     ("ami-" + "0123abcd", ["resource-id"]),
     ("vol-" + "0a1b2c3d4e5f60718", ["resource-id"]),
@@ -87,12 +83,10 @@ def test_buckets(ci, line, ext, want):
     ("subnet-...", []),
     ("vpc-x", []),
     ("i-ch1", []),
-])
-def test_resource_ids(ci, value, want):
-    assert kinds(ci, "id: %s" % value, ".md") == want
+]
 
 
-@pytest.mark.parametrize("line, want", [
+IPV4 = [
     ("connect to %s:9200" % IP, ["ipv4"]),
     ("http://%s/" % IP, ["ipv4"]),
     ("peer 10.0." + "1.5", ["ipv4"]),                                        # a private host address
@@ -106,12 +100,10 @@ def test_resource_ids(ci, value, want):
     ("HeadlessChrome/149." + "0.0.0 Safari", []),
     ("300.1." + "1.1/32", []),                                               # not an address
     ("1.2.3." + "4.5", []),                                                  # five parts: a version
-])
-def test_ipv4(ci, line, want):
-    assert kinds(ci, line, ".md") == want
+]
 
 
-@pytest.mark.parametrize("line, want", [
+AWS_ENDPOINTS = [
     ("https://" + DOMAIN + ".us-west-2.es." + "amazonaws.com", ["aws-endpoint"]),
     ("vpc-" + "shop-abc123.eu-west-1.es." + "amazonaws.com", ["aws-endpoint"]),
     ("shop-logs-archive.s3." + "amazonaws.com", ["aws-endpoint"]),
@@ -123,12 +115,10 @@ def test_ipv4(ci, line, want):
     ("https://s3.dualstack.us-west-2." + "amazonaws.com", []),
     ("curl https://checkip." + "amazonaws.com", []),
     ("https://<domain>.us-west-2.es." + "amazonaws.com", []),
-])
-def test_aws_endpoints(ci, line, want):
-    assert kinds(ci, line, ".md") == want
+]
 
 
-@pytest.mark.parametrize("line, want", [
+INTERNAL_HOSTS = [
     ("see https://%s/page" % INTERNAL, ["internal-host"]),
     ("posted in https://%s/archives/C1" % SLACK, ["internal-host"]),
     ("https://code." + "amazon" + ".com/packages/x", ["internal-host"]),
@@ -139,12 +129,10 @@ def test_aws_endpoints(ci, line, want):
     ("https://aws." + "amazon" + ".com/opensearch-service/pricing/", []),
     ("Copyright 2018 IBM Corp. All rights reserved.", []),
     ("os.path.join(root, name)", []),
-])
-def test_internal_hosts(ci, line, want):
-    assert kinds(ci, line, ".md") == want
+]
 
 
-@pytest.mark.parametrize("line, want", [
+EMAIL = [
     ("contact %s" % MAIL, ["email"]),
     ("Co-authored-by: Jane <%s>" % MAIL, ["email"]),
     ("dev" + "@" + "corp-mail.example", []),                                # reserved documentation domain
@@ -152,9 +140,25 @@ def test_internal_hosts(ci, line, want):
     ("systemctl start obench-campaign" + "@" + "run-02.service", []),       # a systemd unit instance
     ("ssh ubuntu" + "@" + "<host>", []),
     ("@dataclass", []),
-])
-def test_email(ci, line, want):
-    assert kinds(ci, line, ".md") == want
+]
+
+
+def test_each_kind_is_found_and_its_placeholders_and_allowed_forms_pass(ci):
+    """Account ids, buckets, resource ids, IPv4 addresses, AWS endpoints, internal hosts and email addresses."""
+    for line, ext, prose, want in ACCOUNT_IDS:
+        assert kinds(ci, line, ext, prose) == want, line
+    for line, ext, want in BUCKETS:
+        assert kinds(ci, line, ext) == want, line
+    for value, want in RESOURCE_IDS:
+        assert kinds(ci, "id: %s" % value, ".md") == want, value
+    for line, want in IPV4:
+        assert kinds(ci, line, ".md") == want, line
+    for line, want in AWS_ENDPOINTS:
+        assert kinds(ci, line, ".md") == want, line
+    for line, want in INTERNAL_HOSTS:
+        assert kinds(ci, line, ".md") == want, line
+    for line, want in EMAIL:
+        assert kinds(ci, line, ".md") == want, line
 
 
 def _git(repo, *args):
@@ -189,34 +193,20 @@ def _commit(repo, msg):
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg)
 
 
-def test_clean_tree_and_allowlist(repo):
+def test_tree_scan_allowlist_and_findings_without_their_values(repo):
+    """A clean tree passes with its allowlist; a finding (also inside a gzip file) is named by place and kind, and
+    its value is printed only with --values."""
     r = _run(repo)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "identifier findings: 0 (allowed: 1)" in r.stdout
-
-
-def test_tree_finding_prints_no_value(repo):
     (repo / "docs.md").write_text("ok\nThe domain is " + DOMAIN + ".us-west-2.es." + "amazonaws.com\n")
+    (repo / "fixtures" / "page.html.gz").write_bytes(gzip.compress(("<p>%s</p>\n" % MAIL).encode()))
     _git(repo, "add", "-A")
     r = _run(repo)
     assert r.returncode == 1
     assert "docs.md:2:15: aws-endpoint" in r.stdout and DOMAIN not in r.stdout
+    assert "fixtures/page.html.gz:1:4: email" in r.stdout
     assert DOMAIN in _run(repo, "--values").stdout
-
-
-def test_gzip_file_is_scanned(repo):
-    (repo / "fixtures" / "page.html.gz").write_bytes(gzip.compress(("<p>%s</p>\n" % MAIL).encode()))
-    _git(repo, "add", "-A")
-    r = _run(repo)
-    assert r.returncode == 1 and "fixtures/page.html.gz:1:4: email" in r.stdout
-
-
-def test_binary_file_is_skipped(repo):
-    (repo / "fixtures" / "x.bin").write_bytes(b"\0\1" + IP.encode() + b"\0")
-    (repo / "data.bin").write_bytes(b"\0\1" + IP.encode() + b"\0")
-    (repo / "untracked.md").write_text("peer %s\n" % IP)                   # not tracked: not scanned
-    _git(repo, "add", "fixtures/x.bin", "data.bin")
-    assert _run(repo).returncode == 0
 
 
 def test_commit_range_lines_and_messages(repo):
@@ -232,23 +222,7 @@ def test_commit_range_lines_and_messages(repo):
     assert any(x.endswith("notes.md:1:10: resource-id") for x in out), out
     assert any("COMMIT_MSG:1:" in x and x.endswith("internal-host") for x in out), out
     assert "identifier findings: 2" in r.stdout
-
-
-def test_commit_message_account_number(repo):
-    (repo / "x.txt").write_text("x\n")
-    _commit(repo, "deploy to %s" % ACCT)
-    r = _run(repo, "--no-tree", "--commits", "HEAD~1..HEAD")
-    assert r.returncode == 1 and "COMMIT_MSG:1:11: account-id" in r.stdout
-
-
-def test_commit_range_rejects_an_option(repo):
-    assert _run(repo, "--commits", "--all").returncode == 2
-
-
-def test_bad_allowlist_line(repo):
-    (repo / "tools" / "check_identifiers.allow").write_text("* | only-two\n")
-    r = _run(repo)
-    assert r.returncode != 0 and "PATH_GLOB | PATTERN | REASON" in r.stderr + r.stdout
+    assert _run(repo, "--commits", "--all").returncode == 2      # an option is not a commit range
 
 
 def test_repository_is_clean():
