@@ -14,7 +14,8 @@ run, with intervals, verdicts, storage, load, errors, exclusions and the method.
 - Systems: OpenSearch 3.9.0 with the Optimized engine (service software `OpenSearch_3_9_R20261119-P2`) against
   ClickHouse 26.10.5.57, in eu-west-1, on 8 stacks of topology `headline-v2-euw1` in one AZ ID. All OpenSearch
   domains had the same tracked settings; the page's settings section lists them.
-- Code: the runs used commit `b4831cb` (tag `p1-os39-np2`). The page was built at commit `7a994b0` with `obench report --combined`.
+- Code: the runs used commit `b4831cb` (tag `p1-os39-np2`). The page was built at commit `7a994b0` with
+  `obench report --combined`.
 - The [test plan](../../docs/test-plan.md) describes the method; its section 13 gives the run matrix.
 
 ## How it was checked
