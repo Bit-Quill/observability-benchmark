@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Tear down what provision.sh created, except the S3 bucket (samples + evidence are kept on purpose).
-# Usage: TAG=obench-pilot bash teardown.sh   (reads $TAG.state.env written by provision.sh)
+# Usage: PROFILE=<profile> TAG=obench-pilot bash teardown.sh   (reads $TAG.state.env written by provision.sh)
 set -euo pipefail
-TAG="${TAG:-obench-pilot}"; REGION="${REGION:-us-west-2}"; PROFILE="${PROFILE:-obb}"
+: "${PROFILE:?set PROFILE to your AWS profile}"
+TAG="${TAG:-obench-pilot}"; REGION="${REGION:-us-west-2}"
 # shellcheck disable=SC1090
 . "./$TAG.state.env"
 A=(aws --profile "$PROFILE" --region "$REGION")

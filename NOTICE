@@ -12,18 +12,26 @@ and the two assets of the combined summary page listed after them:
   (schemas/clickhouse/exporter/otel_logs.sql and otel_spans.sql, copied unchanged from
   exporter/clickhouseexporter/internal/sqltemplates/logs_table.sql and traces_table.sql of
   https://github.com/open-telemetry/opentelemetry-collector-contrib at tag v0.159.0, Apache License
-  2.0, Copyright The OpenTelemetry Authors; the licence text is in LICENSE).
+  2.0, Copyright The OpenTelemetry Authors; the licence text is in LICENSE);
 - D3 7.9.0 (harness/obench/report/combined/assets/vendor/d3.min.js, ISC License, Copyright
   2010-2023 Mike Bostock; the licence text is in LICENSE-d3.txt beside it);
 - IBM Plex Sans, latin 400 and 600 (harness/obench/report/combined/assets/vendor/plex-*.woff2,
   SIL Open Font License 1.1, Copyright 2018 IBM Corp.; the licence text is in
   LICENSE-ibm-plex-sans.txt beside it).
 It contains:
+- seed tables (generator/seed/) derived from telemetry that the OpenTelemetry Demo 3.1.0 (Apache
+  License 2.0, Copyright The OpenTelemetry Authors) emitted in a capture run, with host identities
+  scrubbed: service, span and log names and attribute values come from the demo;
 - query texts, schemas and documentation written for this benchmark;
 - column naming that follows public OpenTelemetry conventions;
 - index templates based on the OpenTelemetry templates published in the Amazon OpenSearch
-  Service Developer Guide (attribution in docs/third-party.md).
+  Service Developer Guide (attribution in docs/third-party.md);
+- a second workload (W2) whose shape follows the public description of the OpenObserve vs
+  ClickHouse one-billion-log-records benchmark
+  (https://openobserve.ai/blog/openobserve-vs-clickhouse-one-billion-logs-benchmark/);
+  no code, schema, query text or data of it is copied.
 
 Software the benchmark downloads or depends on at run time (OpenSearch, ClickHouse,
 OpenTelemetry Demo, Locust, Python libraries, the Mission Control web libraries) is listed with its
-licence in docs/third-party.md and is not redistributed here.
+licence in docs/third-party.md; its code is not redistributed here (the seed tables above hold
+data the demo emitted, not its code).

@@ -250,10 +250,11 @@ Every sweep also reports the knees at 1, 5 and 10 s from the same steps. The thr
 ## 6. W2: the second workload
 
 W2 checks that the comparison does not rest on one generator. It has its own dataset, schemas, queries and plans, and
-is scored apart. It is modelled on the public description of a one-billion-row container-logs benchmark: one wide
-table, a full-text index on the message, indexes on three identifier columns, no index on a low-cardinality container
-column, and queries over the whole data range. It shares no code, schema, query text, data or vocabulary with that
-benchmark.
+is scored apart. It is modelled on the public description of OpenObserve's one-billion-row container-logs benchmark
+([OpenObserve vs ClickHouse: One Billion Log Records](https://openobserve.ai/blog/openobserve-vs-clickhouse-one-billion-logs-benchmark/), with its
+[repository](https://github.com/openobserve/openobserve-clickhouse-benchmark)): one wide table, a full-text index on
+the message, indexes on three identifier columns, no index on a low-cardinality container column, and 19 queries over
+the whole data range. It shares no code, schema, query text, data or vocabulary with that benchmark.
 
 | Part | What it is |
 |---|---|
