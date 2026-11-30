@@ -704,12 +704,11 @@ export function failShort(f: Doc): string {
 export const SHAPES = ["circle", "tri", "sq", "dia", "trid", "plus"];
 
 // D-284: as compare.py where(), build_of() and run_labels()
-const SHORT_ENV: Record<string, string> = { staging: "stg" };
 export function where(r: Doc): [string, string] {
   const m = /^a (\S+) environment of the service/.exec(String((isObj(r.setup) ? r.setup.endpoint_kind : null) || ""));
   const env = m ? m[1] : null;
-  if (r.flavour.external) return env ? [env, SHORT_ENV[env] ?? env] : ["external domain", "ext"];
-  return env ? [`own domain, ${env}`, `own ${SHORT_ENV[env] ?? env}`] : ["own domain", "own"];
+  if (r.flavour.external) return env ? [env, env] : ["external domain", "ext"];
+  return env ? [`own domain, ${env}`, `own ${env}`] : ["own domain", "own"];
 }
 function buildOf(r: Doc): string | null {
   const d = (isObj((r.identity || [])[0]) ? r.identity[0] : {}).os_build_date;

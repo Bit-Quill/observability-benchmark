@@ -896,19 +896,16 @@ def fail_short(f: dict) -> str:
 SHAPES = ("circle", "tri", "sq", "dia", "trid", "plus")      # with the colours --f0..--f5 of the view (Okabe-Ito)
 
 
-SHORT_ENV = {"staging": "stg"}
-
-
 def where(r: dict) -> tuple:
     """D-284: (long, short) of which domain a campaign ran on, from its records: our own (a domain of the benchmark's
     account, deployed by its stack) or not (the identity block, else the hardware record: flavour.external), and the
     environment of the service its endpoint is on (setup.endpoint_kind, from the endpoint's host name): an external
-    domain on a named environment is called by that name ("staging")."""
+    domain on a named environment is called by that name."""
     m = re.match(r"^a (\S+) environment of the service", str(_dict(r.get("setup")).get("endpoint_kind") or ""))
     env = m.group(1) if m else None
     if r["flavour"]["external"]:
-        return (env, SHORT_ENV.get(env, env)) if env else ("external domain", "ext")
-    return ("own domain, %s" % env, "own " + SHORT_ENV.get(env, env)) if env else ("own domain", "own")
+        return (env, env) if env else ("external domain", "ext")
+    return ("own domain, %s" % env, "own " + env) if env else ("own domain", "own")
 
 
 def build_of(r: dict) -> str | None:
@@ -922,7 +919,7 @@ def run_labels(runs: list) -> list:
     service environment of an external one, `where`), then only what tells campaigns of the same version and domain
     apart (dedicated cluster managers, region, AZ IDs, the campaign name); the long label also names the build date of
     a campaign whose same-version campaigns do not all record that same build. The short labels differ right after the
-    version ("3.9 own", "3.9 stg", "3.9 stg mgr")."""
+    version ("3.9 own", "3.9 ext", "3.9 ext mgr")."""
     fl = [r["flavour"] for r in runs]
     att = [lambda f: ({"daily": "logs one index per day", "single": "logs single index",
                        "ch-exact": "logs one ch-exact index",
