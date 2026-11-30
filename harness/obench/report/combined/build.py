@@ -250,6 +250,19 @@ def asset(name, mode="r"):
 
 CHECK_MARK = "<!--COMBINED-CHECK-->"
 
+# D-413: the third-party software the page inlines, with the licence file that must go with every copy of it
+INLINED = [("d3 v7.9.0, ISC licence", "vendor/LICENSE-d3.txt"),
+           ("IBM Plex Sans (the Plex font, weights 400 and 600), SIL Open Font License 1.1",
+            "vendor/LICENSE-ibm-plex-sans.txt")]
+
+
+def licences_html() -> str:
+    """D-413: the licence texts of the inlined d3 script and Plex font, which both licences require in every copy."""
+    texts = "\n\n".join("%s\n\n%s" % (name, asset(f).strip()) for name, f in INLINED)
+    return ('<details id="licences"><summary>Third-party software in this page: d3 (ISC licence) and the IBM Plex Sans '
+            'font (SIL Open Font License 1.1), with their licence texts</summary><pre>%s</pre></details>'
+            % e(texts))
+
 
 def files_text(C, files, earlier):
     """'428 files (3,690,000 bytes) from the counted attempt of each unit ... and 7 result.json files of earlier
@@ -321,6 +334,7 @@ def render(M, live=None, runs_uri="", built=None):
         title=e(title), title_h1=e(title), scope=scope,
         scope_dl=scope_dl(C) + "\n" + setup_dd(C, hw_os, price_os, hw_ch, price_ch),
         font400=font[400], font600=font[600], css=asset("page.css"), d3=asset("vendor/d3.min.js"),
+        licences=licences_html(),
         app=asset("app.js"), model=model, sets=sets,
         settings=T.settings_block(C), storage=SB[0], storage2=SB[1], **K,
         os_ver=e(os_ver), os_sw=e(j0["service_software"]), ch_ver=e(ch_ver),

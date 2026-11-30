@@ -30,7 +30,7 @@ Names:
 
 | Need | Detail |
 |---|---|
-| Tools on the workstation | AWS CLI v2 (with S3 conditional writes, `s3api put-object --if-match`), python3 3.9+, git, ssh, scp, tar and curl. `deploy/*.sh` install their own boto3 and PyYAML into a venv in the state directory |
+| Tools on the workstation | AWS CLI v2 (with S3 conditional writes, `s3api put-object --if-match`), Python 3.9+, git, ssh, scp, tar and curl. `deploy/*.sh` install their own boto3 and PyYAML into a venv in the state directory |
 | AWS profile | an administrator profile for the account (`<profile>`), and one for each extra account |
 | Region and AZ ID | the published specs run in `eu-west-1`, AZ ID `euw1-az2`, with a default subnet in it (or pass `--subnet`). The AZ ID, not the AZ name, fixes the physical zone across accounts |
 | On-demand vCPU quota `L-1216C47A` | see below |

@@ -33,6 +33,31 @@ def test_version_ip_kept_other_ip_refused():
         P_publiccopy.mask(_page("node 10.1.2.3"))
 
 
+def test_placeholders_are_escaped_in_html_and_raw_in_scripts():
+    """D-413: a placeholder in the page's text shows as text; inside a script element it stays as the model has it."""
+    bucket = "obench-data-123456789012"
+    page = _page("<code>s3://%s/runs/</code>" % bucket).replace('"n": 1234', '"uri": "s3://%s/"' % bucket)
+    out, reps, accounts = P_publiccopy.mask(page)
+    assert "<code>s3://&lt;bucket&gt;/runs/</code>" in out
+    assert '"uri": "s3://<bucket>/"' in out
+    assert reps == {bucket: 2} and accounts == ["123456789012"]
+
+
+def test_public_copy_adds_the_licence_texts_once(tmp_path):
+    """D-413: a page built without the licence block gets the one a current build writes, before its build line."""
+    from obench.report.combined.build import licences_html
+    src, dst, again = tmp_path / "in.html", tmp_path / "out.html", tmp_path / "again.html"
+    src.write_text(_page('<section id="data"><p class="cap">Built 2026-11-28 01:02 UTC.</p></section>'))
+    assert P_publiccopy.main(["--public-copy", str(src), str(dst)]) == 0
+    out = dst.read_text()
+    assert out.count('id="licences"') == 1 and licences_html() in out
+    assert out.index('id="licences"') < out.index('<p class="cap">Built')
+    for text in ("Permission to use, copy, modify, and/or distribute this software", "SIL OPEN FONT LICENSE Version 1.1"):
+        assert text in out
+    assert P_publiccopy.main(["--public-copy", str(dst), str(again)]) == 0
+    assert again.read_text() == out
+
+
 def test_main_refuses_and_writes_nothing(tmp_path, capsys):
     src, dst = tmp_path / "in.html", tmp_path / "out.html"
     src.write_text(_page("instance i-00000000000000c0"))
