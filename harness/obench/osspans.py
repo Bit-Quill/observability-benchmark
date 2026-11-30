@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The OS-OPT spans layout of a run (D-320): `current` (the default: schemas/opensearch/obench-spans-index.json, every
 run before D-320) or `improved` (schemas/opensearch/improved/obench-spans-improved-index.json, the "Improved" spans
-index of AWS's next-round layout document: the index set of ClickStack's `otel_traces` table).
+index of the next-round document: the index set of ClickStack's `otel_traces` table).
 
 The Improved index, used as its file gives it except for names:
   - the composite Parquet + Lucene format, 6 shards, no replicas, the sort [service_name, span_name, timestamp];

@@ -812,8 +812,8 @@ DOC_TEXT = (
 
 
 # D-345: the one sentence both views add to the value in effect of a run that read it and did not set it
-RECOMMENDED_TEXT = ("AWS's next-round layout document recommends 1 for the daily layout, but a domain owner cannot set "
-                    "it on Amazon OpenSearch Service, so the runs use the domain's value (D-345).")
+RECOMMENDED_TEXT = ("The next-round document recommends 1 for the daily layout, but a domain owner cannot set it on "
+                    "Amazon OpenSearch Service, so the runs use the domain's value (D-345).")
 
 
 def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
