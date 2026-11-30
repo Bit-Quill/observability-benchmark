@@ -24,7 +24,7 @@ def _logs_file(path, n, bad_row=None):
     pq.write_table(t, path, row_group_size=4)
 
 
-def test_identity_reads_in_batches_and_finds_a_late_row(tmp_path, monkeypatch):
+def test_the_identity_scan_reads_in_batches_and_workers_are_capped_by_memory(tmp_path, monkeypatch):
     p = str(tmp_path / "logs.parquet")
     _logs_file(p, 10, bad_row=9)
     sizes = []
@@ -41,6 +41,13 @@ def test_identity_reads_in_batches_and_finds_a_late_row(tmp_path, monkeypatch):
     clean = str(tmp_path / "clean.parquet")
     _logs_file(clean, 10)
     assert ck._identity(clean, "logs", batch_rows=3) == {}
+    mi = tmp_path / "meminfo"
+    mi.write_text("MemTotal: 778000000 kB\nMemAvailable: %d kB\n" % (742 * 1024 * 1024))
+    assert ck.mem_cap(90, 20, str(mi)) == 33            # r8g.24xlarge: 742 GiB available
+    assert ck.mem_cap(8, 20, str(mi)) == 8
+    mi.write_text("MemAvailable: 1024 kB\n")
+    assert ck.mem_cap(90, 20, str(mi)) == 1
+    assert ck.mem_cap(5, 20, str(tmp_path / "missing")) == 5
 
 
 def _square(x):
@@ -59,27 +66,11 @@ def _slow(x):
     return x
 
 
-def test_run_pool_results_in_order():
+def test_the_check_pool_keeps_the_order_and_fails_on_a_dead_or_stuck_worker():
     assert ck.run_pool(_square, list(range(8)), 3, {}, 60) == [x * x for x in range(8)]
-
-
-def test_dead_worker_fails_instead_of_hanging():
     t0 = time.time()
     with pytest.raises(ck.CheckPoolError, match="died"):
         ck.run_pool(_die_on_three, list(range(8)), 2, {}, 60)
     assert time.time() - t0 < 30
-
-
-def test_no_progress_times_out():
     with pytest.raises(ck.CheckPoolError, match="no check worker finished"):
         ck.run_pool(_slow, [1, 2], 2, {}, 1)
-
-
-def test_mem_cap(tmp_path):
-    mi = tmp_path / "meminfo"
-    mi.write_text("MemTotal: 778000000 kB\nMemAvailable: %d kB\n" % (742 * 1024 * 1024))
-    assert ck.mem_cap(90, 20, str(mi)) == 33            # r8g.24xlarge: 742 GiB available
-    assert ck.mem_cap(8, 20, str(mi)) == 8
-    mi.write_text("MemAvailable: 1024 kB\n")
-    assert ck.mem_cap(90, 20, str(mi)) == 1
-    assert ck.mem_cap(5, 20, str(tmp_path / "missing")) == 5

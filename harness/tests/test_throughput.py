@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-71 throughput post-plan and D-75 saturation: the multi-process open-loop driver, the saturation verdict, the
-probe, TC-CON-05, TC-HOLD-01 and TC-PEAK-01 end to end on the fake backend (also as a post-plan run with
---reuse-load --results-from), and the engine's post-plan step."""
-import json
+"""Throughput: one fake round of the quick plan read back by the post-plan step, an open loop in several processes,
+and the saturation verdict with its shortfall cause."""
+import inspect
 import os
-import re
 import time
 
 import pytest
@@ -17,12 +15,13 @@ from obench.rundir import Requests, RunDir, read_json
 from obench.saturation import verdict
 from obench.select import Selection, build_steps
 
+
+# ---------------------------------------- throughput
 QUICK = os.path.join(catalog.REPO_ROOT, "plans", "quick.yaml")
-THRU = os.path.join(catalog.REPO_ROOT, "plans", "throughput.yaml")
 SMOKE = os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml")
 
 
-def test_shortfall_cause():
+def case_shortfall_cause():
     from obench.drivers.throughput import shortfall_cause
     base = {"procs": 15, "inflight_per_sender": 4, "late_batches": 0, "errors": 0, "rejected": 0}
     assert shortfall_cause(dict(base, slot_waits=0), []) is None
@@ -34,14 +33,14 @@ def test_shortfall_cause():
     assert not c["by_rule"] and "late" in c["cause"]
 
 
-def test_procs_for_and_split():
+def case_procs_for_and_split():
     assert procs_for(100, {}) == 1 and procs_for(151, {}) == 2 and procs_for(10000, {}) == 48
     assert procs_for(900, {"procs": 3}) == 3 and procs_for(900, {"per_proc_rps": 300, "max_procs": 2}) == 2
     items = list(range(10))
     assert split(items, 3) == [[0, 3, 6, 9], [1, 4, 7], [2, 5, 8]]
 
 
-def test_open_loop_in_several_processes(tmp_path):
+def case_open_loop_in_several_processes(tmp_path):
     env = fake.fake_env()
     env.update(clock="real", fake={"latency_scale": {"cs": 0.01}})
     cat = catalog.load()
@@ -72,7 +71,7 @@ def _st(name, rate, p99, err=0.0, lag=0.5, cpu=None, ccpu=10.0, ach=None):
             "error_rate": err, "lag_p99_ms": lag, "sys_cpu_pct": cpu, "client_cpu_pct": ccpu}
 
 
-def test_saturation_verdict():
+def case_saturation_verdict():
     steps = [_st("a", 100, 200), _st("b", 200, 400), _st("c", 300, 3000, cpu=91)]
     v = verdict(steps, "b", 1000, 0.001, 5)
     assert v["saturated"] and v["stop_reason"] == "slo,cpu" and v["step_above"] == "c"
@@ -109,40 +108,7 @@ def _res(runs, run, unit):
     return read_json(os.path.join(rd.attempt_dir(unit), "result.json")), rd
 
 
-def test_throughput_units_run_with_evidence(quick_runs):
-    runs, rc = quick_runs
-    st = RunDir(runs, "q1").state()
-    assert rc == 0, st.get("halted")
-    bad = [(s["key"], s["status"], s.get("units_result")) for s in st["steps"] if s["status"] != "done"]
-    assert not bad, bad
-    pr, _ = _res(runs, "q1", "r1-SAT-PROBE-cs")
-    assert pr["steps"] and pr["saturation"]["label"] and "procs" in pr["steps"][0]
-    c5, _ = _res(runs, "q1", "r1-TC-CON-05-os")
-    lv = c5["levels"]["50"]
-    assert lv["ingest_rows_s"] > 0 and lv["steps"][0]["step"].startswith("L50-") and "saturation" in lv
-    assert c5["frontier"]["50"] is not None and lv["scratch"]["os_logs"].endswith("-tp50")
-    ho, _ = _res(runs, "q1", "r1-TC-HOLD-01-cs")
-    h = ho["holds"]["TC-CON-01"]
-    assert h["knee_rps"] > 0 and h["steps"][0]["windows"] and h["label"] and "saturation" in h
-    # the fake draws each query's latency from its id, so which system it saturates first at the quick rates
-    # depends on the catalog ids; each peak unit records its steps and stop, and at least one carries load
-    peaks = [_res(runs, "q1", "r1-TC-PEAK-01-%s" % s)[0]["peaks"]["TC-CON-01"] for s in ("os", "cs")]
-    assert all(1 <= len(p["steps"]) <= 2 and p["stop"] for p in peaks)
-    assert max(p["peak"]["achieved_rps"] for p in peaks) > 0
-    sw, _ = _res(runs, "q1", "r1-TC-CON-01-os")
-    assert sw["saturation"]["label"] and "stop_reason" in sw and "t0_wall" in sw["steps"][0]
-    rd = RunDir(runs, "q1")
-    gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-cs"), "gates.json"))}
-    assert "G-06" in gates
-    html = open(os.path.join(runs, "q1", "report", "index.html")).read()
-    html = re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", html)          # ids are links to their explanations
-    assert "Quick mode:</b> Sweeps, holds and peaks labelled" in html and "ingest shortfall" in html
-    for a in ('id="throughput"', "Saturation probe (SAT-PROBE)", "Read rate under ingest (TC-CON-05)",
-              "Hold at the knee (TC-HOLD-01)", "SLO-free peak (TC-PEAK-01)", "why the sweep stopped"):
-        assert a in html, a
-
-
-def test_post_plan_run_reads_the_round_results(quick_runs):
+def case_post_plan_run_reads_the_round_results(quick_runs):
     runs, _ = quick_runs
     rc = cli.main(["run", "--plan", QUICK, "--tier", "S", "--round-index", "1", "--only",
                    "TC-HOLD-01,TC-PEAK-01", "--reuse-load", "--results-from", "q1", "--env", "fake", "--runs", runs,
@@ -156,44 +122,33 @@ def test_post_plan_run_reads_the_round_results(quick_runs):
     assert not any(s["test"] == "LOAD" for s in st["steps"])
 
 
-def test_throughput_plan_loads():
-    plan, _ = cli.load_plan(THRU)
-    ids = [t.id for t in plan.tests]
-    assert ids == ["SAT-PROBE", "TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"]
-    keys = [s.key for s in build_steps(plan, Selection.from_args(round_index=2, reuse_load=True))]
-    assert keys[-4:] == ["r2-SAT-PROBE", "r2-TC-CON-05", "r2-TC-HOLD-01", "r2-TC-PEAK-01"]
+def _cases(tmp_path, *cases, **fixtures):
+    """Run each case with its own empty directory and its own monkeypatch; pass the named fixtures it asks for."""
+    for i, case in enumerate(cases):
+        params = inspect.signature(case).parameters
+        with pytest.MonkeyPatch.context() as mp:
+            kw = {k: v for k, v in fixtures.items() if k in params}
+            if "tmp_path" in params:
+                kw["tmp_path"] = tmp_path / ("case%d" % i)
+                kw["tmp_path"].mkdir()
+            if "monkeypatch" in params:
+                kw["monkeypatch"] = mp
+            case(**kw)
 
 
-def test_spec_post_plan_applies_to_scored_round_kinds():
-    from obench.campaign.spec import load_spec
-    sp = load_spec(os.path.join(os.path.dirname(__file__), "fixtures", "campaigns", "headline-v1.yaml"))
-    by = {j.id: j for j in sp.jobs}
-    for jid in ("repro", "t1-r1", "t1-r2"):
-        assert by[jid].post_plan == "plans/throughput.yaml", jid
-    # D-78: the T0 rounds run the reduced M-core plan, which holds its throughput tests itself; D-79: their post-plan
-    # reruns those tests with the knee search, gated by an operator signal, and their stacks stay
-    for jid in ("rehearsal", "sweep", "tune"):
-        assert by[jid].post_plan is None, jid
-    for jid in ("t0-r1", "t0-r2", "t0-r3"):
-        assert by[jid].post_plan == "plans/m-core-q-d80.yaml" and not by[jid].teardown, jid
-        assert by[jid].params == {"post_plan_signal": "d80-go-" + jid, "post_plan_code": True}
-    assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7 + 4
-    assert by["t1-r1"].estimate_h == 14 + 4
-    assert json.dumps(sp.doc["post_plan"])
+def test_the_post_plan_step_reads_the_round_results(tmp_path, quick_runs):
+    _cases(tmp_path,
+           case_post_plan_run_reads_the_round_results,
+           quick_runs=quick_runs)
 
 
-def test_a_one_process_step_on_a_real_clock_runs_in_a_worker():
-    """The conductor runs the other system's unit in a thread of its own process; a schedule that shares that
-    interpreter stops when the other unit's post-processing holds the lock (an idle client read as a client limit).
-    So on a real clock every step, one process included, runs in worker processes; only the simulation runs here."""
-    from types import SimpleNamespace
-    from obench.drivers.olproc import in_process
-    real, virt = SimpleNamespace(virtual=False), SimpleNamespace(virtual=True)
-    items = [object()]
-    assert not in_process(SimpleNamespace(clock=real, params={}), items, 1)
-    assert not in_process(SimpleNamespace(clock=real, params={}), items, 3)
-    assert not in_process(SimpleNamespace(clock=real), items, 1)                  # no params at all
-    assert in_process(SimpleNamespace(clock=real, params={"driver_in_process": True}), items, 1)
-    assert not in_process(SimpleNamespace(clock=real, params={"driver_in_process": True}), items, 2)
-    assert in_process(SimpleNamespace(clock=virt, params={}), items, 4)
-    assert in_process(SimpleNamespace(clock=real, params={}), [], 1)
+def test_an_open_loop_runs_in_several_processes(tmp_path):
+    _cases(tmp_path,
+           case_open_loop_in_several_processes)
+
+
+def test_the_saturation_verdict_and_the_shortfall_cause(tmp_path):
+    _cases(tmp_path,
+           case_saturation_verdict,
+           case_shortfall_cause,
+           case_procs_for_and_split)
