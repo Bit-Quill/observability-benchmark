@@ -239,7 +239,7 @@ def eng_fixture_bindings(tmp_path):
     return str(p)
 
 
-def test_d80_repost_stops_the_running_post_plan_after_its_unit_then_runs_the_new_one(tmp_path):
+def test_a_new_post_plan_stops_the_running_one_after_its_unit_then_runs(tmp_path):
     e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
     j = _to_running(e, "t0-r1")
     js = e.state["jobs"]["t0-r1"]
@@ -572,7 +572,7 @@ IDLE = {"cpu_a": 1.0, "cpu_b": 0.5, "busy": False, "done": None,
         "units": {u: {"attempt": 1, "status": "invalid"} for u in UNITS}}
 
 
-def test_tonights_sequence_two_halts_reruns_resume_postplan_lease_archive_teardown(eng, monkeypatch, tmp_path):
+def test_two_halts_reruns_resume_post_plan_lease_archive_and_teardown(eng, monkeypatch, tmp_path):
     j = _to_running(eng, "t0-r1")
     js = _halt(eng, j)
     assert js["phase"] == "halted" and js["resumes"] == 0
