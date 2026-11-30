@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -282,113 +281,6 @@ def docs() -> list:
     return out
 
 
-REAL = ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"]            # D-197: the three flavour campaigns, S then M
-REAL_DIR = os.path.join(DIR, "real")
-
-
-def trim(doc: dict) -> dict:
-    """What obench.report.compare reads of a campaign-report.json (D-189, D-197), nothing else."""
-    pick = lambda d, ks: {k: d[k] for k in ks if isinstance(d, dict) and k in d}
-    pt = (doc.get("tests") or {}).get("per_test") or {}
-    ing = {s: dict(pick(v, ["mean_rows_per_s", "timings"]), rounds={r: pick(x, ["rows", "seconds", "rows_per_s"])
-                                                                    for r, x in (v.get("rounds") or {}).items()})
-           for s, v in (pt.get("TC-ING-01") or {}).items() if isinstance(v, dict)}
-    c2 = {s: dict(pick(v, ["differences"]), rounds={r: pick(x, ["frontend", "engine", "pull_unique", "pull_same",
-                                                                 "differences"]) for r, x in (v.get("rounds") or {}).items()})
-          for s, v in (pt.get("TC-CAL-02") or {}).items() if isinstance(v, dict)}
-    mg = doc.get("merged") or {}
-    return {
-        "runs": [pick(r, ["run_id", "rounds", "plan", "attempts"]) | {"record": pick(r.get("record") or {},
-                                                                                  ["code_hash", "name"]),
-                                                          "sensitivity": pick(r.get("sensitivity") or {},
-                                                                              ["overall", "added", "values",
-                                                                               "other_gate"])}
-                 for r in doc.get("runs") or []],
-        "merged": {"overall": pick(mg.get("overall") or {}, ["geomean", "per_stack", "per_stack_ci", "n"]),
-                   "queries": {q: pick(v, ["geomean", "os_ms", "ch_ms", "per_stack_log_sd", "per_stack"])
-                               for q, v in (mg.get("queries") or {}).items()},
-                   "common": pick(mg.get("common") or {}, ["ids", "n"]), "ingest": mg.get("ingest") or {},
-                   **({"one_system": mg["one_system"]} if mg.get("one_system") else {})},
-        "exclusions": doc.get("exclusions") or [],
-        "tests": {"tests_ran": (doc.get("tests") or {}).get("tests_ran") or [],
-                  "cost": {r: pick(v, ["hours", "usd", "usd_per_h", "sut_usd_per_h", "os_external", "own_usd_per_h",
-                                       "own_usd", "external_os_usd_per_h", "external_os_usd", "scored_attempt_only",
-                                       "earlier_attempts"])
-                           for r, v in ((doc.get("tests") or {}).get("cost") or {}).items()},
-                  **({"serial_params": doc["tests"]["serial_params"]} if (doc.get("tests") or {}).get("serial_params")
-                     else {}),
-                  "per_test": {"TC-SER-01": pt.get("TC-SER-01") or {}, "TC-SER-02": pt.get("TC-SER-02") or {},
-                               "TC-ING-01": ing, "TC-CAL-02": c2, "TC-VAL-01": pt.get("TC-VAL-01") or {},
-                               "TC-CAL-01": {s: dict(pick(v, ["geomean_p50"]), rounds={r: pick(x, ["p50", "n"]) for r, x
-                                                                                       in (v.get("rounds") or {}).items()})
-                                             for s, v in (pt.get("TC-CAL-01") or {}).items() if isinstance(v, dict)}}},
-        "systems": {"datasets": {t: pick(v, ["manifest_sha256", "rows"]) for t, v in
-                                 ((doc.get("systems") or {}).get("datasets") or {}).items()},
-                    "hardware": {rid: dict(pick(h, ["region", "az_id", "topology"]),
-                                           os=dict(pick(h.get("os") or {}, ["count", "instance_type", "external",
-                                                                            "ebs", "engine_mode", "endpoint"]),
-                                                   declared=pick((h.get("os") or {}).get("declared") or {},
-                                                                 ["az", "storage"]),
-                                                   masters=pick((h.get("os") or {}).get("masters") or {},
-                                                                ["count", "instance_type"])),
-                                           ch=pick(h.get("ch") or {}, ["count", "instance_type"]),
-                                           client_spec=pick(h.get("client_spec") or {}, ["count", "instance_type"]))
-                                 for rid, h in ((doc.get("systems") or {}).get("hardware") or {}).items()},
-                    "versions": {rid: pick(v, ["os_version_number", "os_engine_version", "ch_versions"])
-                                 for rid, v in ((doc.get("systems") or {}).get("versions") or {}).items()},
-                    "os_identity": (doc.get("systems") or {}).get("os_identity") or {},
-                    **({"os_cluster_settings": doc["systems"]["os_cluster_settings"]}          # D-271
-                       if (doc.get("systems") or {}).get("os_cluster_settings") else {}),
-                    **({"os_shard_placement": {rid: pick(v or {}, ["line"]) for rid, v in             # D-274
-                                               doc["systems"]["os_shard_placement"].items()}}
-                       if (doc.get("systems") or {}).get("os_shard_placement") else {}),
-                    "os_live": {rid: {"captured_at": v.get("captured_at"), "indices": {
-                        n: pick(x, ["settings"]) for n, x in (v.get("indices") or {}).items()}}
-                        for rid, v in ((doc.get("systems") or {}).get("os_live") or {}).items()}},
-        "serial_failures": doc.get("serial_failures") or [], "ch_system": doc.get("ch_system"),
-        **({"warmup_failures": doc["warmup_failures"]} if "warmup_failures" in doc else {}),      # D-233
-        "catalog": doc.get("catalog") or {},
-    }
-
-
-def scrub(doc: dict, k: int) -> dict:
-    """The repository's rules for test data: the documented placeholder account id, no real endpoint, domain or stack
-    name (AGENTS.md); trim() keeps no host, address or instance id. Every number stays as measured."""
-    txt = json.dumps(doc, sort_keys=True)
-    for i in ((doc.get("systems") or {}).get("os_identity") or {}).values():
-        for host in re.findall(r"https://([^\"/]+)", i.get("endpoint") or ""):
-            # the endpoint's environment kept as a placeholder label: `es` (production) or `es-test` (any other)
-            svc = host.split(".")[-3] if host.count(".") >= 3 else "es"
-            txt = txt.replace(host, HOST[len("https://"):] + str(i.get("region")) + (
-                ".es.amazonaws.com" if svc == "es" else ".es-test.amazonaws.com"))
-        if i.get("domain_name"):
-            txt = re.sub(r"\b%s\b" % re.escape(i["domain_name"]), "bench-dom-%d" % k, txt)
-    txt = re.sub(r"(?<![0-9.])[0-9]{12}(?![0-9])", "123456789012", txt)
-    txt = re.sub(r"\bp0[a-z]{2}[0-9][a-z0-9]*", "stk%d" % k, txt)
-    return json.loads(txt)
-
-
-def write_real(src: str) -> None:
-    """D-197: the real-data fixtures from the merged reports in src/<campaign>-<tier>/ (the three flavour campaigns),
-    trimmed to what the comparison reads and scrubbed (scrub), and their expected comparison (expected-real.json)."""
-    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
-    from obench.report import compare
-    os.makedirs(REAL_DIR, exist_ok=True)
-    ds, names = [], []
-    for t in ("S", "M"):
-        for k, c in enumerate(REAL):
-            f = os.path.join(src, "%s-%s" % (c, t))
-            d = scrub(trim(compare.load(f + ".json" if os.path.isfile(f + ".json") else f)), k + 1)
-            with open(os.path.join(REAL_DIR, "%s-%s.json" % (c, t)), "w", encoding="utf-8") as f:
-                json.dump(d, f, sort_keys=True, separators=(",", ":"))
-                f.write("\n")
-            ds.append(d)
-            names.append("%s-%s" % (c, t))
-    with open(os.path.join(DIR, "expected-real.json"), "w", encoding="utf-8") as f:
-        json.dump(compare.compare(ds, names), f, indent=1, sort_keys=True)
-        f.write("\n")
-
-
 def write() -> None:
     sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
     from obench.report import compare
@@ -406,5 +298,3 @@ def write() -> None:
 
 if __name__ == "__main__":
     write()
-    if len(sys.argv) > 1:          # python tests/compare_fixtures.py <dir of the flavour campaigns' merged reports>
-        write_real(sys.argv[1])

@@ -17,16 +17,16 @@ S and M of W1 ran on two separate stacks each (A and B). The
 [combined summary page](results/p1-os39-np2/rr-p1-os39-np2-np2-w2-combined-summary.html) has every query, interval
 and check; [its README](results/p1-os39-np2/README.md) says how it was made.
 
-| Workload | Run | Rows | Scored queries | Typical query, OS-OPT | Typical query, CH | OS-OPT time against CH | Disk, OS-OPT / CH |
+| Workload | Run | Rows (W1: logs + spans) | Scored queries | Typical query, OS-OPT | Typical query, CH | OS-OPT time against CH | Disk, OS-OPT / CH |
 |---|---|---|---|---|---|---|---|
-| W1 | XS | 20 M | 43 | 48.7 ms | 25.4 ms | +91% | 1.23 |
-| W1 | S-A | 200 M | 44 | 87.0 ms | 41.9 ms | +108% | 1.29 |
-| W1 | S-B | 200 M | 44 | 84.6 ms | 42.4 ms | +100% | 1.28 |
-| W1 | M-A | 2 B | 42 | 178.1 ms | 77.0 ms | +131% | 1.41 |
-| W1 | M-B | 2 B | 42 | 176.7 ms | 73.7 ms | +140% | 1.47 |
-| W2 | XS | 1 M | 19 | 20.1 ms | 12.7 ms | +58% | 0.72 |
-| W2 | S | 100 M | 19 | 32.2 ms | 20.4 ms | +58% | 0.99 |
-| W2 | M | 1 B | 19 | 51.1 ms | 34.1 ms | +50% | 0.99 |
+| W1 | XS | 20 million | 43 | 48.7 ms | 25.4 ms | +91% | 1.23 |
+| W1 | S-A | 200 million | 44 | 87.0 ms | 41.9 ms | +108% | 1.29 |
+| W1 | S-B | 200 million | 44 | 84.6 ms | 42.4 ms | +100% | 1.28 |
+| W1 | M-A | 2 billion | 42 | 178.1 ms | 77.0 ms | +131% | 1.41 |
+| W1 | M-B | 2 billion | 42 | 176.7 ms | 73.7 ms | +140% | 1.47 |
+| W2 | XS | 1 million | 19 | 20.1 ms | 12.7 ms | +58% | 0.72 |
+| W2 | S | 100 million | 19 | 32.2 ms | 20.4 ms | +58% | 0.99 |
+| W2 | M | 1 billion | 19 | 51.1 ms | 34.1 ms | +50% | 0.99 |
 
 The typical query time is the geometric mean of the scored queries' hot medians. "OS-OPT time against CH" is the
 geometric mean of the per-query OS-OPT / CH ratios: +100% means that OS-OPT takes twice as long. "Disk" is OS-OPT's
@@ -44,8 +44,9 @@ only.
 - Documented baseline. The headline uses each system's documented configuration. The result and filter caches of
   both systems are off ([test plan 6](docs/test-plan.md#6-tuning-tiers),
   [Appendix A](docs/test-plan.md#appendix-a-t0-configuration-baseline)).
-- Same measurement. One driver measures the client round trip, after 10 warm-ups. Bootstrap intervals and an A/A
-  noise floor decide each verdict ([test plan 8-10](docs/test-plan.md#8-cache-warm-up-and-temperature-protocol)).
+- Same measurement. One driver measures the client round trip, after 10 warm-ups. A difference counts only when
+  its 95% bootstrap interval does not include equal times and it is larger than the noise limit (the tie rule)
+  ([test plan 8-10](docs/test-plan.md#8-cache-warm-up-and-temperature-protocol)).
 - Nothing silent. Errors, timeouts and truncation are counted. A unit that fails a gate is kept and listed
   ([validity gates](docs/test-plan.md#11-validity-gates)).
 
@@ -86,10 +87,11 @@ only.
 
 You need:
 
-- An AWS account with an administrator profile, the AWS CLI v2, python3 3.9 or later, git, ssh and curl.
-- On-demand vCPU quota (`L-1216C47A`): 112 vCPU per stack, plus 8 for the controller and a build host. The W1
-  campaign runs five stacks at once (568 vCPU); both campaigns at once need 902. The engine queues a job whose stack
-  does not fit.
+- An AWS account with an administrator profile, the AWS CLI v2, Python 3.9 or later, git, ssh and curl.
+- On-demand EC2 vCPU quota (Service Quotas code `L-1216C47A`): 112 vCPU per stack, plus 8 for the controller and the
+  temporary Mission Control build host. The W1 campaign runs five stacks at once (568 vCPU); both campaigns at once
+  need 902. The engine queues a job whose stack does not fit. Check the current value with
+  `aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-west-1`.
 - The spec's datasets in an S3 bucket, built from the committed seed tables
   ([data generation section 10](docs/data-generation.md#10-regenerating-in-a-fresh-account)).
 - Your SSH source address (`<your-ip>/32`).

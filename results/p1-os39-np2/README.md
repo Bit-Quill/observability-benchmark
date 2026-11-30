@@ -14,7 +14,8 @@ run, with intervals, verdicts, storage, load, errors, exclusions and the method.
 - Systems: OpenSearch 3.9.0 with the Optimized engine (service software `OpenSearch_3_9_R20261119-P2`) against
   ClickHouse 26.10.5.57, in eu-west-1, on 8 stacks of topology `headline-v2-euw1` in one AZ ID. All OpenSearch
   domains had the same tracked settings; the page's settings section lists them.
-- Code: the runs used commit `22e7460`. The page was built at commit `67daa67` with `obench report --combined`.
+- Code: the runs used commit `b4831cb` (tag `p1-os39-np2`). The page was built at commit `7a994b0` with
+  `obench report --combined`.
 - The [test plan](../../docs/test-plan.md) describes the method; its section 13 gives the run matrix.
 
 ## How it was checked
@@ -33,13 +34,15 @@ obench report --public-copy GENERATED.html rr-p1-os39-np2-np2-w2-combined-summar
 
 The step replaces each data or Mission Control bucket name by `<bucket>`, each ARN by `<arn>` and each AWS endpoint
 by `<endpoint>`. It refuses to write while an account id, ARN, AWS host, instance id, or IPv4 address other than a
-version string is left. For this page it replaced one string, the data bucket in `s3://<bucket>/runs/`. Nothing else
-differs, and the embedded data model is byte-identical.
+version string is left. For this page it replaced one string, the data bucket in `s3://<bucket>/runs/`. The page was
+built before it carried the licence texts of the d3 script and the IBM Plex Sans font it inlines, so the step also
+added them, at the end of the "Where the numbers come from" section, as a current build writes them (D-413). Nothing
+else differs, and the embedded data model is byte-identical.
 
 | File | SHA-256 |
 |---|---|
 | generated page | `b31d8163f593433a579f2d45801729118ed46999331d4aae26862cde29c87ceb` |
-| this copy | `ff76d37ae56ccf32bf9d51629bb93bb838da14d9efe31ddfa77073ce39f2e77b` |
+| this copy | `b8b8e6113f2dd392e720436e8e95701ce58983b77a0d110fb9137b7ebd48171a` |
 
 ## Regenerate it
 
