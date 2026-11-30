@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""purge_v2: refused prefixes, occurrence classes, the host-disk purge (python -m pytest tools/regen)."""
+"""purge_v2: refused targets and paths, the host-disk purge after a dry run, occurrence classes (python -m pytest
+tools/regen)."""
 import json
 import os
 import sys
@@ -12,37 +13,60 @@ import purge_v2 as pv  # noqa: E402
 N = "4" * 12
 
 
-def test_refuses_current_data_and_empty_prefixes():
+def test_refuses_current_data_raw_captures_and_unsafe_paths(tmp_path):
     for t in ("bkt/datasets/v3/M/42/", "bkt/samples/v3/XS-sortbug-repro/", "bkt/capture/", "bkt/", "bkt/datasets/M"):
         with pytest.raises(SystemExit):
             pv.main(["s3", "--target", t])
+    kf = tmp_path / "keys"
+    for keys, extra in ((["capture/capture-u200.tar.zst"], []),
+                        (["capture/v3/capture-u200.tar.zst"], ["--allow-raw-capture"]),
+                        (["datasets/v3/M/42/manifest.json"], ["--allow-raw-capture"])):
+        kf.write_text("\n".join(keys))
+        with pytest.raises(SystemExit):
+            pv.main(["keys", "--target", "bkt", "--keys-file", str(kf)] + extra)
+    v3 = tmp_path / "v3"
+    v3.mkdir()
+    for bad in ("/", str(v3), str(tmp_path / "missing")):
+        with pytest.raises(SystemExit):
+            pv.main(["paths", "--path", bad])
 
 
-def test_classify_occurrences():
-    text = ('{"cloud.account.id":"%s"} s3://obench-data-%s/runs/x arn:aws:iam::%s:role/r '
-            'note %s') % (N, N, N, N)
-    assert pv._classify(text, [N]) == {"data_row": 1, "reference": 2, "other": 1}
-    assert pv._classify("nothing here", [N]) == {"data_row": 0, "reference": 0, "other": 0}
-
-
-def test_local_deletes_only_old_datasets(tmp_path, capsys):
+def test_deletes_only_old_datasets_and_the_named_paths_after_a_dry_run(tmp_path, capsys):
+    data = tmp_path / "data"
+    data.mkdir()
     for d, ver in (("M", "0.2.0"), ("S", "0.3.0"), ("pbtmp", None)):
-        p = tmp_path / d
+        p = data / d
         p.mkdir()
         (p / "x.parquet").write_bytes(b"0" * 10)
         if ver:
             (p / "manifest.json").write_text(json.dumps({"version": ver}))
-    pv.main(["local", "--root", str(tmp_path)])
-    assert sorted(os.listdir(tmp_path)) == ["M", "S", "pbtmp"]          # dry run
+    pv.main(["local", "--root", str(data)])
+    assert sorted(os.listdir(data)) == ["M", "S", "pbtmp"]          # dry run
     capsys.readouterr()
-    pv.main(["local", "--root", str(tmp_path), "--delete"])
+    pv.main(["local", "--root", str(data), "--delete"])
     out = json.loads(capsys.readouterr().out)
-    assert sorted(os.listdir(tmp_path)) == ["S"] and out["left_old"] == 0
+    assert sorted(os.listdir(data)) == ["S"] and out["left_old"] == 0
     with pytest.raises(SystemExit):
         pv.main(["local", "--root", "/"])
+    capsys.readouterr()
+    d = tmp_path / "raw" / "u200"
+    d.mkdir(parents=True)
+    (d / "logs.jsonl").write_text("x" * 10)
+    f = tmp_path / "capture-u200.tar.zst"
+    f.write_bytes(b"y" * 5)
+    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f)])
+    assert d.exists() and f.exists()
+    capsys.readouterr()
+    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f), "--delete"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["bytes"] == 15 and out["left"] == 0 and not f.exists()
 
 
-def test_parquet_text_walks_nested_columns_with_ns_timestamps():
+def test_classifies_occurrences_also_in_nested_parquet_columns():
+    text = ('{"cloud.account.id":"%s"} s3://obench-data-%s/runs/x arn:aws:iam::%s:role/r '
+            'note %s') % (N, N, N, N)
+    assert pv._classify(text, [N]) == {"data_row": 1, "reference": 2, "other": 1}
+    assert pv._classify("nothing here", [N]) == {"data_row": 0, "reference": 0, "other": 0}
     import io
 
     import pyarrow as pa
@@ -57,32 +81,3 @@ def test_parquet_text_walks_nested_columns_with_ns_timestamps():
     text = pv._parquet_text(buf.getvalue())
     assert N in text and "cloud.account.id" in text and "e" in text
     assert pv._classify('"cluster_name": "%s:obench-x", "account": "%s"' % (N, N), [N])["reference"] == 2
-
-
-def test_keys_raw_capture_only_with_the_flag(tmp_path):
-    kf = tmp_path / "keys"
-    for keys, extra in ((["capture/capture-u200.tar.zst"], []),
-                        (["capture/v3/capture-u200.tar.zst"], ["--allow-raw-capture"]),
-                        (["datasets/v3/M/42/manifest.json"], ["--allow-raw-capture"])):
-        kf.write_text("\n".join(keys))
-        with pytest.raises(SystemExit):
-            pv.main(["keys", "--target", "bkt", "--keys-file", str(kf)] + extra)
-
-
-def test_paths_deletes_and_refuses(tmp_path, capsys):
-    d = tmp_path / "raw" / "u200"
-    d.mkdir(parents=True)
-    (d / "logs.jsonl").write_text("x" * 10)
-    f = tmp_path / "capture-u200.tar.zst"
-    f.write_bytes(b"y" * 5)
-    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f)])
-    assert d.exists() and f.exists()
-    capsys.readouterr()
-    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f), "--delete"])
-    out = json.loads(capsys.readouterr().out)
-    assert out["bytes"] == 15 and out["left"] == 0 and not f.exists()
-    v3 = tmp_path / "v3"
-    v3.mkdir()
-    for bad in ("/", str(v3), str(tmp_path / "missing")):
-        with pytest.raises(SystemExit):
-            pv.main(["paths", "--path", bad])
