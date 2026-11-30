@@ -1,135 +1,89 @@
-# observability-benchmark
+# OpenSearch Service and ClickHouse observability benchmark
 
-This repository benchmarks Amazon OpenSearch Service with the Optimized engine for log analytics (OS-OPT) against
-open-source ClickHouse (CH) for observability logs and traces. Both systems run on matched hardware: 3 data nodes of
-16 vCPU and 128 GiB each, with the same gp3 volumes, in one availability zone. Both load the same generated
-OpenTelemetry data, and every query's answers are checked on both systems before it is timed. The labels are defined
-in the [glossary](docs/glossary.md).
+This repository contains the benchmark machinery behind the [Beyond the Stopwatch: OpenSearch's Columnar Engine vs ClickHouse on a Billion Logs and Traces](https://www.improving.com/thoughts/blog/opensearch-columnar-engine-vs-clickhouse/) blog post. The benchmark compares Amazon OpenSearch Service's columnar engine against open source ClickHouse using logs and traces. Amazon Web Services (AWS) commissioned the study, and it was performed by Improving.
 
-Amazon Web Services (AWS) commissioned this benchmark from Improving. AWS's OpenSearch team contributed to the
-OpenSearch index layouts and settings; the [decision log](docs/decisions.md) records each change and its source.
+The blog post reports the findings, and summarizes some of the benchmarking process. This README is intended to augment the post, and provide full detail on the benchmark.
 
-## Result
+## Results
 
-The published run is OpenSearch 3.9 against ClickHouse 26.10.5.57 in eu-west-1, in two campaigns on 28 November
-2026. W1 is OpenTelemetry logs and spans (up to 44 scored queries); W2 is one container-log table (19 scored queries).
-S and M of W1 ran on two separate stacks each (A and B). The
-[combined summary page](results/p1-os39-np2/rr-p1-os39-np2-np2-w2-combined-summary.html) has every query, interval
-and check; [its README](results/p1-os39-np2/README.md) says how it was made.
+Typical query time in the published run:
 
-| Workload | Run | Rows (W1: logs + spans) | Scored queries | Typical query, OS-OPT | Typical query, CH | OS-OPT time against CH | Disk, OS-OPT / CH |
-|---|---|---|---|---|---|---|---|
-| W1 | XS | 20 million | 43 | 48.7 ms | 25.4 ms | +91% | 1.23 |
-| W1 | S-A | 200 million | 44 | 87.0 ms | 41.9 ms | +108% | 1.29 |
-| W1 | S-B | 200 million | 44 | 84.6 ms | 42.4 ms | +100% | 1.28 |
-| W1 | M-A | 2 billion | 42 | 178.1 ms | 77.0 ms | +131% | 1.41 |
-| W1 | M-B | 2 billion | 42 | 176.7 ms | 73.7 ms | +140% | 1.47 |
-| W2 | XS | 1 million | 19 | 20.1 ms | 12.7 ms | +58% | 0.72 |
-| W2 | S | 100 million | 19 | 32.2 ms | 20.4 ms | +58% | 0.99 |
-| W2 | M | 1 billion | 19 | 51.1 ms | 34.1 ms | +50% | 0.99 |
+| Workload | Data size | OpenSearch Service | ClickHouse | OpenSearch Service takes |
+|---|---|---|---|---|
+| OpenTelemetry | 10 million logs + 10 million spans | 48.7 ms | 25.4 ms | 1.91× as long |
+| OpenTelemetry | 100 million + 100 million | 84.6–87.0 ms | 41.9–42.4 ms | 2.00–2.08× as long |
+| OpenTelemetry | 1 billion + 1 billion | 176.7–178.1 ms | 73.7–77.0 ms | 2.31–2.40× as long |
+| Container-log | 1 million rows | 20.1 ms | 12.7 ms | 1.58× as long |
+| Container-log | 100 million rows | 32.2 ms | 20.4 ms | 1.58× as long |
+| Container-log | 1 billion rows | 51.1 ms | 34.1 ms | 1.50× as long |
 
-The typical query time is the geometric mean of the scored queries' hot medians. "OS-OPT time against CH" is the
-geometric mean of the per-query OS-OPT / CH ratios: +100% means that OS-OPT takes twice as long. "Disk" is OS-OPT's
-stored bytes as a multiple of ClickHouse's. These results hold for this workload, data, hardware and configuration
-only.
+The typical query time is the geometric mean across the queries of a workload. The ranges cover the two copies of the setup that ran at that size.
 
-## How the tests were run
+The OpenTelemetry figures leave out one query at 10 million, which didn't pass the answer check. They leave out two at 1 billion, where OpenSearch Service returned errors or hit the 60-second limit.
 
-- Same hardware where it can be controlled. Every difference that cannot be removed is listed in each report
-  ([test plan 3.1](docs/test-plan.md#31-mapping)).
-- Same bytes. Both systems load the same Parquet files, and a row check compares counts and totals with the files
-  after every load ([data generation](docs/data-generation.md)).
-- Same question. Every query's answers are compared by a fixed rule before it is timed. Approximate aggregates are
-  compared with an exact reference ([workloads section 3](docs/workloads.md#3-answer-equivalence-rules)).
-- Documented baseline. The headline uses each system's documented configuration. The result and filter caches of
-  both systems are off ([test plan 6](docs/test-plan.md#6-tuning-tiers),
-  [Appendix A](docs/test-plan.md#appendix-a-t0-configuration-baseline)).
-- Same measurement. One driver measures the client round trip, after 10 warm-ups. A difference counts only when
-  its 95% bootstrap interval does not include equal times and it is larger than the noise limit (the tie rule)
-  ([test plan 8-10](docs/test-plan.md#8-cache-warm-up-and-temperature-protocol)).
-- Nothing silent. Errors, timeouts and truncation are counted. A unit that fails a gate is kept and listed
-  ([validity gates](docs/test-plan.md#11-validity-gates)).
+The benchmark [results page](results/p1-os39-np2/rr-p1-os39-np2-np2-w2-combined-summary.html) contains the full results of the published run. Beyond what's in the blog post, it has:
 
-## Documentation
+- All 44 queries of the OpenTelemetry workload
+- All 19 queries of the container-log workload
+- Every data size, and both copies of the setup
+- Intervals, errors, storage sizes, and settings used
 
-| Goal | Document | What it holds |
-|---|---|---|
-| Understand the method | [test strategy](docs/test-strategy.md) | questions, fairness principles, failure modes, scoring |
-| | [test plan](docs/test-plan.md) | systems, hardware, data, tests, protocol, statistics, gates, cost |
-| | [workloads](docs/workloads.md) | the W1 and W2 queries and their answer rules |
-| | [data generation](docs/data-generation.md) | seed capture, the generator, schemas, tiers |
-| | [glossary](docs/glossary.md) | the project's labels |
-| Trust the results | [results/p1-os39-np2/](results/p1-os39-np2/) | the published page and how it was checked |
-| | [test purposes](docs/test-purpose.md) | each test and gate in plain words |
-| | [decision log](docs/decisions.md) | each decision with its alternatives and reason |
-| | [pilot report](docs/pilot/pilot-report.md) | the functional pilot that shaped the plan |
-| Reproduce a run | [operations](docs/operations.md) | deploy, run, rerun, read results, tear down |
-| | [execution plan](docs/execution-plan.md) | phases, dependencies, operational risks |
-| Change the code | [design](docs/design.md) | components, run lifecycle, campaign engine, Mission Control |
-| | [architecture](docs/architecture.md) | where each part runs, network rules, data path |
-| | [AGENTS.md](AGENTS.md) | the entry point for coding agents and `skills/` |
-| | [third-party software](docs/third-party.md) | versions and licences |
+GitHub doesn't display HTML files as pages. Download the file, or clone the repository, and open it in a browser.
 
-## Repository layout
+## Names used in this repository
+
+The blog post uses full names for some things that are abbreviated in the repository.
+
+| In the blog post | In this repository |
+|---|---|
+| Amazon OpenSearch Service with the columnar engine | `OS-OPT` |
+| Open source ClickHouse | `CH` |
+| The OpenTelemetry workload | `W1`, queries `Q1` to `Q44` |
+| The container-log workload | `W2`, queries `W1` to `W19` |
+| 10 million, 100 million, and 1 billion logs, plus the same number of spans | tiers `XS`, `S`, and `M` of `W1` |
+| 1 million, 100 million, and 1 billion container-log rows | tiers `XS`, `S`, and `M` of `W2` |
+| First and second copy of the setup | stacks `A` and `B`: `S-A`, `S-B`, `M-A`, `M-B` |
+
+The [glossary](docs/glossary.md) defines other helpful labels.
+
+## What's in the repository
 
 | Path | Content |
 |---|---|
-| `harness/` | the `obench` package: CLI, conductor, drivers, loaders, answer checker, gates, report, campaign engine |
-| `generator/` | the `obgen` data generator and its seed tables ([README](generator/README.md)) |
-| `queries/`, `schemas/` | the query catalog, and the ClickHouse DDL and OpenSearch index bodies |
-| `plans/`, `campaigns/` | test plans, and the specs of the two published campaigns |
-| `deploy/`, `infra/` | deploy scripts, topologies, host bootstrap, CloudFormation templates |
-| `mission-control/` | the dashboard app |
-| `samples/`, `results/` | reference manifests and pools of the datasets; published results pages |
-| `tools/` | `check_all.sh`, `run_status.py`, generators of derived files, data regeneration |
+| [`generator/`](generator/) | the data generators and their seed data |
+| [`schemas/`](schemas/) | the OpenSearch index definitions and the ClickHouse table definitions |
+| [`queries/`](queries/) | engine-specific query text for both workloads|
+| [`harness/`](harness/), [`plans/`](plans/), [`campaigns/`](campaigns/) | the code that runs the tests, the test plans, and the specs of the published run |
+| [`deploy/`](deploy/), [`infra/`](infra/) | the scripts and templates that create the AWS resources |
+| [`mission-control/`](mission-control/) | a dashboard for watching a run |
+| [`results/`](results/) | the results of completed benchmark runs |
+| [`docs/`](docs/) | the method, the workloads, the decisions, and the operator manual |
+| [`tools/`](tools/), [`samples/`](samples/) | helper scripts and generated dataset manifests |
+| [`skills/`](skills/), [`AGENTS.md`](AGENTS.md) | instructions for coding agents |
 
-## Reproduce
+## Method
 
-You need:
+The blog post summarizes how the tests ran. The full detail is in these documents:
 
-- An AWS account with an administrator profile, the AWS CLI v2, Python 3.9 or later, git, ssh and curl.
-- On-demand EC2 vCPU quota (Service Quotas code `L-1216C47A`): 112 vCPU per stack, plus 8 for the controller and the
-  temporary Mission Control build host. The W1 campaign runs five stacks at once (568 vCPU); both campaigns at once
-  need 902. The engine queues a job whose stack does not fit. Check the current value with
-  `aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-west-1`.
-- The spec's datasets in an S3 bucket, built from the committed seed tables
-  ([data generation section 10](docs/data-generation.md#10-regenerating-in-a-fresh-account)).
-- Your SSH source address (`<your-ip>/32`).
+- The [test plan](docs/test-plan.md) covers the tests to be run, along with the systems, versions, and data to be used.
+- [Workloads](docs/workloads.md) lists every query, its purpose, and its category.
+- The [decision log](docs/decisions.md) records each decision we made during development with alternatives and reasons.
 
-`up` deploys a controller, copies and checks the data, starts Mission Control and runs the W1 campaign: its engine
-deploys the five stacks. `campaign-add` adds the W2 campaign on three new stacks of the same controller; its S and M
-jobs start after the XS job, when the operator sends the signal `np2-w2-go`. `down` removes everything and checks
-that nothing is left:
+## Reproduce the run
 
-```
-./deploy/up.sh --profile <profile> --region eu-west-1 --az-id euw1-az2 --campaign-id <id> \
-    --spec campaigns/p1-os39-np2.yaml --ssh-cidr <your-ip>/32 --dataset-root s3://<bucket>/
-./deploy/campaign-add.sh --profile <profile> --region eu-west-1 --campaign-id <id> \
-    --spec campaigns/p1-os39-np2-w2.yaml --new-stack WX --new-stack WS --new-stack WM --tree <commit>
-./deploy/down.sh --profile <profile> --region eu-west-1 --campaign-id <id>
-```
+Reproducing the published run may prove cost prohibitive due to the required AWS resources. Each run requires eight resource stacks, and each stack is charged for every hour it is running. A stack contains an OpenSearch Service domain, three ClickHouse nodes, and two load clients.
 
-A new domain can get a later OpenSearch service software build than the pinned one; the run then stops at gate
-G-01 ([reproduce the published run](docs/operations.md#41-reproduce-the-published-run) says what to do).
+You will need an AWS account with an administrator profile, and enough EC2 vCPU quota for the stacks. [Operations, section 4.1](docs/operations.md#41-reproduce-the-published-run) gives the procedure to follow.
 
-A stack costs money every hour it is up. [operations.md](docs/operations.md) gives every step:
-[prerequisites](docs/operations.md#2-prerequisites), [deploy and tear down](docs/operations.md#3-deploy-and-tear-down),
-[campaigns](docs/operations.md#4-campaigns), [running tests by hand](docs/operations.md#5-running-tests-by-hand) and
-[reading the results](docs/operations.md#6-reading-the-results).
+At a high level, the steps are:
 
-## Limitations
+1. Generate the datasets and upload them to an S3 bucket.
+2. Run `deploy/up.sh` to deploy a controller, which creates the stacks and runs the OpenTelemetry workload.
+3. Run `deploy/campaign-add.sh` to add the container-log workload to the existing controller.
+4. Run `deploy/down.sh` to remove everything.
 
-- The results hold for this workload, data, hardware and configuration only, not for either product in general.
-- ClickHouse runs self-managed on EC2; managed ClickHouse services are not tested. The OS-OPT processor class is
-  assumed, because it is not documented.
-- One availability zone and no replicas. OS-OPT persists its files to S3; ClickHouse keeps one copy on gp3. The
-  hourly list prices differ for the same hardware ([cost model](docs/test-plan.md#12-cost-model)).
-- The published runs measure ingest, storage and serial latency (hot and first-run). Throughput, scenario and soak
-  tests are defined but not published. No cold test ran: node reboots failed on the tested build (gate G-16).
-- The data is generated and arrives in time order. Public datasets, late data, metrics and warm or cold storage
-  tiers are out of scope ([test plan section 1](docs/test-plan.md#1-scope-and-non-goals)).
+## License
 
-## Contributing and licence
+The code is licensed under the Apache License 2.0, see [LICENSE](LICENSE). [NOTICE](NOTICE) and [third-party software](docs/third-party.md) list third-party material and its licenses.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes the development setup, the checks and the rules for changes.
-The code is licensed under the Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+[CONTRIBUTING.md](CONTRIBUTING.md) describes how to propose a change.
