@@ -8,7 +8,7 @@ most, with the file that shows each. Propose the action to the operator before y
 | job `rejected`, alert `g01_mismatch` | `run_status.py campaign`, the job's `guards` | the domain's service-software build is not the spec's pin | the stack stays up and costs money; the operator decides (operations.md section 4.4) |
 | job waits with `waiting for dataset ...`, alert `data_wait` | job note | a dataset or its ready marker is missing in the job's data bucket | copy it (`references/datasets.md` of `skills/obench-run`) |
 | W2 job fails `dataset fetch/verify` | job note, `~/camp/prep.log` on client A | the W2 tier is missing, has no `pools.json`, or differs from `dataset.w2_pins` | upload it |
-| run halts `preflight_failed` | conductor `state.json`, G-14 detail | `search.concurrent.max_slice_count` is not the expected value | the domain's owner sets it, then `restart-<job>@<tag>` |
+| run halts `preflight_failed` | conductor `state.json`, G-14 detail | `search.concurrent.max_slice_count` is not the expected value | set it on the domain (`PUT _cluster/settings`, operations section 4.1), then `restart-<job>@<tag>` |
 | G-03 fails after a load | ingest unit `gates.json`, `load-check.json` | a group count or total differs from the dataset | `restart-<job>@<tag>` |
 | a load stops on an unresolved outcome, alert `auto_restart` | unit error, "Load errors" in the report | a request that may have been stored is never sent again | the engine restarts the round once; after a second stop, `restart-<job>@<tag>` |
 | G-04 fails on ClickHouse | `gates.json` detail | a node did not answer | check the host and `journalctl -u clickhouse-server` |

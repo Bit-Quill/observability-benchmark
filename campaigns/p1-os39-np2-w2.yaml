@@ -11,8 +11,9 @@
 # Caches (D-321): both OpenSearch index caches are off on the W2 index; ClickHouse runs every query of the timed units
 # with use_query_condition_cache = 0 and enable_filesystem_cache = 0.
 # Cluster settings: the domain must hold search.concurrent.max_slice_count equal to its data nodes' processor count
-# ("CPU": 16 on or2.4xlarge.search, also the default), or the run halts before its first unit. The domain's owner sets
-# it; the benchmark sets no cluster setting (D-270).
+# ("CPU": 16 on or2.4xlarge.search, also the harness's default expectation, D-403; AWS documents 2 as the service
+# default), or the run halts before its first unit. The operator sets it on the domain; the benchmark sets no
+# cluster setting (D-270).
 # Bind the stacks with `deploy/campaign-add.sh --spec campaigns/p1-os39-np2-w2.yaml --stack WX=<WX run> --stack
 # WS=<WS run> --stack WM=<WM run> --tree <commit>`. Adding the campaign starts XS; the signal np2-w2-go releases S
 # and M. The stacks stay up after the rounds (teardown: false).

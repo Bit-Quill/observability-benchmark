@@ -27,8 +27,10 @@ and check; [its README](results/p1-os39-np2/README.md) says how it was made.
 
 The typical query time is the geometric mean of the scored queries' hot medians. "OS-OPT time against CH" is the
 geometric mean of the per-query OS-OPT / CH ratios: +100% means that OS-OPT takes twice as long. "Disk" is OS-OPT's
-stored bytes as a multiple of ClickHouse's. These results hold for this workload, data, hardware and configuration
-only.
+stored bytes as a multiple of ClickHouse's. ClickHouse's W1 bytes include ClickStack's attribute and session id
+indexes, which the OS-OPT layouts do not build (at tier M, 18.4 GB of the 116.7 GB logs table, D-375). W2 compression
+differs: Parquet ZSTD level 3 on OS-OPT, ClickHouse's default LZ4 (D-376). These results hold for this workload, data,
+hardware and configuration only.
 
 ## How the tests were run
 
@@ -38,13 +40,23 @@ only.
   after every load ([data generation](docs/data-generation.md)).
 - Same question. Every query's answers are compared by a fixed rule before it is timed. Approximate aggregates are
   compared with an exact reference ([workloads section 3](docs/workloads.md#3-answer-equivalence-rules)).
-- Documented baseline. The headline uses each system's documented configuration. The result and filter caches of
-  both systems are off ([test plan 6](docs/test-plan.md#6-tuning-tiers),
+- Stated configuration. ClickHouse runs ClickStack's published tables for W1, and a table written for this
+  benchmark for W2, at the release's server defaults. OS-OPT runs index layouts written for this benchmark with AWS's
+  OpenSearch team ([test plan 3.2](docs/test-plan.md#32-topology)), and every domain holds
+  `search.concurrent.max_slice_count` 16, where AWS documents 2 as the service default. The result and filter caches
+  of both systems are off. The results page lists every setting with its source
+  ([test plan 6](docs/test-plan.md#6-tuning-tiers),
   [Appendix A](docs/test-plan.md#appendix-a-t0-configuration-baseline)).
 - Same measurement. One driver measures the client round trip, after 10 warm-ups. Bootstrap intervals and an A/A
   noise floor decide each verdict ([test plan 8-10](docs/test-plan.md#8-cache-warm-up-and-temperature-protocol)).
 - Nothing silent. Errors, timeouts and truncation are counted. A unit that fails a gate is kept and listed
   ([validity gates](docs/test-plan.md#11-validity-gates)).
+- Revised between campaigns. Queries, rules and settings are fixed before each campaign's timed runs. Between
+  campaigns, the OS-OPT index layouts, the expected slice count and some query texts of both systems were revised
+  with the earlier campaigns' results known. ClickHouse moved from the OpenTelemetry exporter's tables to
+  ClickStack's published tables (D-158) and kept them, so the OS-OPT layouts got more tuning effort than the
+  ClickHouse tables. The [decision log](docs/decisions.md) records each revision and its reason (for example D-367,
+  D-375, D-378 and D-404 for OS-OPT, D-293 and D-346 for query texts).
 
 ## Documentation
 
@@ -103,6 +115,10 @@ that nothing is left:
     --spec campaigns/p1-os39-np2-w2.yaml --new-stack WX --new-stack WS --new-stack WM --tree <commit>
 ./deploy/down.sh --profile <profile> --region eu-west-1 --campaign-id <id>
 ```
+
+Each domain must hold `search.concurrent.max_slice_count` equal to its data nodes' processor count (16). The
+benchmark sets no cluster setting, so a run on a new domain halts before its first unit until the operator sets it
+and restarts the job ([operations section 4.1](docs/operations.md#41-reproduce-the-published-run)).
 
 A new domain can get a later OpenSearch service software build than the pinned one; the run then stops at gate
 G-01 ([reproduce the published run](docs/operations.md#41-reproduce-the-published-run) says what to do).

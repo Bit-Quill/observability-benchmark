@@ -215,9 +215,10 @@ itself, checks and prepares them, and starts the five jobs. Then:
   the pre-built bodies at the `sweep-pb` setting. To measure them again, run a loader sweep (`obench ingest-sweep
   --help`) on a stack of the same topology.
 - Every run expects the cluster setting `search.concurrent.max_slice_count` equal to the data nodes' processor count
-  (`CPU`: 16 on `or2.4xlarge.search`, the default on that type). The benchmark sets no cluster setting
-  ([test-plan.md](test-plan.md) section 3.2). If the value differs, the run halts before its first unit: the domain's
-  owner sets it, then send `restart-<job>@<tag>` (section 4.3).
+  (`CPU`: 16 on `or2.4xlarge.search`; AWS documents 2 as the service default, and a new domain holds 2). The
+  benchmark sets no cluster setting ([test-plan.md](test-plan.md) section 3.2). If the value differs, the run halts
+  before its first unit: set it on the domain (`PUT _cluster/settings` with
+  `{"persistent": {"search.concurrent.max_slice_count": 16}}`), then send `restart-<job>@<tag>` (section 4.3).
 
 **4. Copy the W2 data and add the W2 campaign.** Upload the W2 tiers to the controller's data bucket (section 7.3),
 then add the campaign on three new stacks:
@@ -665,7 +666,7 @@ The last command runs the conductor against fake backends and writes a complete 
 | a job is `rejected` with the alert `g01_mismatch` | the domain's service-software build is not `pins.os_service_software` | the stack stays up and costs money: update the domain to the pin if it is offered (section 4.4), or pin the domain's build in a spec of your own |
 | a job waits with the note `waiting for dataset ...` (alert `data_wait`) | a tier, pre-built set or sample is missing in the job's data bucket, or has no ready marker | copy it (section 7); the job goes on by itself |
 | a W2 job fails in `preparing` with `dataset fetch/verify` | the W2 tier is missing, has no `pools.json`, or its manifest differs from `dataset.w2_pins` | upload it (section 7.3) |
-| a run halts before its first unit (`preflight_failed`) | a cluster setting the job expects (`search.concurrent.max_slice_count`) has another value | the domain's owner sets it; then `restart-<job>@<tag>` |
+| a run halts before its first unit (`preflight_failed`) | a cluster setting the job expects (`search.concurrent.max_slice_count`) has another value | set it on the domain (`PUT _cluster/settings`, section 4.1); then `restart-<job>@<tag>` |
 | a load stops on an unresolved outcome | OS-OPT answered items with 5xx, a bulk got no usable answer, or a ClickHouse insert failed; such a request may have been stored, so it is never sent again | after an OS-OPT stop the engine restarts the round once (alert `auto_restart`); after a second stop read "Load errors" in the report, then `restart-<job>@<tag>` |
 | G-03 fails after a load | a group count or total differs from the dataset | `restart-<job>@<tag>` drops the targets and loads again |
 | G-04 fails on ClickHouse | a node did not answer | check the host and `journalctl -u clickhouse-server` |

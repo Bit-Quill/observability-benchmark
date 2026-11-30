@@ -984,7 +984,7 @@ def test_both_views_state_the_value_and_what_the_setting_does(tmp_path):
     for concise in (False, True):
         h = logslayout.html({"r": r}, concise=concise)
         assert "Pre-filter threshold in effect 128 (engine default)" in h and "(D-345)" in h
-        assert "The next-round document recommends 1 for the daily layout" in h
+        assert "next-round layout document recommends 1 for the daily layout" in h
         assert "docs.opensearch.org/latest/api-reference/search-apis/search/" in h and "not a documented fact" in h
         assert "requested" not in h and "not measured" not in h
 

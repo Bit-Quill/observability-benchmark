@@ -17,7 +17,7 @@ published campaigns `p1-os39-np2` (W1) and `p1-os39-np2-w2` (W2), with results i
 | Hardware | 3 data nodes per system: `or2.4xlarge.search` and EC2 `r8g.4xlarge` (16 vCPU, 128 GiB), the same gp3 volume per node, one AZ. Published: topology `headline-v2-euw1`, eu-west-1, AZ ID `euw1-az2`. |
 | Data | Generated OpenTelemetry data: a captured OpenTelemetry Demo seed, amplified by the deterministic generator `obgen`. W1 tier M: 1 B log records and 1 B spans over 7 days. W2 tier M: 1 B container log rows. |
 | Queries | W1: 44 scored queries (`Q1`-`Q44`) and the unscored request-path reference `Q0`, PPL on OS-OPT and ClickHouse SQL on CH. W2: 19 scored queries (`W01`-`W19`). Every answer is checked before timing. |
-| Configuration | T0, the documented baseline of each system. Published: both OpenSearch index caches off; ClickHouse `use_query_condition_cache = 0` and `enable_filesystem_cache = 0` on every timed query; `search.concurrent.max_slice_count` equal to the data nodes' processor count (16). |
+| Configuration | T0 (section 6). Published: the OS-OPT index layouts of section 3.2; both OpenSearch index caches off; ClickHouse `use_query_condition_cache = 0` and `enable_filesystem_cache = 0` on every timed query; `search.concurrent.max_slice_count` equal to the data nodes' processor count (16), where AWS documents 2 as the service default. |
 | Tests | Setup checks, ingest, storage, answer checks, serial latency (hot, first-run), the A/A noise floor, time-range scaling; throughput, scenario and soak tests are defined and supported (section 7). |
 | Statistics | Client round-trip time, hierarchical bootstrap intervals on the ratios, an A/A noise floor and a tie rule (section 10). |
 | Cost | On-demand list prices of the stack's region, from the topology (section 12). |
@@ -92,14 +92,22 @@ types with gp3 at 6,000 IOPS and 500 MiB/s; `smoke` and `dev` are smaller.
 OS-OPT layouts. A job selects the OS-OPT index layout with `params.os_logs_layout` and `params.os_spans_layout`
 (`harness/obench/oslayout.py`, `harness/obench/osspans.py`). The published W1 campaign uses:
 
-- `ch-exact-np` for the logs (`schemas/opensearch/chexact/obench-logs-chexact-np-index.json`): it indexes the fields
-  ClickStack's `otel_logs` indexes and keeps every other field as a Parquet column only. The body tokenizer splits on
-  ASCII non-alphanumerics and lower-cases, as ClickHouse's text index on `lower(Body)` does. `severity.text` is
-  indexed, as OpenSearch indexes a keyword by default. `attributes.session.id` and `resource.attributes.service.name`
-  are not indexed, because an indexed filter field makes the scan lose its time-range pruning. No ingest pipeline.
-- `improved-np` for the spans (`schemas/opensearch/improved/obench-spans-improved-np-index.json`): the index set of
-  ClickStack's `otel_traces`, with no ingest pipeline, no `span_name.text`, and `rum.sessionId` and `http.route` not
-  indexed.
+- `ch-exact-np` for the logs (`schemas/opensearch/chexact/obench-logs-chexact-np-index.json`): it indexes the trace
+  id and the body, as ClickStack's `otel_logs` does, and keeps the other string fields as Parquet columns only. The
+  body tokenizer splits on ASCII non-alphanumerics and lower-cases, as ClickHouse's text index on `lower(Body)` does.
+  `severity.text` is indexed, as OpenSearch indexes a keyword by default; ClickHouse has no index on it.
+  `attributes.session.id` and `resource.attributes.service.name` are not indexed, because an indexed filter field
+  makes the scan lose its time-range pruning; ClickHouse indexes the session id. No ingest pipeline, so the six
+  attribute key and item arrays stay empty: ClickHouse's six attribute-map indexes have no counterpart (no query
+  reads them, D-347).
+- `improved-np` for the spans (`schemas/opensearch/improved/obench-spans-improved-np-index.json`): it indexes the
+  trace id, as ClickStack's `otel_traces` does, with no ingest pipeline (the four attribute arrays stay empty), no
+  `span_name.text`, and `rum.sessionId` and `http.route` not indexed. ClickHouse's attribute-map, `rum.sessionId`
+  and span-name text indexes have no counterpart.
+
+These layouts were written with AWS's OpenSearch team and revised between campaigns (D-313, D-367, D-375, D-404). Both
+systems' stored bytes include only the indexes they build: at tier M, ClickHouse's attribute indexes take 18.4 GB of
+its 116.7 GB logs table (D-375).
 
 The other layouts are `single` (the default), `daily` (one index per UTC day behind an alias), `ch-exact` (with an
 ingest pipeline) and `improved` (spans with a pipeline). The report compares, field by field, what each system
@@ -112,7 +120,8 @@ index block caches of both systems stay on. The report lists both systems' cache
 
 Cluster settings. The benchmark sets no OS-OPT cluster setting; G-14 records the tracked settings with their source
 before every OS-OPT unit. Every run expects `search.concurrent.max_slice_count` equal to the data nodes' processor
-count (16 on `or2.4xlarge.search`) and halts before its first unit otherwise; the domain's owner sets it. The shard
+count (16 on `or2.4xlarge.search`; AWS documents 2 as the service default) and halts before its first unit
+otherwise; the operator sets it on the domain, since the benchmark does not. The shard
 pre-filter `analytics.query.pre_filter_shard_size` is the domain's own value, read before the run and before every timed
 OS-OPT unit.
 
@@ -173,7 +182,7 @@ comparison", no number from it is compared or published, and gates that need ful
 
 | Tier | OS-OPT | CH | Published |
 |---|---|---|---|
-| T0 documented baseline (headline) | the index bodies of section 3.2 and Appendix A; refresh interval at the default; 0 replicas; service defaults, including settings the service does not let customers change, recorded by G-14 | ClickStack's table DDL as published; the release's server defaults; only the settings needed to run (paths, listen address, TLS, users) | yes |
+| T0 baseline (headline) | the index bodies of section 3.2 and Appendix A; refresh interval at the default; 0 replicas; service defaults, including settings the service does not let customers change, recorded by G-14, except `search.concurrent.max_slice_count` (16, section 3.2) and the other persistent cluster settings the report lists | ClickStack's table DDL as published; the release's server defaults; only the settings needed to run (paths, listen address, TLS, users) | yes |
 | T1 equal-effort tuning | GA index settings at creation (`index.sort.*`, `index.parquet.*`), field types, shard count, time-based indices, refresh interval, bulk size, client concurrency | GA table and query settings (`ORDER BY`, codecs, skip indexes, `LowCardinality`, `MATERIALIZED` columns, insert block size, parallelism) with `tier = 'Production'` only | defined, not run |
 
 T1 rules. No person or model picks the tuned settings. `plans/T1-candidates.yaml` lists, per system, the T0 baseline
