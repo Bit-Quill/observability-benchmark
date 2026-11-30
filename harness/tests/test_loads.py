@@ -10,7 +10,10 @@ import io
 import json
 import os
 import re
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -21,13 +24,14 @@ import pyarrow.parquet as pq
 import pytest
 import requests
 
-from obench import failedexec, gates
+from obench import catalog, failedexec, gates
 from obench.backends import pool
 from obench.backends.base import Result
 from obench.backends.chhttp import ChBackend, ChHttp, ch_result
 from obench.backends.ppl import OsHttp, os_result
 from obench.drivers import ingest
 from obench.loaders import ch_ndjson, multi, os_bulk, prebuilt
+from obench.loaders.osdocs import docs
 from obench.loaders.stream import Stream, StreamStalled, _tb_top
 from obench.rundir import Requests, write_json
 
@@ -431,6 +435,61 @@ def case_tb_top():
     assert _tb_top("") == "no traceback written"
 
 
+# ---------------------------------------- senders end with their parent
+TESTS = os.path.dirname(os.path.abspath(__file__))
+PARENT = r'''
+import json, sys, time
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from obench.loaders.stream import Stream
+st = Stream({"stream_class": "stream_fakes:FakeSender", "stream_procs": 2, "stream_stall_s": 60.0,
+            "stream_no_verify": True, "os_attr_layout": "typed"}, "os", batch_s=0.1)
+st.start("logs", 200.0, sys.argv[3])
+print(json.dumps([c["proc"].pid for c in st._procs]), flush=True)
+time.sleep(600)
+'''
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"       # exited, not yet reaped
+    except OSError:
+        return True
+
+
+def _until_stream(pred, limit):
+    end = time.time() + limit
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.1)
+    return pred()
+
+
+def case_senders_exit_when_their_parent_is_sigkilled(tmp_path):
+    p = subprocess.Popen([sys.executable, "-c", PARENT, os.path.join(catalog.REPO_ROOT, "harness"), TESTS,
+                          str(tmp_path)], stdout=subprocess.PIPE, text=True)
+    pids = []
+    try:
+        pids = json.loads(p.stdout.readline())
+        assert len(pids) == 2
+        time.sleep(2.0)                                   # the senders post while their parent lives
+        assert not any(_gone(x) for x in pids)
+        p.send_signal(signal.SIGKILL)
+        p.wait(timeout=10)
+        assert _until_stream(lambda: all(_gone(x) for x in pids), 5.0), "senders still running after their parent died"
+    finally:
+        if p.poll() is None:
+            p.kill()
+        for x in pids:
+            if not _gone(x):
+                os.kill(x, signal.SIGKILL)
+
+
 # ------------------------------------------------------------------ deterministic XS/S-shaped files
 def _maps(rng, n, pool, k):
     keys, vals, offs = [], [], [0]
@@ -679,9 +738,67 @@ def case_gives_up_after_the_reopen_limit():
         list(prebuilt.iter_bodies({"region": "r"}, entry, "b", "p", client=s3, sleep=lambda s: None))
 
 
-# ---------------------------------------- NDJSON worker, merge gates, live DDL and unmapped keys
+# ---------------------------------------- pre-built bodies
+def _parquet(tmp_path, n=50):
+    b = mapped_logs_batch()
+    t = pa.Table.from_batches([b] * (n // 2))
+    p = tmp_path / "data" / "logs" / "part-000000.parquet"
+    p.parent.mkdir(parents=True)
+    pq.write_table(t, p)
+    return p, t
+
+
+def case_build_matches_parquet_docs_and_splits_bodies(tmp_path):
+    p, t = _parquet(tmp_path, 50)
+    out = tmp_path / "pb" / "logs" / "part-000000.bulk.zst"
+    e = prebuilt.build_one(("logs", str(p), str(out), 2000, "typed"))       # tiny bodies: several frames
+    assert e["docs"] == 50 and len(e["bodies"]) > 3
+    assert sum(b[3] for b in e["bodies"]) == 50
+    data = out.read_bytes()
+    codec = pa.Codec("zstd")
+    raw = b"".join(codec.decompress(data[o:o + c], decompressed_size=r, asbytes=True) for o, c, r, _ in e["bodies"])
+    lines = raw.rstrip(b"\n").split(b"\n")
+    assert lines[0::2] == [b'{"index":{}}'] * 50
+    want = [json.loads(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
+            for b in t.to_batches() for d in docs(b, "logs", layout="typed")]
+    assert [json.loads(x) for x in lines[1::2]] == want
+    assert all(r <= 2000 or n == 1 for _, _, r, n in e["bodies"])
+    import hashlib
+    assert hashlib.sha256(raw).hexdigest() == e["raw_sha256"]
+
+
 MAPT = pa.map_(pa.string(), pa.string())
 TS = pa.timestamp("ns", tz="UTC")
+
+
+def logs_batch():
+    n = 2
+    t = pa.array([1767830399123456789, 1767830400000000000], TS)
+    cols = {"row_id": pa.array([1, 2], pa.uint64()), "timestamp": t, "observed_timestamp": t,
+            "trace_id": pa.array(["t1", ""]), "span_id": pa.array(["s1", ""]),
+            "trace_flags": pa.array([1, 0], pa.uint8()), "severity_text": pa.array(["ERROR", "INFO"]),
+            "severity_number": pa.array([17, 9], pa.uint8()), "service_name": pa.array(["cart", "ad"]),
+            "service_version": pa.array(["1", "2"]), "host_name": pa.array(["h1", "h2"]),
+            "k8s_namespace_name": pa.array(["ns", "ns"]), "k8s_pod_name": pa.array(["p1", "p2"]),
+            "session_id": pa.array(["", ""]), "user_id": pa.array(["", ""]), "body": pa.array(["boom", "ok"]),
+            "scope_name": pa.array(["s", "s"]), "scope_version": pa.array(["", ""]),
+            "resource_attributes": pa.array([[("a", "1")], []], MAPT),
+            "log_attributes": pa.array([[], [("k", "v")]], MAPT)}
+    assert n == 2
+    return pa.RecordBatch.from_pydict(cols)
+
+
+def mapped_logs_batch():
+    """logs_batch with attribute keys the OS-OPT logs mapping has fields for (D-142)."""
+    b = logs_batch()
+    i, j = b.schema.names.index("resource_attributes"), b.schema.names.index("log_attributes")
+    cols = list(b.columns)
+    cols[i] = pa.array([[("service.name", "cart")], [("service.name", "ad")]], MAPT)
+    cols[j] = pa.array([[], [("event.name", "v")]], MAPT)
+    return pa.RecordBatch.from_arrays(cols, names=b.schema.names)
+
+
+# ---------------------------------------- NDJSON worker, merge gates, live DDL and unmapped keys
 
 
 def _logs(log_attrs, res_attrs=None, n=None):
@@ -863,11 +980,12 @@ def test_clickhouse_stream_and_serial_requests_and_sigv4(tmp_path):
            case_sigv4_signs_the_query_the_wire_carries)
 
 
-def test_a_stream_sender_that_stalls_twice_fails_the_level_and_stop_collects_every_error(tmp_path):
+def test_stream_senders_fail_fast_on_a_second_stall_and_never_outlive_their_parent(tmp_path):
     _cases(tmp_path,
            case_second_stall_fails_fast_naming_sender,
            case_tb_top,
-           case_stop_collects_every_error_and_kills_leftovers)
+           case_stop_collects_every_error_and_kills_leftovers,
+           case_senders_exit_when_their_parent_is_sigkilled)
 
 
 def test_a_bulk_counted_failed_before_it_was_sent_is_never_sent(tmp_path):
@@ -890,8 +1008,9 @@ def test_failed_load_requests_come_from_the_client_records_and_reach_both_views(
            case_load_failures_come_from_the_client_records_only)
 
 
-def test_a_cut_pre_built_body_stream_is_reopened_at_the_byte_reached(tmp_path):
+def test_pre_built_bodies_hold_the_parquet_documents_and_a_cut_stream_is_reopened(tmp_path):
     _cases(tmp_path,
+           case_build_matches_parquet_docs_and_splits_bodies,
            functools.partial(case_stream_cut_mid_frame_is_reopened_at_the_byte_reached, boom=False),
            functools.partial(case_stream_cut_mid_frame_is_reopened_at_the_byte_reached, boom=True),
            case_gives_up_after_the_reopen_limit)
