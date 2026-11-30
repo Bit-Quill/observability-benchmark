@@ -747,7 +747,7 @@ def _units(*runs):
     return out
 
 
-def test_future_ser05_drain_g20_render(run):
+def test_the_readings_sections_show_ser05_the_drain_and_g20(run):
     _unit_d93_readings(run, "r1-TC-SER-05-os", result={"queries": {"QA1": {"hot": [30.0, 30.0]}}, "answers": {"QA1": "match"}})
     _unit_d93_readings(run, "r1-TC-CON-01-os", typ="sweep", result={
         "mix": "M-SRE", "slo_p99_ms": 1000, "steps": [st("10%", 10, 100, drain_s=12.5, drain_capped=False),

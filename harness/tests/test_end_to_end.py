@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""End-to-end checks on the shared fake runs of conftest.py: a W1 run (conductor, drivers, gates, round report), a W2
-run, the merged campaign report of two W1 runs, and the scoring rules of the round report on changed copies of the
-W1 run."""
+"""End-to-end checks on the shared fake runs of conftest.py: a W1 run (conductor, drivers, gates, round report, a
+rerun, the live page and the watcher), a W2 run, the merged campaign report of two W1 runs, and the scoring rules of
+the round report on changed copies of the W1 run."""
 import json
 import os
+import shutil
 import statistics
 from html import escape
 
 import pytest
 
-from obench import catalog
+from obench import catalog, cli, conductor, watch
 from obench.report.build import build
 from obench.report.campaign import W2_NOTE, build_campaign, run_summary
 from obench.report.html import fmt
@@ -82,6 +83,35 @@ def test_the_round_report_has_every_section(w1_run):
     assert "max rate at SLO" in (rep / "summary.md").read_text()
 
 
+def test_a_rerun_keeps_the_earlier_attempts(w1_run, tmp_path, monkeypatch):
+    """A rerun adds an attempt and keeps the earlier ones; --reason labels the earlier attempts superseded (D-79),
+    and the round report lists the rerun."""
+    monkeypatch.setenv("OBENCH_BOOT", "200")
+    runs = tmp_path / "runs"
+    shutil.copytree(w1_run, runs / "w1")
+    r = conductor.rerun(str(runs), "w1", "r1-TC-SER-01-cs")
+    assert r["status"] == "done"
+    rd = RunDir(str(runs), "w1")
+    assert [a["attempt"] for a in rd.attempts("r1-TC-SER-01-cs")] == [1, 2]
+    assert os.path.isdir(rd.p("r1-TC-SER-01-cs", "a1")) and os.path.isdir(rd.p("r1-TC-SER-01-cs", "a2"))
+    html = open(rd.p("report", "index.html")).read()
+    assert "r1-TC-SER-01-c" in html.split('id="reruns"')[1]     # ClickStack is listed under the ClickHouse key
+    assert cli.main(["rerun", "w1", "r1-TC-STO-01-os", "--runs", str(runs), "--reason", "D-79 knee search"]) == 0
+    at = rd.attempts("r1-TC-STO-01-os")
+    assert [a["attempt"] for a in at] == [1, 2] and at[0]["superseded"]["label"] == "superseded"
+    assert "superseded" not in at[1] and os.path.isdir(rd.p("r1-TC-STO-01-os", "a1"))
+
+
+def test_the_live_page_and_the_watcher_read_a_run(w1_run, tmp_path):
+    runs = tmp_path / "runs"
+    shutil.copytree(w1_run, runs / "w1")
+    assert cli.main(["live", "w1", "--runs", str(runs)]) == 0
+    assert "Serial progress" in (runs / "w1" / "live" / "index.html").read_text()
+    assert watch.main(str(runs / "w1"), once=True) == 0
+    assert _read(runs / "w1" / "watch-status.json")["code"] == 0
+    assert watch.main(str(runs / "missing"), once=True) == 4
+
+
 # ------------------------------------------------------------------ scoring rules of the round report
 
 
@@ -101,7 +131,6 @@ def _set_status(run, unit, status):
 def _add_serial_round_2(run, os_scale):
     """Round 2 of TC-SER-01 as a copy of round 1, its OS-OPT hot samples scaled, so a median shows which rounds
     entered it."""
-    import shutil
     for s in ("os", "cs"):
         shutil.copytree(run / ("r1-TC-SER-01-" + s), run / ("r2-TC-SER-01-" + s))
         man = _read(run / ("r2-TC-SER-01-" + s) / "a1" / "manifest.json")
@@ -228,7 +257,6 @@ def test_the_w2_merged_report_has_its_own_headline_in_both_views(w2_run, tmp_pat
 
 
 def test_rounds_of_two_workloads_are_never_merged(w2_run, tmp_path):
-    import shutil
     w1 = tmp_path / "w1"
     shutil.copytree(w2_run, w1)
     lock = _read(w1 / "versions.lock.json")
