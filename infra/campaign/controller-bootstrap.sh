@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # Controller bootstrap (runs on the controller as ubuntu). Installs the AWS CLI, a venv with the harness, systemd units
 # for the engine and the loopback-only status page. Expects /opt/obench-campaign/src (code), bindings.yaml, keys/,
 # stacks/<run>/env.json already copied. SPEC (relative to the code tree) selects the campaign spec the engine runs.

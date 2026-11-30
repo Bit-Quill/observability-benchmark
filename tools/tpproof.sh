@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # D-71 post-plan proof on one leased stack (tier S): the round part, then the post-plan exactly as the engine starts it
 # (--reuse-load --results-from), then the targets are dropped. Run on client A with nohup.
 PY=/opt/obench/venv/bin/python

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Combined summary: charts and interactions. Every mark is drawn from the embedded model (id="model"), which
    build_page.py writes from the raw unit records. Two views: relative (OpenSearch time / ClickHouse time, shown
    as %) and absolute (milliseconds). The verdict of a query never depends on the view. */
