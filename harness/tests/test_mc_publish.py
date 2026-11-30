@@ -4,7 +4,12 @@ check against the engine, the size cap, recovery, explanations, the hub's final 
 in the report side."""
 import datetime
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tarfile
 import time
 import types
 from pathlib import Path
@@ -12,11 +17,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-import test_mc_postplan as PP
-import test_mc_publish as MP
+from obench import mergefail
 from obench.campaign import status as cs, status as S
 from obench.mc import publish as P
-from obench.report import envinfo
+from obench.report import envinfo, floor
 
 
 def home(tmp_path):
@@ -248,7 +252,70 @@ def test_rehearsal_history_next_to_live_rounds(tmp_path):
     assert P.Publisher.history_label({"phase": "halted", "conductor": {"halted": {"at": "x", "reason": "y"}}}, {}) is None
 
 
-MAIN, OLD, TP2 = PP.MAIN, PP.OLD, PP.TP2
+# A round in its post-plan: the main plan's run, a superseded earlier post-plan and the running one.
+PP_NOW = time.time()
+MAIN, OLD, TP2 = "sx-r2-a4", "sx-r2-a4-tp", "sx-r2-a4-tp2"
+PP_TESTS = ["TC-CON-04", "TC-HOLD-01", "TC-PEAK-01"]
+
+
+def _pp_units(t):
+    return ["r2-%s-os" % t, "r2-%s-ch" % t]
+
+
+def _pp_main_state():
+    steps = [{"key": "r2-TC-SER-01", "test": "TC-SER-01", "round": 2, "type": "serial", "status": "done",
+              "started": "2026-01-01T01:00:00Z", "ended": "2026-01-01T01:10:00Z", "units": _pp_units("TC-SER-01"),
+              "units_result": [{"unit": u, "status": "done", "error": None} for u in _pp_units("TC-SER-01")]}]
+    errs = {"TC-CON-04": "TimeoutExpired: Command 'x' timed out after 10.0 seconds",
+            "TC-HOLD-01": "D-77 not saturated: hold TC-CON-04: no knee to hold (no TC-CON-04 result on ch)",
+            "TC-PEAK-01": "D-77 not saturated: peak TC-CON-04: no TC-CON-04 result with a capacity estimate on ch"}
+    for i, (t, typ) in enumerate(zip(PP_TESTS, ("sweep", "hold", "peak"))):
+        steps.append({"key": "r2-" + t, "test": t, "round": 2, "type": typ, "status": "invalid",
+                      "started": "2026-01-01T0%d:00:00Z" % (2 + i), "ended": "2026-01-01T0%d:30:00Z" % (2 + i),
+                      "units": _pp_units(t),
+                      "units_result": [{"unit": "r2-%s-os" % t, "status": "done", "error": None},
+                                       {"unit": "r2-%s-ch" % t, "status": "failed", "error": errs[t]}]})
+    ev = []
+    for s in steps:
+        for u in s["units"]:
+            ev.append({"kind": "unit_start", "unit": u, "ts": s["started"]})
+            ev.append({"kind": "unit_end", "unit": u, "ts": s["ended"], "gates_failed": [],
+                       "status": "failed" if u.endswith("-ch") and s["test"] in PP_TESTS else "done"})
+    return {"state": "reported", "steps": steps}, ev
+
+
+def _pp_setup(tmp_path):
+    global PP_NOW
+    PP_NOW = time.time()      # the publisher reads the live clock: a module-level NOW ages with the suite's run time
+    src = tmp_path / "src"
+    (src / "plans").mkdir(parents=True)
+    (src / "plans" / "q-d80.yaml").write_text("# post-plan (D-80)\nname: q-d80\nkeep_tests: %s\n" % json.dumps(PP_TESTS))
+    h = tmp_path / "home"
+    for d in ("state", "www", "stacks/sx"):
+        (h / d).mkdir(parents=True)
+    job = {"kind": "round", "phase": "running", "run": "sx", "stack": "X", "account": "a", "attempt": 4,
+           "conductor_run": TP2, "main_conductor_run": MAIN, "run_started": iso(PP_NOW - 7200),
+           "post": {"after": MAIN, "plan": "plans/q-d80.yaml", "run": TP2, "started": iso(PP_NOW - 600)},
+           "post_history": [{"after": MAIN, "plan": "plans/q-d79.yaml", "run": OLD, "state": "halted",
+                             "superseded": "D-80", "started": iso(PP_NOW - 3600), "ended": iso(PP_NOW - 660)}],
+           "conductor": {"current": "r2-TC-CON-04", "rounds": {"2": [0, 6]}, "state": "measuring", "steps": 3,
+                         "steps_done": 0, "units": 6, "units_done": 0, "first_start": iso(PP_NOW - 590)}}
+    st = {"campaign": "c1", "jobs": {"t0-r2": job}, "events": [], "stacks": {}, "signals": {}}
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    status = {"campaign": "c1", "checked": iso(PP_NOW - 20), "jobs": [{"id": "t0-r2", "phase": "running",
+                                                                    "observed_at": iso(PP_NOW - 20)}], "stacks": []}
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    (h / "stacks" / "sx" / "env.json").write_text(json.dumps({"run_id": "sx", "bucket": "b", "data_bucket": "b"}))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "src": str(src), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    ms, mev = _pp_main_state()
+    runs = {cr: dict(extra, job="t0-r2", label=label) for cr, label, extra in P.Publisher.job_cruns("t0-r2", job, {})}
+    pub.results["sx"] = {"at": PP_NOW, "units": {}, "etags": {}, "states": {MAIN: ms}, "events": {MAIN: mev},
+                         "crun": {"t0-r2": [MAIN, TP2]}, "runs": runs}
+    return pub, st, status
+
 
 
 class FakeS3:
@@ -290,7 +357,7 @@ def unit_files(err_extra=""):
 
 
 def build(tmp_path, err_extra=""):
-    pub, st, status = PP.setup(tmp_path)
+    pub, st, status = _pp_setup(tmp_path)
     fake = FakeS3(unit_files(err_extra))
     pub.session = lambda acct: type("S", (), {"client": lambda s, name: fake})()
     results = pub.results_doc(st, status)
@@ -577,7 +644,7 @@ def test_clean_only_deletes_this_deployments_prefixes_and_nothing_else(tmp_path,
 def test_empty_explain_is_rebuilt_at_once_not_hourly(tmp_path, monkeypatch):
     """The 2026-11-09 case: explain.json cut to 0 bytes by a full disk stayed empty, because the next cycles found
     the content unchanged and the explanations are rebuilt only hourly."""
-    b, h = MP.home(tmp_path)
+    b, h = home(tmp_path)
     p = P.Publisher(str(b), None, str(tmp_path / "out"))
     for n in ("host_names", "poll_domain", "poll_results"):
         monkeypatch.setattr(p, n, lambda *a: [] if n == "host_names" else None)
@@ -688,3 +755,212 @@ def _page(extra_in="", extra_out="", env=None):
     rows = envinfo.ec2_rows("r1", envinfo.ec2_hosts(env or _hosts_env()))
     t = envinfo.ec2_html(rows).replace("</table>", extra_in + "</table>")
     return "<html><body><h2>Systems</h2><p>%s</p>%s<p>after</p></body></html>" % (extra_out, t)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# ------------------------------------------------------------------ D-192: the installed publisher
+STUB_BOTO3 = r'''
+"""A local stand-in for boto3 in the installed-publisher test: S3 reads from FAKE_S3/<bucket>/<key>, writes there."""
+import datetime as _dt
+import hashlib as _h
+import os as _os
+
+_ROOT = _os.environ["FAKE_S3"]
+
+
+class _Body:
+    def __init__(self, b):
+        self.b = b
+
+    def read(self, *a):
+        return self.b
+
+
+class _S3:
+    def _objs(self, bucket, prefix):
+        base = _os.path.join(_ROOT, bucket)
+        for d, _, fs in _os.walk(base):
+            for f in fs:
+                k = _os.path.relpath(_os.path.join(d, f), base)
+                if k.startswith(prefix):
+                    p = _os.path.join(base, k)
+                    b = open(p, "rb").read()
+                    yield {"Key": k, "Size": len(b), "ETag": _h.md5(b).hexdigest(),
+                           "LastModified": _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc)}
+
+    def list_objects_v2(self, Bucket, Prefix="", Delimiter=None, **kw):
+        return {"Contents": [o for o in self._objs(Bucket, Prefix)
+                             if not (Delimiter and Delimiter in o["Key"][len(Prefix):])]}
+
+    def get_paginator(self, name):
+        s3 = self
+        return type("P", (), {"paginate": lambda self, **kw: [s3.list_objects_v2(**kw)]})()
+
+    def get_object(self, Bucket, Key, **kw):
+        p = _os.path.join(_ROOT, Bucket, Key)
+        if not _os.path.isfile(p):
+            raise KeyError(Key)
+        return {"Body": _Body(open(p, "rb").read())}
+
+    def head_object(self, Bucket, Key, **kw):
+        return {"ContentLength": len(self.get_object(Bucket, Key)["Body"].read())}
+
+    def put_object(self, Bucket, Key, Body=b"", **kw):
+        p = _os.path.join(_ROOT, Bucket, Key)
+        _os.makedirs(_os.path.dirname(p), exist_ok=True)
+        open(p, "wb").write(Body if isinstance(Body, bytes) else Body.encode())
+        return {}
+
+    def delete_object(self, Bucket, Key, **kw):
+        return {}
+
+
+class Session:
+    def __init__(self, profile_name=None, region_name=None):
+        pass
+
+    def client(self, name, **kw):
+        if name == "s3":
+            return _S3()
+        raise RuntimeError("no %s in this test" % name)
+'''
+
+
+# publisher-install.sh's commands: the file ones write under a temporary root instead of /opt/obench-mc and read the
+# staged files instead of /tmp/obench-mc-*; the system ones (sudo tee of a unit, systemctl, aws) are recorded only
+WRAP = """#!/bin/bash
+a=(); for x in "$@"; do x=${x//\\/opt\\/obench-mc/$ROOT_D}; a+=("${x//\\/tmp\\/obench-mc-/$STAGE/obench-mc-}"); done
+exec %s "${a[@]}"
+"""
+
+
+SUDO = """#!/bin/bash
+echo "sudo $*" >> "$LOG"
+if [ "$1" = tee ]; then echo "TEE $2" >> "$LOG"; cat >> "$LOG"; exit 0; fi
+if [ "$1" = mkdir ]; then shift; exec "$BIN/mkdir" "$@"; fi
+exit 0
+"""
+
+
+NOOP = """#!/bin/bash
+echo "$(basename "$0") $*" >> "$LOG"
+[ "$(basename "$0")" = id ] && echo ubuntu
+[ "$(basename "$0")" = systemctl ] && [ "$1" = is-active ] && echo active
+exit 0
+"""
+
+
+def _staged(stage: Path, tmp: Path):
+    """The files deploy/mc-up.sh copies to /tmp/obench-mc-* on the controller, made as mc-up.sh makes them."""
+    lines = re.findall(r'^"\$\{SCP\[@\]\}" (\S+) "\$HOST":/tmp/(obench-mc-\S+)$', (ROOT / "deploy" / "mc-up.sh")
+                       .read_text(), re.M)
+    assert lines
+    for src, name in lines:
+        if src == '"$APP"':
+            (tmp / "app").mkdir()
+            (tmp / "app" / "index.html").write_text("<html></html>")
+            with tarfile.open(stage / name, "w:gz") as t:
+                t.add(tmp / "app" / "index.html", "index.html")
+        elif src == '"$T/explain-static.json"':
+            (stage / name).write_text("{}")
+        elif src == '"$T/obench-mc-lib.tgz"':
+            subprocess.run([sys.executable, str(ROOT / "tools" / "mc_publisher_lib.py"), str(stage / name)],
+                           check=True, capture_output=True)
+        else:
+            assert src.startswith("harness/"), src
+            shutil.copy(ROOT / src, stage / name)
+    return [n for _, n in lines]
+
+
+def _campaign(tmp: Path, s3: Path) -> Path:
+    """A campaign whose stack is down and whose archived round has a TC-CAL-02 result and a TC-ING-01 unit that
+    failed with failed merges recorded (D-179)."""
+    h = tmp / "home"
+    for d in ("state", "www", "stacks/sx"):
+        (h / d).mkdir(parents=True)
+    job = {"kind": "round", "phase": "done", "run": "sx", "stack": "X", "account": "a", "conductor_run": "sx-r1",
+           "conductor": {"rounds": {"1": [1, 2]}, "state": "reported", "steps": 2, "steps_done": 2}}
+    (h / "state" / "campaign-state.json").write_text(json.dumps(
+        {"campaign": "c1", "jobs": {"j1": job}, "events": [], "stacks": {}, "signals": {}}))
+    (h / "www" / "campaign-status.json").write_text(json.dumps(
+        {"campaign": "c1", "checked": "2026-01-01T02:00:00Z", "jobs": [{"id": "j1", "phase": "done"}],
+         "stacks": [{"run": "sx", "down": "2026-01-01T02:00:00Z"}]}))
+    (h / "stacks" / "sx" / "env.json").write_text(json.dumps({"run_id": "sx", "bucket": "b", "data_bucket": "b"}))
+    steps = [{"key": "r1-TC-ING-01", "test": "TC-ING-01", "round": 1, "type": "ingest", "status": "failed",
+              "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T00:30:00Z", "units": ["r1-TC-ING-01-os"],
+              "units_result": [{"unit": "r1-TC-ING-01-os", "status": "failed", "error": "load failed"}]},
+             {"key": "r1-TC-CAL-02", "test": "TC-CAL-02", "round": 1, "type": "serial", "status": "done",
+              "started": "2026-01-01T00:31:00Z", "ended": "2026-01-01T00:40:00Z", "units": ["r1-TC-CAL-02-os"],
+              "units_result": [{"unit": "r1-TC-CAL-02-os", "status": "done", "error": None}]}]
+    pre = s3 / "b" / "runs" / "sx" / "conductor" / "sx-r1"
+    (pre / "r1-TC-ING-01-os" / "a1").mkdir(parents=True)
+    (pre / "r1-TC-CAL-02-os" / "a1").mkdir(parents=True)
+    (pre / "state.json").write_text(json.dumps({"state": "reported", "steps": steps}))
+    (pre / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
+        {"kind": "unit_start", "unit": "r1-TC-ING-01-os", "ts": "2026-01-01T00:00:00Z"},
+        {"kind": "unit_end", "unit": "r1-TC-ING-01-os", "ts": "2026-01-01T00:30:00Z", "status": "failed"},
+        {"kind": "unit_start", "unit": "r1-TC-CAL-02-os", "ts": "2026-01-01T00:31:00Z"},
+        {"kind": "unit_end", "unit": "r1-TC-CAL-02-os", "ts": "2026-01-01T00:40:00Z", "status": "done"})))
+    mf = {"obench-logs-r1": {"failed": 3, "total": 10811, "share_pct": 0.0277, "segments": 138}}
+    (pre / "r1-TC-ING-01-os" / "a1" / "result.json").write_text(json.dumps(
+        {"status": "failed", "error": "load failed", "merge_failures": mf, "rows": 10, "targets": {}}))
+    cal = {"kinds": {"frontend": {"p50": 1.5, "n": 10, "errors": 0}, "engine": {"p50": 2.0, "n": 10},
+                     "pull_unique": {"p50": 4.0, "n": 10}},
+           "differences": {"engine_minus_frontend_p50_ms": 0.5, "pull_unique_minus_engine_p50_ms": 2.0},
+           "status": "done"}
+    (pre / "r1-TC-CAL-02-os" / "a1" / "result.json").write_text(json.dumps(cal))
+    b = tmp / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    return b, mf, cal
+
+
+def test_the_installed_publisher_runs_as_its_unit_runs_it(tmp_path):
+    """publisher-install.sh, with its file commands writing into a temporary root, then one cycle of the publisher
+    exactly as the systemd unit starts it (plus --once): the TC-CAL-02 line and the failed merges are published, and
+    no cycle error (before D-191: ImportError, attempted relative import with no known parent package)."""
+    root, stage, bin_ = (tmp_path / x for x in ("opt", "stage", "bin"))
+    for d in (root, stage, bin_):
+        d.mkdir()
+    names = _staged(stage, tmp_path)
+    for n in ("install", "tar", "mkdir", "mv", "rm", "find"):
+        assert shutil.which(n), n
+        (bin_ / n).write_text(WRAP % shutil.which(n))
+    (bin_ / "sudo").write_text(SUDO)
+    for n in ("systemctl", "aws", "sleep", "id", "venv-python"):    # venv-python: the unit's $PY (not run here)
+        (bin_ / n).write_text(NOOP)
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    py = bin_ / "venv-python"
+    log = tmp_path / "install.log"
+    env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), LOG=str(log), ROOT_D=str(root / "obench-mc"),
+               STAGE=str(stage), BIN=str(bin_))
+    b, mf, cal = _campaign(tmp_path, tmp_path / "s3")
+    r = subprocess.run(["bash", str(ROOT / "infra" / "mission-control" / "publisher-install.sh"), "mcb", str(b),
+                        str(py)], env=env, capture_output=True, text=True, cwd=str(tmp_path))
+    assert r.returncode == 0 and "PUBLISHER=ok" in r.stdout, r.stdout + r.stderr
+    d = root / "obench-mc"
+    assert sorted(p.name for p in stage.iterdir() if p.name in names) == []     # every staged file was consumed
+    assert (d / "obench_mc_lib" / "report" / "floor.py").is_file() and (d / "obench_mc_lib" / "mergefail.py").is_file()
+    unit = log.read_text().split("TEE /etc/systemd/system/obench-mc-publisher.service")[1]
+    cmd = re.search(r"^ExecStart=(.+)$", unit, re.M).group(1).replace("/opt/obench-mc", str(d)).split()
+    assert cmd[0] == str(py)
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "boto3.py").write_text(STUB_BOTO3)
+    # the unit's environment: no PYTHONPATH but the boto3 stand-in, working directory /
+    penv = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHONPATH": str(stub), "FAKE_S3": str(tmp_path / "s3")}
+    r = subprocess.run([sys.executable] + cmd[1:] + ["--once"], env=penv, capture_output=True, text=True, cwd="/",
+                       timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    camp = json.loads((d / "out" / "c1" / "campaign.json").read_text())
+    assert camp["publisher"]["errors"] == [], camp["publisher"]["errors"]
+    res = json.dumps(json.loads((d / "out" / "c1" / "results.json").read_text()))
+    assert json.dumps(floor.line(cal))[1:-1] in res                       # D-181: the floor line, from obench_mc_lib
+    assert json.dumps(P.redact_text(mergefail.mc_line(mf)))[1:-1] in res  # D-179: in the TC-ING-01 unit's line
+    fails = json.loads((d / "out" / "c1" / "failures.json").read_text())
+    rec = [x for x in fails["records"] if x["unit"] == "r1-TC-ING-01-os"]
+    assert rec and P.redact_text(mergefail.mc_line(mf)) in rec[0]["cause"]
+    assert "ImportError" not in r.stdout

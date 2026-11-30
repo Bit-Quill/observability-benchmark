@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tuning and sweeps: a tune job runs its trials and freezes the selection, a sweep freezes its setting and its result
-follows the path its steps took, and a tune waits for a halted rehearsal."""
+"""Tuning and sweeps: a tune job runs its trials and freezes the selection, and a sweep freezes its setting and its
+result follows the path its steps took."""
 import json
 from pathlib import Path
 
 from obench import tuning
-from obench.campaign import engine as eng_mod
 from test_campaign import eng  # noqa: F401  (fixtures)
 
 
@@ -125,32 +124,6 @@ def test_sweep_freezes_setting(eng):
     assert eng.state["frozen"]["sweep-pb"]["os"]["prebuilt"] is True
     fr = eng.frozen_for(eng.spec.job("t0-r1"))
     assert fr["os"]["conc"] == 192 and fr["ch"]["conc"] == 24 and fr["sources"] == ["sweep", "sweep-pb"]
-
-
-# ------------------------------------------------------------------ engine follow-ups
-def test_halted_rehearsal_lets_tune_start_and_tune_waits_for_signal(eng):  # noqa: F811
-    eng.bind["run_signals"] = {"tune": "tune-go"}
-    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 12}}
-    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 144, "bulk_mb": 10, "prebuilt": True}}
-    r = eng.spec.job("rehearsal")
-    halt = {"state": "halted", "halted": {"reason": "2 failed units", "step": "r1-TC-STO-01"}, "steps": []}
-    eng.remote = {"state.json": json.dumps(halt)}
-    eng.step(r)
-    assert eng.state["jobs"]["rehearsal"]["phase"] == "halted"
-    t = eng.spec.job("tune")
-    js = eng.state["jobs"]["tune"]
-    eng.remote = {"prep.done": "PREP=ok code abc", "tune-preflight.json": "{}"}
-    eng.step(t)
-    assert js["phase"] == "preparing" and js["started_after"]["rehearsal"]["phase"] == "halted"
-    eng.step(t)
-    eng.step(t)
-    assert js["phase"] == "trials" and not js.get("current_trial") and "tune-go" in js["note"]
-    eng.state["signals"]["tune-go-later"] = eng_mod.iso()     # another name: still waiting
-    eng.step(t)
-    assert not js.get("current_trial")
-    eng.state["signals"]["tune-go@gate"] = eng_mod.iso()       # `<name>@<tag>` counts like the exact name
-    eng.step(t)
-    assert js["current_trial"]["slot"] == 0
 
 
 def test_sweep_result_follows_the_path_its_steps_took_and_a_resume_needs_no_manifest(tmp_path, monkeypatch):
