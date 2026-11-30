@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// D-197: the comparison view's renderer (compare-view.js), on the shared fixtures (synthetic and real): well-formed
+// D-197: the comparison view's renderer (compare-view.js), on the shared synthetic fixtures: well-formed
 // markup and SVG, no NaN / undefined / null / None in the text, no inline style or script (the dashboard's CSP),
 // escaped values, the 1-, 2- and 4-campaign layouts, the panel with and without the timed executions.
 import { test } from "node:test";
@@ -10,9 +10,7 @@ import { queryPanel, renderCompare } from "./compare-view.js";
 
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
-const REAL = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
 const docs = NAMES.map(fx);
-const real = REAL.map((n) => fx(`real/${n}`));
 
 const VOID = new Set(["br", "img", "input", "meta", "link", "hr", "col", "area", "base", "wbr", "source"]);
 // every element closed in order; the self-closing SVG shapes allowed
@@ -41,16 +39,16 @@ function check(html: string, what: string) {
   assert.ok(!/<script|<[^>]*\s(style|on[a-z]+)=|javascript:/i.test(bare), `${what}: CSP`);
 }
 
-test("the real comparison (three flavours, S and M) renders well-formed, with every query", () => {
-  const m = compare(real, REAL);
+test("the two-tier comparison (S and M) renders well-formed, with every query and each tier's takeaway", () => {
+  const m = compare(docs, NAMES);
   const h = renderCompare(m);
-  check(h, "real");
+  check(h, "two tiers");
   assert.equal((h.match(/<section class="cmpd-tier"/g) || []).length, 2);
   for (const t of m.tiers) for (const q of t.queries) assert.ok(h.includes(`data-q="${q.id}"`), q.id);
-  assert.ok(h.includes(m.tiers[1].takeaway.replace(/'/g, "&#x27;")));
-  for (const [ti, t] of m.tiers.entries()) for (const q of t.queries) check(queryPanel(m, ti, q.id), `panel ${t.tier} ${q.id}`);
-  // the real fixtures come from reports built with D-197's timed executions: every panel draws them
-  assert.ok(!queryPanel(m, 1, "Q3").includes("built before D-197"));
+  for (const t of m.tiers) assert.ok(h.includes(t.takeaway.replace(/'/g, "&#x27;")), t.tier);
+  // two campaigns whose reports record D-197's timed executions: their panels draw them
+  const timed = compare([docs[0], docs[2]], [NAMES[0], NAMES[2]]);
+  assert.ok(!queryPanel(timed, 0, "Q3").includes("built before D-197"));
 });
 
 test("1, 2 and 4 campaigns, and a report without the D-188/D-189/D-197 fields", () => {

@@ -9,7 +9,7 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | ClickStack schema | ClickStack's published tables `otel_logs` and `otel_traces` (`schemas/clickhouse/clickstack/`). System id `cs`; `ch` is the older exporter schema, not in the published runs. | [test plan 3.2](test-plan.md#32-topology) |
 | W1 | Generated OpenTelemetry logs and spans, queries `Q0`-`Q44`. | [workloads](workloads.md) |
 | W2 | One table of generated container log lines, queries `W01`-`W19`. | [workloads](workloads.md) section 6 |
-| Tier | A dataset size over the same 7 days. W1 (logs and spans each): XS 10 M, S 100 M, M 1 B; L (optional) 10 B logs, 5 B spans. W2: XS 1 M, S 100 M, M 1 B rows. | [test plan 4](test-plan.md#4-datasets-and-volumes) |
+| Tier (XS, S, M, L) | A dataset size over the same 7 days. W1 (logs and spans each): XS 10 M, S 100 M, M 1 B (20 M, 200 M and 2 B rows in total); L (optional) 10 B logs, 5 B spans. W2: XS 1 M, S 100 M, M 1 B rows. | [test plan 4](test-plan.md#4-datasets-and-volumes) |
 | T0, T1 | T0: each system's documented configuration (the headline). T1: equal-effort tuning by a fixed rule. | [test plan 6](test-plan.md#6-tuning-tiers) |
 | P0-P3 | Test priorities: P0 serial latency, P1 storage, P2 ingest and throughput, P3 scenarios. | [test strategy 7](test-strategy.md#7-priorities) |
 | P1-P6 (phase) | Execution phases; P4 is the fresh-deploy reproduction of one round. | [execution plan](execution-plan.md) |
@@ -25,9 +25,10 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | Round | One fresh load of a tier and the plan's tests on it. | [test plan 10](test-plan.md#10-statistics) |
 | Unit | One test on one system in one round (`r1-TC-SER-01-os`); a rerun adds an attempt. | [design](design.md) |
 | Post-plan | A second run on the same stack and load after the round's plan (`plans/throughput.yaml`). | [test plan 7](test-plan.md#7-test-cases) |
+| Controller | The long-lived EC2 host that runs the campaign engine and publishes to Mission Control; it deploys and tears down the stacks of its campaigns. | [design](design.md) section 9 |
 | Campaign | A spec in `campaigns/`: jobs, stacks and pins (versions, region, dataset hashes), run by the campaign engine on a controller. | [operations](operations.md) |
 | Job | One entry of a campaign, usually one round of a plan on one stack. | [operations](operations.md) |
-| Report group | The label a job reports under (`XS`, `S-A`, `S-B`, `M-A`, `M-B`). | [test plan 13](test-plan.md#13-run-matrix-and-estimates) |
+| Report group | The label a job reports under (`XS`, `S-A`, `S-B`, `M-A`, `M-B`): the tier, then the stack (A or B) when a tier runs on two stacks. | [test plan 13](test-plan.md#13-run-matrix-and-estimates) |
 | Quick mode | Every test once, shortened, on tier XS or S; never compared. | [test plan 5.1](test-plan.md#51-quick-mode) |
 | Hot | Repeated execution after 10 warm-ups; the headline latency. | [test plan 8](test-plan.md#8-cache-warm-up-and-temperature-protocol) |
 | First-run | A query's first execution on a load, with new parameter values. | [test plan 8](test-plan.md#8-cache-warm-up-and-temperature-protocol) |

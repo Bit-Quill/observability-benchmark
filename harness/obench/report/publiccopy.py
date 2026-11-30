@@ -13,13 +13,20 @@ nothing else:
 - each AWS endpoint: an http(s) URL whose host ends in `.amazonaws.com`, then any bare `*.amazonaws.com` host, by
   `<endpoint>`.
 
+Outside the page's `<script>` elements a placeholder is written HTML-escaped (`&lt;bucket&gt;`), so that it shows as
+text and is not read as a tag (D-413); inside them it is written as is.
+
 Then it refuses to write (exit 2, nothing written) when anything is still left: an account id (the 12-digit suffix
 of a bucket name found, or the account field of an ARN found), an ARN, an `*.amazonaws.com` host, an EC2 instance id,
 or an IPv4 address that is not one of the version strings the page's embedded model declares (`jobs[].versions`).
 A dataset literal such as a pod name `search-…` is no endpoint: only a host ending in `.amazonaws.com` is one.
-The result lists each replacement and its count."""
+The result lists each replacement and its count.
+
+A page built before D-413 has no licence texts of the software it inlines (d3 and the Plex font); the copy gets the
+block a current build writes (`combined.build.licences_html`), before the page's build line, and the result says so."""
 from __future__ import annotations
 
+import html
 import json
 import re
 import sys
@@ -48,10 +55,21 @@ ARN = re.compile(r"\barn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:([0-9]{12})?:[^\s\"'<>
 INSTANCE = re.compile(r"\bi-[0-9a-f]{8,17}\b")
 IPV4 = re.compile(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])")
 MODEL = re.compile(r'<script id="model" type="application/json">(.*?)</script>', re.S)
+SCRIPT = re.compile(r"(<script\b[^>]*>.*?</script>)", re.S)
+BUILT_LINE = '<p class="cap">Built '
 
 
 class Refused(Exception):
     pass
+
+
+def with_licences(page: str) -> tuple:
+    """(page, added): D-413's licence block added before the build line of a page built without it."""
+    if 'id="licences"' in page or BUILT_LINE not in page:
+        return page, False
+    from .combined.build import licences_html
+    i = page.rfind(BUILT_LINE)
+    return page[:i] + licences_html() + "\n  " + page[i:], True
 
 
 def versions(page: str) -> set:
@@ -86,15 +104,19 @@ def mask(page: str) -> tuple:
                 accounts.add(m.group(acct_group))
             return token
         return rx.sub(f, text)
-    out = sub(ARN, "<arn>", page, 1)            # first, so a bucket inside an ARN goes with its ARN
-    out = sub(BUCKET, "<bucket>", out, 1)
-    out = sub(URL, "<endpoint>", out)
-    parts, prev = [], 0
-    for a, b in hosts(out):
-        reps[out[a:b]] = reps.get(out[a:b], 0) + 1
-        parts += [out[prev:a], "<endpoint>"]
-        prev = b
-    out = "".join(parts + [out[prev:]])
+    def mask_part(text, in_script):
+        tok = (lambda t: t) if in_script else html.escape
+        text = sub(ARN, tok("<arn>"), text, 1)            # first, so a bucket inside an ARN goes with its ARN
+        text = sub(BUCKET, tok("<bucket>"), text, 1)
+        text = sub(URL, tok("<endpoint>"), text)
+        parts, prev = [], 0
+        for a, b in hosts(text):
+            reps[text[a:b]] = reps.get(text[a:b], 0) + 1
+            parts += [text[prev:a], tok("<endpoint>")]
+            prev = b
+        return "".join(parts + [text[prev:]])
+    # SCRIPT.split keeps the script elements at the odd positions
+    out = "".join(mask_part(p, i % 2 == 1) for i, p in enumerate(SCRIPT.split(page)))
     left = []
     for a in sorted(accounts):
         if a in out:
@@ -128,6 +150,7 @@ def main(argv=None) -> int:
     except Refused as e:
         print("public copy refused, nothing written: %s" % e, file=sys.stderr)
         return 2
+    out, added = with_licences(out)
     tmp = dst + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(out)
@@ -137,7 +160,7 @@ def main(argv=None) -> int:
     for k, n in reps.items():
         kind = "<bucket>" if BUCKET.fullmatch(k) else "<arn>" if k.startswith("arn:") else "<endpoint>"
         kinds[kind] = kinds.get(kind, 0) + n
-    print(json.dumps({"written": dst, "replaced": kinds}, sort_keys=True))
+    print(json.dumps({"written": dst, "replaced": kinds, "licences_added": added}, sort_keys=True))
     return 0
 
 

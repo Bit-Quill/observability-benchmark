@@ -4,3 +4,7 @@ __pycache__/
 node_modules/
 *.egg-info/
 harness/uv.lock
+generator/uv.lock
+# the generator's and the harness's local venv and output (out/ can reach hundreds of GB, generator/README.md)
+/venv/
+/out/
