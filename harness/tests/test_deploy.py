@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -385,11 +386,22 @@ def test_campaign_states_and_exit_codes(tmp_path):
         assert "job smoke %s units 10/53" % doc["jobs"][0]["phase"] in r.stdout
 
 
-def test_engine_and_client_tree_hash_cover_the_same_files():
-    h, n = engine.treehash(str(ROOT))
-    out = subprocess.run([sys.executable, str(ROOT / "tools" / "treehash.py"), str(ROOT)], capture_output=True,
+def test_engine_and_client_tree_hash_cover_the_same_files(tmp_path):
+    """The engine and tools/treehash.py hash the same files. Both hash one copy of the code tree, so a file that
+    another test or a coverage run writes into the checkout meanwhile does not change the result."""
+    root = tmp_path / "r"
+    for top in engine.CODE_TREE:
+        src = ROOT / top
+        if src.is_file():
+            root.mkdir(exist_ok=True)
+            shutil.copy2(src, root / top)
+        elif src.is_dir():
+            shutil.copytree(src, root / top, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc",
+                                                                           ".coverage*"))
+    h, n = engine.treehash(str(root))
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "treehash.py"), str(root)], capture_output=True,
                          text=True, check=True).stdout.split()
-    assert out == [h, str(n)]
+    assert out == [h, str(n)] and n > 100
     import ast
     tree = ast.parse((ROOT / "tools" / "treehash.py").read_text())
     lists = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
