@@ -31,6 +31,7 @@ PyYAML.
 | requests | 2.32.3 | Apache-2.0 | HTTP |
 | boto3, botocore | 1.35.99 | Apache-2.0 | AWS API, SigV4 signing |
 | pytest | 8.3.4 | MIT | tests |
+| pytest-xdist, execnet | 3.8.0, 2.1.2 | MIT | parallel test runs |
 | AWS CLI | v2 | Apache-2.0 | provisioning and deploy scripts |
 | React, React DOM | 18.3.1 | MIT | Mission Control web app (bundled into the built app, not into the repository) |
 | Cloudscape Design components and global styles | 3.0.1410, 1.0.72 | Apache-2.0 | Mission Control web app (the same) |

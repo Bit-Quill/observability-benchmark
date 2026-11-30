@@ -636,7 +636,7 @@ for secrets with gitleaks.
 
 | Check | Covers |
 |---|---|
-| harness | `harness/tests`: catalog, answer rules, plans, conductor, gates, drivers on fake backends, campaign engine, Mission Control publisher, reports, deploy script help |
+| harness | `harness/tests`, in parallel with pytest-xdist (`-n auto`, one worker per CPU): catalog, answer rules, plans, conductor, gates, drivers on fake backends, campaign engine, Mission Control publisher, reports, deploy script help |
 | generator | `generator/tests`: determinism over worker counts, invariants, scrub of capture-host values |
 | regen | `tools/regen` tests |
 | appendix | `tools/workloads_appendix.py --check`: the workloads appendix equals what the catalog, plans and schemas generate |
