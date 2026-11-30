@@ -2612,7 +2612,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | phrase pool spans 0.01%, 0.1%, 1% |
 | Parameters | `window`, `phrase` |
-| Answer rule | `{"rule": "exact", "note": "match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26); harness/tests/test_d127_multiterm.py checks the texts (PPL, CH exporter, CH ClickStack) on reversed, separated and missing terms"}` |
+| Answer rule | `{"rule": "exact", "note": "match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26)"}` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
