@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Mission Control template and its inline Lambda code: the gate fails closed and admits only a listed address with
-the right password, the web function serves only app/ and data/ objects, the bucket is private, and commands need
-controls, a same-address CSRF token, the same origin and an allowed action."""
+the right password, the web function serves only app/ and data/ objects, the bucket is private, commands need
+controls, a same-address CSRF token, the same origin and an allowed action, and the index function refuses keys of
+another deployment."""
 import base64
 import json
 import sys
@@ -82,16 +83,14 @@ def basic(u, p):
 
 
 def test_auth_denies(monkeypatch):
-    """No header, another scheme, a malformed or wrong user or password: Unauthorized."""
+    """No header, another scheme, a malformed or wrong user or password, or a secret that cannot be read:
+    Unauthorized."""
     m = auth_mod(monkeypatch, FakeSM())
     for hdr in (None, "", "Bearer x", "Basic !!!", basic("obench", "wrong"), basic("other", "x" * 40),
                 "Basic " + base64.b64encode(b"obench").decode(), basic("obench", "x" * 39)):
         with pytest.raises(Exception, match="Unauthorized"):
             m.handler(ev(hdr), None)
-
-
-def test_auth_fails_closed_on_secret_error(monkeypatch):
-    m = auth_mod(monkeypatch, FakeSM(fail=True))
+    m = auth_mod(monkeypatch, FakeSM(fail=True))              # the secret cannot be read: fail closed
     with pytest.raises(Exception, match="Unauthorized"):
         m.handler(ev(basic("obench", "x" * 40)), None)
 
@@ -238,3 +237,50 @@ def test_commands_allowlist_teardown_confirm_rate_limit_and_queue(monkeypatch):
     assert key.startswith("commands/quick-v1/") and json.loads(s3.put[-1]["Body"])["action"] == "hold"
     m2, s32 = cmd(monkeypatch, n=10)
     assert creq(m2, HOLD)["statusCode"] == 429 and not s32.put
+
+
+class FakeS3I:
+    def __init__(self, objs):
+        self.objs, self.lists = objs, []
+
+    def list_objects_v2(self, Bucket, Prefix, **kw):
+        self.lists.append(Prefix)
+        return {"Contents": [{"Key": k} for k in sorted(self.objs) if k.startswith(Prefix)]}
+
+    def get_object(self, Bucket, Key):
+        if Key not in self.objs:
+            raise RuntimeError("NoSuchKey")
+        return {"Body": types.SimpleNamespace(read=lambda: self.objs[Key])}
+
+
+def index(monkeypatch, objs):
+    s3 = FakeS3I({k: (v if isinstance(v, bytes) else json.dumps(v).encode()) for k, v in objs.items()})
+    m = load_fn("IndexFunction", types.SimpleNamespace(client=lambda name: s3))
+    monkeypatch.setenv("BUCKET", "b")
+    r = m.handler({"path": "/api/campaigns", "httpMethod": "GET"}, None)
+    return r, (json.loads(r["body"]) if r["statusCode"] == 200 else None), s3
+
+
+def test_index_refuses_key_collisions_and_keys_of_another_deployment(monkeypatch):
+    objs = {
+        "data/index/d1.json": {"campaigns": [{"id": "d1-x", "deployment": "d1", "status": "running"},
+                                             {"id": "d2-y", "deployment": "d1", "status": "running"},
+                                             {"id": "d1-ok", "deployment": "d1", "status": "running"}]},
+        "data/index/d1-x.json": {"campaigns": [{"id": "d1-x-a", "deployment": "d1-x", "status": "running"}]},
+        "data/index/d1-y.json": {"campaigns": [{"id": "d1-y-a", "deployment": "d1-y", "status": "running"}]},
+        "data/index/d1y.json": {"campaigns": [{"id": "d1-y-a", "deployment": "d1", "status": "running"}]},
+        "data/index/BAD.json": {"campaigns": [{"id": "BAD-a", "deployment": "BAD"}]},
+        "data/index/d5.json": b"{not json",
+    }
+    # two files claiming one key: both refused
+    objs["data/index/d6.json"] = {"campaigns": [{"id": "d6-a-b", "deployment": "d6", "status": "running"}]}
+    objs["data/index/d6-a.json"] = {"campaigns": [{"id": "d6-a-b", "deployment": "d6-a", "status": "running"}]}
+    r, d, _ = index(monkeypatch, objs)
+    ids = {x["id"] for x in d["campaigns"]}
+    assert ids == {"d1-x", "d1-ok", "d6-a-b"}
+    why = {(x["id"], x["deployment"]): x["why"] for x in d["refused"]}
+    assert why[("d2-y", "d1")] == "not a key of this deployment" and why[("d1-y-a", "d1y")]
+    # a hub deployment id has no '-': the files named d1-x, d1-y and d6-a are not read, so no key can be claimed by
+    # two deployments (d6-a-b belongs to d6, the part before its first '-')
+    assert d["deployments"] == ["d1", "d1y", "d6"] and not [x for x in d["refused"] if "-" in x["deployment"]]
+    assert "BAD" not in json.dumps(d["deployments"])
