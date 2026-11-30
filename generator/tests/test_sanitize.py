@@ -1,12 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Resource attributes from the seed capture carry no capture-host identity."""
+"""No capture-host identity reaches the seed: resource attributes replaced or dropped, identity values replaced in
+every string of a capture, and the identity scan that stops a scrub with a value left."""
+import json
 import re
+
+import pytest
 
 from obgen import __version__
 from obgen.gen import sanitize_resource
+from obgen.scrub import (ACCOUNT_PLACEHOLDER, Scrubber, arrow_findings, capture_findings, capture_identity, scan,
+                         scrub_capture)
 
 
-def test_capture_identity_replaced_or_dropped():
+def _acct(m):
+    return "".join(str((i * m + 5) % 10) for i in range(12))
+
+
+def _dumps(o):
+    import json
+    return json.dumps(o, separators=(",", ":"))
+
+
+def test_capture_identity_is_replaced_in_resources_and_values_and_the_scan_finds_any_left():
     res = {"service.name": "frontend", "cloud.account.id": "9" * 12, "cloud.provider": "aws",
            "cloud.platform": "aws_ec2", "cloud.availability_zone": "us-west-2a", "cloud.region": "us-west-2",
            "host.name": "ip-10-0-0-1", "host.id": "i-0abc", "host.arch": "arm64", "os.type": "linux",
@@ -20,11 +35,7 @@ def test_capture_identity_replaced_or_dropped():
     assert out["host.arch"] == "arm64" and out["os.type"] == "linux" and out["telemetry.sdk.name"] == "opentelemetry"
     assert not any(re.search(r"\b\d{12}\b", str(v)) and v != "000000000000" for v in out.values())
     assert __version__ == "0.3.0"
-
-
-# ------------------------------------------------------------------ seed-stage scrub and the identity check (D-72)
-def test_scrubber_maps_capture_identity_deterministically():
-    from obgen.scrub import Scrubber, scan
+    # the seed-stage scrubber (D-72)
     s = Scrubber()
     d = dict(s.attrs([("cloud.account.id", "4" * 12), ("host.id", "i-0" + "123456789abcdef0"),
                       ("host.name", "ip-10-1-2-3"), ("os.description", "Linux 0a1b2c3d4e5f 6.0.0-0000-generic"),
@@ -41,34 +52,24 @@ def test_scrubber_maps_capture_identity_deterministically():
     for v in d.values():
         assert not scan(v, resource=True)
     assert not scan(b)
-
-
-def test_scan_rules():
-    from obgen.scrub import scan
+    # the scan rules, on strings and on Arrow columns
     assert "account_id" in scan("4" * 12, resource=True, key="cloud.account.id")
     assert "twelve_digits_in_resource" in scan("acct %s" % ("4" * 12), resource=True)
     assert "arn" in scan("arn:" + "aws:iam::x:role/r") and "compute_internal" in scan("h.us-west-2.compute.internal")
     assert "instance_id" in scan("i-0" + "123456789abcdef0") and not scan("i-00000000000000000")
     assert "private_ipv4" in scan("peer 10.1.2.3") and not scan("true_client_ip=10.1.2.3 request_id=ab")
     assert not scan("2f903184-ec9e-4290-b6cd-123456789012")              # a UUID tail is not an account id
-
-
-def test_arrow_findings_matches_scan():
     import pyarrow as pa
-
-    from obgen.scrub import arrow_findings, scan
     vals = ["ok", "peer 10.1.2.3", "true_client_ip=10.1.2.3 x", "arn:" + "aws:s3:::b", "i-0" + "123456789abcdef0",
             "i-00000000000000000", "2f903184-ec9e-4290-b6cd-123456789012", "Linux"]
     assert arrow_findings(pa.array(vals)) == sum(1 for v in vals if scan(v))
     assert arrow_findings(pa.array(["000000000000", "4" * 12]), resource=True) == 1
 
 
-def test_account_id_is_replaced_in_every_string(tmp_path):
-    import json
-    from obgen.scrub import ACCOUNT_PLACEHOLDER, scrub_capture
+def test_a_scrubbed_capture_holds_no_identity_and_one_left_stops_the_scrub(tmp_path):
     acct = "".join(str((i * 7 + 3) % 10) for i in range(12))
-    cap, out = tmp_path / "cap", tmp_path / "out"
-    cap.mkdir()
+    cap, out = tmp_path / "a" / "cap", tmp_path / "a" / "out"
+    cap.mkdir(parents=True)
     cmd = {"key": "process.command_line", "value": {"stringValue": "mon --bucket data-x-%s --prefix runs" % acct}}
     # the metrics line names the account before any resource carries cloud.account.id
     (cap / "metrics.jsonl").write_text(json.dumps({"resourceMetrics": [{"resource": {"attributes": [cmd]}}]}) + "\n")
@@ -79,20 +80,13 @@ def test_account_id_is_replaced_in_every_string(tmp_path):
     assert acct not in text and ("data-x-" + ACCOUNT_PLACEHOLDER) in text and r["identity_findings"] == {}
     # an id given by hand is replaced in a capture whose resources carry the placeholder only
     (cap / "traces.jsonl").unlink()
-    r = scrub_capture(str(cap), str(tmp_path / "out2"), [acct])
-    assert acct not in (tmp_path / "out2" / "metrics.jsonl").read_text()
+    r = scrub_capture(str(cap), str(tmp_path / "a" / "out2"), [acct])
+    assert acct not in (tmp_path / "a" / "out2" / "metrics.jsonl").read_text()
     assert r["replaced"]["account_id_in_value"] == 1
-
-
-def _acct(m):
-    return "".join(str((i * m + 5) % 10) for i in range(12))
-
-
-def test_identity_collected_from_parsed_attributes_in_any_member_order(tmp_path):
-    from obgen.scrub import ACCOUNT_PLACEHOLDER, capture_identity, scrub_capture
+    # identity collected from parsed attributes in any member order
     acct, inst = _acct(3), "i-0" + "fedcba9876543210"
-    cap, out = tmp_path / "cap", tmp_path / "out"
-    cap.mkdir()
+    cap, out = tmp_path / "b" / "cap", tmp_path / "b" / "out"
+    cap.mkdir(parents=True)
     # an earlier trace string names the account and the instance; only a later log resource carries them as
     # attributes, serialised with `value` ahead of `key`
     span = {"name": "s", "attributes": [{"key": "aws.s3.bucket", "value": {"stringValue": "data-%s-x" % acct}}],
@@ -108,18 +102,9 @@ def test_identity_collected_from_parsed_attributes_in_any_member_order(tmp_path)
     assert acct not in text and inst not in text and r["identity_findings"] == {}
     assert ("data-%s-x" % ACCOUNT_PLACEHOLDER) in text and "on i-00000000000000000" in text
     assert r["replaced"]["account_id_in_value"] == 1 and r["replaced"]["host.id_in_value"] == 1
-    assert scrub_capture(str(cap), str(tmp_path / "out2")) == r                     # deterministic
-    assert (tmp_path / "out2" / "traces.jsonl").read_text() == (out / "traces.jsonl").read_text()
-
-
-def _dumps(o):
-    import json
-    return json.dumps(o, separators=(",", ":"))
-
-
-def test_empty_or_malformed_identity_value_is_never_a_pattern(tmp_path):
-    import json
-    from obgen.scrub import Scrubber, scrub_capture
+    assert scrub_capture(str(cap), str(tmp_path / "b" / "out2")) == r                     # deterministic
+    assert (tmp_path / "b" / "out2" / "traces.jsonl").read_text() == (out / "traces.jsonl").read_text()
+    # an empty or malformed identity value is never a pattern
     s = Scrubber(identity={"": "cloud.account.id", "1234": "cloud.account.id"})
     assert s.identity == {}
     for bad in ("", "12345", "4" * 13, "abcdefabcdef", " " + "4" * 11):
@@ -129,8 +114,8 @@ def test_empty_or_malformed_identity_value_is_never_a_pattern(tmp_path):
     for v in ("frontend", "GET /api/cart", "a", "data-bucket-x"):
         assert s.value(v) == v
     # the same through a capture: an empty cloud.account.id first, other strings after it stay as they are
-    cap, out = tmp_path / "cap", tmp_path / "out"
-    cap.mkdir()
+    cap, out = tmp_path / "c" / "cap", tmp_path / "c" / "out"
+    cap.mkdir(parents=True)
     res = {"attributes": [{"key": "cloud.account.id", "value": {"stringValue": ""}},
                           {"key": "service.name", "value": {"stringValue": "cart"}}]}
     rec = {"body": {"stringValue": "User viewing cart"},
@@ -143,19 +128,14 @@ def test_empty_or_malformed_identity_value_is_never_a_pattern(tmp_path):
     for lr in got["scopeLogs"][0]["logRecords"]:
         assert lr == rec
     assert r["identity_values"] == 0 and "account_id_in_value" not in r["replaced"]
-    import pytest
     with pytest.raises(SystemExit):
-        scrub_capture(str(cap), str(tmp_path / "out3"), [""])
-
-
-def test_final_scan_does_not_depend_on_the_collected_set(tmp_path):
-    import pytest
-    from obgen.scrub import capture_findings, scan, scrub_capture
+        scrub_capture(str(cap), str(tmp_path / "c" / "out3"), [""])
+    # the final scan does not depend on the collected set
     acct = _acct(7)
     assert scan(acct, key="aws.account.id") == ["account_id"] and scan(acct, key="accountId") == ["account_id"]
     assert not scan(acct, key="accounting.total") and not scan("000000000000", key="account_id")
-    cap = tmp_path / "cap"
-    cap.mkdir()
+    cap = tmp_path / "d" / "cap"
+    cap.mkdir(parents=True)
     # an account-like key that `IDENTITY_SHAPES` does not collect, and an ARN: neither is in the collected set
     rec = {"attributes": [{"value": {"stringValue": acct}, "key": "aws.account.id"}],
            "body": {"stringValue": "assumed arn:" + "aws:iam::%s:role/r" % acct}}
@@ -165,4 +145,4 @@ def test_final_scan_does_not_depend_on_the_collected_set(tmp_path):
     assert f == {"account_id": 1, "arn": 1}
     assert capture_findings(str(cap), [acct])["known_identity"] == 2
     with pytest.raises(SystemExit, match="account_id"):
-        scrub_capture(str(cap), str(tmp_path / "out"))
+        scrub_capture(str(cap), str(tmp_path / "d" / "out"))
