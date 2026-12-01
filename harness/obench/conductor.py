@@ -1137,20 +1137,12 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
-# D-437: the load settings a rerun may override, for that rerun's own load only, with their checks: the OpenSearch
-# bulk re-send cap per client (D-176's rule otherwise). The override goes into the load's env and so into the load
-# result's loader_setting, and into the unit attempt's record.
-LOADER_OVERRIDE = {"os_bulk_resend_cap": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 10000}
-
-
-def check_loader_override(ov) -> dict:
-    if not isinstance(ov, dict) or not ov:
-        raise ValueError("loader override must be a non-empty JSON object")
-    bad = [k for k, v in ov.items() if k not in LOADER_OVERRIDE or not LOADER_OVERRIDE[k](v)]
-    if bad:
-        raise ValueError("loader override: not allowed or out of range: %s (allowed: %s)" % (
-            ", ".join(sorted(bad)), ", ".join(sorted(LOADER_OVERRIDE))))
-    return dict(ov)
+# D-437, D-446: the load settings a rerun may override, for that rerun's own load only, with their checks
+# (obench.loadoverride: the OpenSearch bulk re-send cap per client, the OpenSearch bulk size, index settings of the
+# indices the load creates). The override goes into the load's env and so into the load result's loader_setting, and
+# into the unit attempt's record.
+from .loadoverride import LOADER_OVERRIDE  # noqa: E402,F401  (re-exported)
+from .loadoverride import check as check_loader_override  # noqa: E402,F401
 
 
 def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None,

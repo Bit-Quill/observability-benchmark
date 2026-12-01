@@ -588,3 +588,25 @@ def test_d437_a_reruns_load_setting_override_is_named_in_both_views(three_sys, t
         t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
         assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk re-send cap per " \
                "client 1000" in t, name
+
+
+def test_d446_bulk_size_index_settings_and_append_only_in_both_views(three_sys, tmp_path):
+    import shutil
+    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
+    shutil.copytree(three_sys["dirs"]["XS"], a)
+    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
+    f = b / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override"] = {
+        "os_bulk_mb": 16, "os_index_settings": {"index.append_only.enabled": "true",
+                                                "index.translog.batch_append.max_size": "16mb"}}
+    doc["tests"]["per_test"].setdefault("TC-STO-01", {})["append_only"] = [["os", 1]]
+    f.write_text(json.dumps(doc))
+    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
+    import html as H
+    for name in ("concise.html", "index.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+        assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk size 16 MB " \
+               "(instead of the job's); index settings added to every index the load created: " \
+               "index.append_only.enabled = true, index.translog.batch_append.max_size = 16mb" in t, name
+        assert "Append-only indices (D-446): \u25b2 OS-GEN, round 1 ran with index.append_only.enabled true" in t, name

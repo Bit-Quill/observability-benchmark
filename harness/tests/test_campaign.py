@@ -946,6 +946,30 @@ def test_d437_a_rerun_signal_carries_a_checked_loader_override(eng, monkeypatch)
     assert any("load settings for this rerun" in e["text"] for e in eng.state["events"])
 
 
+def test_d446_a_rerun_signal_carries_several_load_settings(eng, monkeypatch):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    d = eng.home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+    ing = ["r1-TC-ING-01-os"]
+    ov = {"os_bulk_mb": 16, "os_bulk_resend_cap": 1000, "os_index_settings": {
+        "index.translog.batch_append.max_size": "16mb", "index.translog.batch_append.max_operations": "50000",
+        "index.append_only.enabled": "true"}}
+    (d / "rerun-t0-r1@bad").write_text(json.dumps({"units": ing, "reason": "x", "loader_override": {
+        "os_index_settings": {"index.refresh_interval": "1s"}}}))
+    eng.state["signals"]["rerun-t0-r1@bad"] = "2026-01-01T00:00:00Z"
+    monkeypatch.setattr(rr, "_probe", _probe([dict(IDLE, units={u: {"attempt": 1, "status": "failed"} for u in ing})]))
+    eng.step(j)
+    assert any("index.refresh_interval" in x["why"] for x in js.get("reruns_refused") or [])
+    (d / "rerun-t0-r1@ok").write_text(json.dumps({"units": ing, "reason": "429 and 502 bursts",
+                                                   "loader_override": ov}))
+    eng.state["signals"]["rerun-t0-r1@ok"] = "2026-01-01T00:00:00Z"
+    eng.step(j)
+    assert js["phase"] == "rerunning" and js["rerun"]["loader_override"] == ov
+    sh = (eng.home / "stacks" / js["run"] / ("rerun-t0-r1-%d.sh" % js["rerun"]["n"])).read_text()
+    assert "--loader-override '%s'" % json.dumps(ov, sort_keys=True, separators=(",", ":")) in sh
+
+
 def test_d437_the_override_is_checked_and_the_budget_uses_its_cap(tmp_path):
     from obench import conductor
     from obench.loaders import os_bulk

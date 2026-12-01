@@ -241,6 +241,8 @@ def _sections(d1, d2, run1, run2) -> dict:
         summ = (sto.get("summary") or {}).get("1") or {}
         tot = ((summ.get("bytes") or {}).get(ds + "_disk") or {}).get("total")
         out["storage"][s] = {"targets": out["storage"][s], "total_bytes": tot}
+        if any(x[0] == ds for x in sto.get("append_only") or []):     # D-446: an append-only load of this system
+            out["storage"][s]["append_only"] = sorted(int(x[1]) for x in sto["append_only"] if x[0] == ds)
         comp = (summ.get("compression") or {}).get(ds)
         if comp is not None and s in ("ch", "opt", "gen"):
             out["compression"][s] = comp
