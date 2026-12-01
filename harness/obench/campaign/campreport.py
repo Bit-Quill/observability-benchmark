@@ -813,6 +813,8 @@ def build_threesys(eng) -> list:
             if a.get("state") != "ready" or b.get("state") != "ready":
                 continue                       # built once both are ready
             ins = [a.get("dir"), b.get("dir")]
+            if any(str(d or "").endswith("-partial") for d in ins):
+                continue                       # D-430: built from the two groups' complete reports only
             files = [www / d / "campaign-report.json" for d in ins if d]
             if len(files) != 2 or not all(f.is_file() for f in files):
                 continue

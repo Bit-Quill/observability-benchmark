@@ -472,8 +472,8 @@ def ids(qs) -> str:
 
 
 class Page:
-    def __init__(self, R: list, notes: str | None = None, title: str | None = None):
-        self.R, self.notes, self.title = R, notes, title
+    def __init__(self, R: list, notes: str | None = None, title: str | None = None, left: list | None = None):
+        self.R, self.notes, self.title, self.left = R, notes, title, left or []
         self.K = {a["key"]: a for a in R}
         self.wls = list(dict.fromkeys(a["wl"] for a in R))
         self.by = {w: [a for a in R if a["wl"] == w] for w in self.wls}
@@ -525,6 +525,9 @@ class Page:
         toc += [("other", "Load, storage, answers"), ("setup", "Setup and checks"), ("all", "All numbers"),
                 ("qx", "Query texts and raw responses")]
         w('<nav class="toc">%s</nav>' % "".join('<a href="#%s">%s</a>' % t for t in toc))
+        if self.left:                      # D-430
+            w('<p class="meta">Left out of this page until they have a scored query: %s.</p>' % e(", ".join(
+                "%s (%s)" % (d, lab) for d, lab in self.left)))
         if self.notes:
             w('<div class="box notes"><p><b>Notes</b> (curated by whoever built this page, not derived from the '
               'data):</p>%s</div>' % notes_html(self.notes))
@@ -1277,10 +1280,11 @@ def notes_html(md: str) -> str:
 
 # ------------------------------------------------------------------ build, check, write
 
-def build(paths: list, notes: str | None = None, title: str | None = None) -> tuple:
-    """(html with the check mark, manifest) for the inputs; nothing is written."""
+def build(paths: list, notes: str | None = None, title: str | None = None, left: list | None = None) -> tuple:
+    """(html with the check mark, manifest) for the inputs; nothing is written. `left`: [(input name, label)] of the
+    inputs left out (D-430), named on the page."""
     R = [run_model(x) for x in load_inputs(paths)]
-    page = Page(R, notes=notes, title=title).render()
+    page = Page(R, notes=notes, title=title, left=left).render()
     manifest = {"version": 1, "built": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "title": re.search(r"<title>(.*?)</title>", page).group(1),
                 "campaigns": list(dict.fromkeys(a["camp"] for a in R)),
@@ -1299,7 +1303,28 @@ def write(paths: list, out_dir: str, notes_path: str | None = None, title: str |
     if notes_path:
         with open(notes_path, encoding="utf-8") as f:
             notes = f.read()
-    page, man = build(paths, notes, title)
+    # D-430: an input that scored no query yet (the partial report of a job that halted before its timed units) has
+    # no headline; it is left out of the page, which names it, instead of failing the whole summary
+    kept, left = [], []
+    for p in paths:
+        try:
+            a = run_model(load_inputs([p])[0])
+        except Exception:  # noqa: BLE001  an unreadable input fails the build as before
+            kept.append(p)
+            continue
+        if (a.get("head") or {}).get("geomean"):
+            kept.append(p)
+        else:
+            left.append((p, a.get("label")))
+    if left and kept:
+        for p, lab in left:
+            log("summary: left out %s (%s): no scored query yet" % (p, lab))
+        paths = kept
+    else:
+        left = []
+    page, man = build(paths, notes, title, [(os.path.basename(str(p).rstrip("/")), lab) for p, lab in left])
+    if left and kept:
+        man["left_out"] = [{"input": str(p), "label": lab, "why": "no scored query yet"} for p, lab in left]
     res = summarycheck.check(page, paths)
     man["check"] = {"values": res["checked"], "differences": len(res["diffs"]), "at": man["built"],
                     "by": "obench.report.summarycheck"}

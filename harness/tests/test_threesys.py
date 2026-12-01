@@ -383,3 +383,34 @@ def test_the_publisher_publishes_a_three_system_report_beside_the_merged_reports
     ent = camp["merged_reports"][0]
     assert ent["dir"] == "c1-XS-3SYS" and ent["concise"].endswith("merged-c1-XS-3SYS--concise.html")
     assert P.Publisher.report_rank("c1", "c1-XS-3SYS", ["XS", "XS-GEN"]) == 0     # never the primary report
+
+
+def test_d430_a_partial_report_of_either_group_builds_nothing(tmp_path, three_sys, monkeypatch):
+    import shutil
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN"])
+    shutil.copytree(www / "camp-XS-GEN", www / "camp-XS-GEN-partial")
+    monkeypatch.setattr(cr, "get_rp", lambda e, g=None: {"state": "ready",
+                                                         "dir": "camp-XS-GEN-partial" if g == "XS-GEN" else "camp-XS"})
+    assert cr.build_threesys(eng) == [] and not eng.events and not (www / "camp-XS-3SYS").exists()
+
+
+def test_d430_the_summary_leaves_out_an_input_without_a_scored_query(tmp_path):
+    from obench.report import summary
+    import test_publishing
+    r = tmp_path / "in"
+    a = test_publishing.make_report(r, "camp", "XS", "XS", "W1", "xs-r", 1.0, 1)
+    b = test_publishing.make_report(r, "camp", "S-A-GEN-partial", "S", "W1", "sag-r", 1.2, 2)
+    f = b / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    for x in doc["runs"]:
+        x["overall"] = {}
+    (doc.get("merged") or {})["overall"] = {}
+    f.write_text(json.dumps(doc))
+    out, lines = tmp_path / "out", []
+    assert summary.write([str(a), str(b)], str(out), log=lines.append) == 0
+    man = json.loads((out / "summary.json").read_text())
+    assert [x["input"] for x in man["left_out"]] == [str(b)] and man["check"]["differences"] == 0
+    assert [x["label"] for x in man["runs"]] == ["XS"]
+    assert "Left out of this page until they have a scored query: camp-S-A-GEN-partial (S-A-GEN-partial)." in (
+        out / "summary.html").read_text()
+    assert any("left out" in x for x in lines)
