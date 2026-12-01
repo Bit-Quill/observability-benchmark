@@ -27,6 +27,11 @@ import re
 import statistics
 
 SERFAIL_TYPES = ("serial", "first_run")          # the serial latency units D-184 applies to
+# D-439: the units whose engine-side failed executions G-07 treats as results. A time-range scaling unit (type
+# `window`, TC-WIN-01) times each query at each window on its own like a serial unit: a window the engine cannot
+# answer within the time limit is that cell's result, named in the time-range section of both views (D-297 cells);
+# unlike D-184 it does not take the query out of the latency scores, which come from TC-SER-01.
+G07_RESULT_TYPES = SERFAIL_TYPES + ("window",)
 SCORED_PURPOSES = ("hot", "first_run")
 KINDS = {"timeout": "no answer within the time limit", "rejected": "refused (HTTP 429 or a circuit breaker)",
          "engine_error": "engine error (HTTP 5xx)"}
