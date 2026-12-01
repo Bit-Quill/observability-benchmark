@@ -300,3 +300,14 @@ def test_the_comparison_names_a_general_engine_campaign_apart():
     with systems.os_engine("GENERAL"):
         assert compare._plain("G-13 limit") == "The OS-GEN answer hits a PPL result-size or join limit (G-13)."
     assert compare._plain("G-13 limit") == "The OS-OPT answer hits a PPL result-size or join limit (G-13)."
+
+
+def test_d422_a_partial_report_without_a_headline_is_not_paired_for_repeatability(tmp_path):
+    r = tmp_path / "in"
+    a = _mode(test_publishing.make_report(r, "camp", "S-A-GEN-partial", "S", "W1", "sag-r", 1.2, 2), "GENERAL")
+    b = _mode(test_publishing.make_report(r, "camp", "S-B-GEN-partial", "S", "W1", "sbg-r", 1.2, 3), "GENERAL")
+    R = [summary.run_model(x) for x in summary.load_inputs([str(a), str(b)])]
+    assert len(summary.repeat_groups(R)) == 1                      # two scored runs: compared
+    for x in R[1:]:
+        x["head"] = {}                                             # a halted job's partial report scored no query
+    assert summary.repeat_groups(R) == []

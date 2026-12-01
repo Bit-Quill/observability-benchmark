@@ -303,11 +303,12 @@ def run_model(x: dict) -> dict:
 
 
 def repeat_groups(R: list) -> list:
-    """Groups of two or more runs of the same workload and tier, plan (name and hash) and code tree."""
+    """Groups of two or more runs of the same workload and tier, plan (name and hash) and code tree. D-422: a run
+    without a headline (a partial report of a halted job, which scored no query) is not compared."""
     g = {}
     for a in R:
         k = a["repeat_key"]
-        if k[2] and k[3] and k[4]:
+        if k[2] and k[3] and k[4] and (a.get("head") or {}).get("geomean"):
             g.setdefault(k, []).append(a)
     return [v for v in g.values() if len(v) > 1]
 
