@@ -32,8 +32,10 @@ PAIR_OF = {"opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch"), "gen_opt": ("gen", 
 CLS = {"ch": "ch", "ch2": "ch", "opt": "opt", "gen": "gen"}
 
 CSS = BASE_CSS + """
-:root{--opt:#0072B2;--chc:#D55E00;--gen:#AA3F7F;--nd:#8a94a0;--paper:#fff}
-@media (prefers-color-scheme: dark){:root{--opt:#56B4E9;--chc:#E69F00;--gen:#E39BC6;--nd:#7d8895;--paper:#0f1b2a}}
+:root{--opt:#0072B2;--chc:#D55E00;--gen:#AA3F7F;--nd:#8a94a0;--paper:#fff;--lnk:#3b4fae}
+@media (prefers-color-scheme: dark){:root{--opt:#56B4E9;--chc:#E69F00;--gen:#E39BC6;--nd:#7d8895;--paper:#0f1b2a;
+--lnk:#a9b8ff}}
+a{color:var(--lnk)}
 .c-ch{color:var(--chc)}.c-opt{color:var(--opt)}.c-gen{color:var(--gen)}
 .chip{display:inline-block;border-radius:4px;padding:0 5px;font-size:11.5px;font-weight:600;white-space:nowrap;
 border:1.5px solid currentColor}.chip.nd{color:var(--muted);border-style:dashed}
