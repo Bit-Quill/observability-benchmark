@@ -540,6 +540,17 @@ is rebuilt. The engine log (`threesys:` lines), the events threesys_ready / thre
 `campaign_threesys` say what happened; a failure never affects the campaign or its other reports. Mission Control
 lists it with the campaign's merged reports (merged-<campaign>-<G>-3SYS.html and its concise view).
 
+Both views have, since D-431 to D-434: a row chart per query (one lane per system: p50 marker, p10-p90 bar, p99
+tick, a tooltip with the exact values on every lane); a detail view per query, opened by clicking the query anywhere
+on the page (a CSS `:target` overlay, no script), with every timed execution, the statistics, the failed executions,
+the pairs, the first run, the time-range points, the exact texts sent and every answer-check literal set with the
+differing rows, and links to each job's raw response pages (`../<merged report>/raw-<query>.html`, which the
+publisher points at their published names); and an appendix with each system's versions, hardware, index settings and
+mappings, ClickHouse tables and settings, loader and client settings, and the schema files (shown only when the code
+tree holds the file with the sha256 the run recorded). The build reads the answer evidence beside the two merged
+reports. report-3sys.json records the builder's code (`builder`, the sha256 of the four builder files), and the engine
+builds the report again when the running code differs.
+
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
 

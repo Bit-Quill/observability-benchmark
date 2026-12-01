@@ -770,6 +770,15 @@ def _mtime(p) -> float | None:
         return None
 
 
+def installed_builder(d) -> str | None:
+    """D-434: the builder version an installed three-system report records (report-3sys.json `builder`)."""
+    try:
+        with open(os.path.join(str(d), "report-3sys.json"), encoding="utf-8") as f:
+            return json.load(f).get("builder")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def build_threesys(eng) -> list:
     """D-429: the three-system round report (obench.report.threesys) of each group G whose group G-GEN of the same
     campaign has a ready merged report too, built into <home>/www/reports/<campaign>-<G>-3SYS/ (concise.html,
@@ -822,16 +831,19 @@ def build_threesys(eng) -> list:
             name = report_name(eng, g) + THREESYS_SUFFIX
             built = _mtime(www / name / "report-3sys.json")
             prev = st.get(g) or {}
-            if built is not None and built >= latest and prev.get("inputs") == ins:
-                continue                       # installed and no input is newer
-            if prev.get("state") == "failed" and prev.get("inputs") == ins and \
+            from ..report.threesys import builder_version
+            code = builder_version()                                     # D-434: the running builder's code
+            if built is not None and built >= latest and prev.get("inputs") == ins and \
+                    installed_builder(www / name) == code:
+                continue                       # installed by this code and no input is newer
+            if prev.get("state") == "failed" and prev.get("inputs") == ins and prev.get("builder") == code and \
                     float(prev.get("inputs_mtime") or 0) >= latest:
-                continue                       # refused on these same inputs already
+                continue                       # refused on these same inputs by this code already
         except Exception as e:  # noqa: BLE001
             eng.log("threesys: %s not started: %s: %s" % (g, type(e).__name__, e))
             continue
         rec = {"state": "building", "started": _iso(), "ended": None, "inputs": ins, "dir": name, "error": None,
-               "inputs_mtime": latest}
+               "inputs_mtime": latest, "builder": code}
         try:
             from ..report import threesys
             work = eng.home / "campaign-report" / name

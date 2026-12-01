@@ -41,6 +41,26 @@ LE_EARLIER = {"1": [{"targets": {"logs": {
     "started": "2026-12-01T08:00:00Z", "ended": "2026-12-01T08:10:05Z"}]}
 
 
+def _sha(rel):
+    import hashlib
+    import os
+    return hashlib.sha256(open(os.path.join(threesys.schema_root(), rel), "rb").read()).hexdigest()
+
+
+SCHEMA = "clickhouse/clickstack/otel_logs.sql"
+_SIDE = {"status": "ok", "http_status": 200, "error": None}
+EVIDENCE_SETS = [
+    {"test": "TC-VAL-01", "qid": "Q2", "literal_set": i, "literals": {"t0": "2026-01-01 00:00:0%d" % i, "window": "1h"},
+     "outcome": "mismatch" if i == 1 else "match", "reason": "row 0 differs" if i == 1 else "",
+     "g13": {"reason": ""}, "texts": {"os": "source = logs | where x = %d | head 10" % i,
+                                      "ch": "SELECT * FROM logs WHERE x = %d LIMIT 10" % i},
+     "os": dict(_SIDE, n_rows=10 + i, n_bytes=1000 + i), "ch": dict(_SIDE, n_rows=10, n_bytes=900 + i),
+     "record": {"columns": ["svc", "n"], "differing_rows": 3 if i == 1 else 0,
+                "rows_shown": [{"at": "row 1", "cls": "=!", "os": ["a", 5], "ch": ["a", 6]},
+                               {"at": "row 2", "cls": "==", "os": ["b", 1], "ch": ["b", 1]}] if i == 1 else []},
+     "raw_page": "raw-Q2.html"} for i in range(3)]
+
+
 def _enrich(doc, sto, rate, load_errors=None, earlier=None):
     """What the D-418 fixture's minimal merged report leaves out and a real one holds: the drift p90 of each system,
     per-target storage, the load rounds (and load errors), and the dataset manifest."""
@@ -78,9 +98,18 @@ def three_sys(built, tmp_path_factory):  # noqa: F811
         doc = json.loads(d["reps"][g][1].read_text())
         doc, run = _enrich(doc, sto, rate, le, ea)
         doc["summary"]["runs"][run]["aa_drift_p90"] = aa
+        # D-431: the schema files the run recorded (one the code tree holds as recorded, one changed since) and a
+        # value under a secret-looking name
+        doc["systems"].setdefault("schemas", {})["run_schema_files"] = {"files": {
+            SCHEMA: _sha(SCHEMA), "clickhouse/clickstack/otel_traces.sql": "0" * 64}}
+        doc["systems"]["hardware"][run]["os"]["master_user_password"] = "s3cr3t-value"
         p = tmp / ("camp-" + g.lower())
         p.mkdir()
         (p / "campaign-report.json").write_text(json.dumps(doc))
+        if g == "XS-GEN":                 # D-432: answer evidence and a raw response page beside the report
+            (p / "evidence.json").write_text(json.dumps({"files": [{"file": "evidence-r1.json"}]}))
+            (p / "evidence-r1.json").write_text(json.dumps({"sets": EVIDENCE_SETS}))
+            (p / "raw-Q2.html").write_text("<html><body>raw Q2</body></html>")
         out[g] = p
     logs = []
     rc = threesys.write(str(out["XS"]), str(out["XS-GEN"]), str(tmp / "out"), log=logs.append)
@@ -414,3 +443,89 @@ def test_d430_the_summary_leaves_out_an_input_without_a_scored_query(tmp_path):
     assert "Left out of this page until they have a scored query: camp-S-A-GEN-partial (S-A-GEN-partial)." in (
         out / "summary.html").read_text()
     assert any("left out" in x for x in lines)
+
+
+# ------------------------------------------------------------------ round 3: D-431 to D-434
+
+def _pages(t):
+    return {"concise": (t["out"] / "concise.html").read_text(), "full": (t["out"] / "index.html").read_text()}
+
+
+def test_every_query_opens_a_detail_view_without_script(three_sys):
+    M = _M(three_sys)
+    for name, page in _pages(three_sys).items():
+        assert "<script" not in page.lower()
+        assert ".qd{display:none}.qd:target{display:block" in page.replace("\n", "")
+        for q in M["order"]:
+            assert page.count('<section class="qd" id="q-%s"' % q) == 1
+            assert 'href="#q-%s"' % q in page
+        # the latency table links each query and the close link goes back to it
+        assert page.count('href="#latency">&times; Close') == len(M["order"])
+
+
+def test_detail_view_holds_statistics_answers_and_raw_links(three_sys):
+    import numpy as np
+    from obench.report import threesys_detail as D
+    M = _M(three_sys)
+    xs = M["queries"]["Q3"]["ms"]["gen"]
+    st = D.qstats(xs)
+    for p in (10, 50, 90, 95, 99):
+        assert st["p%d" % p] == pytest.approx(float(np.percentile(xs, p)), rel=1e-12)
+    assert st["sd"] == pytest.approx(float(np.std(xs)), rel=1e-12)
+    page = _pages(three_sys)["concise"]
+    sec = page[page.index('id="q-Q2"'):page.index('id="q-Q3"')]
+    assert "source = logs | where x = 0 | head 10" in sec and "SELECT * FROM logs WHERE x = 0 LIMIT 10" in sec
+    assert "<b>mismatch</b>" in sec and "row 0 differs" in sec and "<code>=!</code>" in sec
+    assert 'href="../camp-xs-gen/raw-Q2.html"' in sec
+    assert 'data-k="c|d|Q2|an|2|1|os|rows" data-v="11"' in sec
+    assert 'data-k="c|d|Q2|an|2|1|differ" data-v="3"' in sec
+    # Q4 failed on OS-GEN: no lane of executions, and the reason is given
+    sec4 = page[page.index('id="q-Q4"'):page.index('id="q-Q5"')]
+    assert "a scored execution failed" in sec4 and "not scored on OS-GEN (job 2)" in sec4
+
+
+def test_lanes_have_tooltips_the_check_reads_back(three_sys):
+    pages = _pages(three_sys)
+    tips = threesyscheck.TIP.findall(pages["concise"])
+    assert any(k.startswith("c|mk|Q1|") for k, _ in tips) and any(k.startswith("c|dp|Q1|gen|") for k, _ in tips)
+    k, text = [x for x in tips if x[0] == "c|mk|Q1|opt"][0]
+    assert text.startswith("OS-OPT: p10 ") and text.endswith(", n 12")
+    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
+    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
+    bad = dict(pages, concise=pages["concise"].replace("<title>%s</title>" % text, "<title>%s</title>" % text.replace(
+        "p10 ", "p10 9")))
+    res = threesyscheck.check(bad, f1, f2)
+    assert [d["key"] for d in res["diffs"]] == ["c|mk|Q1|opt"]
+    bad = dict(pages, full=re.sub(r'(data-k="f\|d\|Q3\|st\|gen\|p95" data-v=")[^"]*', r"\g<1>1.0", pages["full"]))
+    assert [d["key"] for d in threesyscheck.check(bad, f1, f2)["diffs"]] == ["f|d|Q3|st|gen|p95"]
+
+
+def test_appendix_shows_schema_files_by_their_hash_and_withholds_secrets(three_sys):
+    M = _M(three_sys)
+    st = {f["path"]: f["status"] for f in M["appendix"]["schema_files"]}
+    assert st == {SCHEMA: "match", "clickhouse/clickstack/otel_traces.sql": "differs"}
+    for page in _pages(three_sys).values():
+        a = page[page.index('<h2 id="appendix">'):page.index('<section class="qd"')]
+        assert "the code tree&#x27;s file has the run&#x27;s sha256" in a and "not shown" in a
+        assert "CREATE TABLE" in a                             # the matching file is shown in full
+        assert "s3cr3t-value" not in page and "withheld" in a
+        assert "OS-OPT" in a and "OS-GEN" in a and "ClickHouse" in a
+
+
+def test_a_code_change_rebuilds_the_three_system_report(tmp_path, three_sys, monkeypatch):
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN"])
+    assert [r["state"] for r in cr.build_threesys(eng)] == ["ready"]
+    assert json.loads((www / "camp-XS-3SYS" / "report-3sys.json").read_text())["builder"] == \
+        threesys.builder_version() == eng.state["campaign_threesys"]["XS"]["builder"]
+    assert cr.build_threesys(eng) == []                                     # same code, same inputs
+    monkeypatch.setattr(threesys, "builder_version", lambda: "f" * 64)
+    assert [r["state"] for r in cr.build_threesys(eng)] == ["ready"]         # other code: built again
+    assert json.loads((www / "camp-XS-3SYS" / "report-3sys.json").read_text())["builder"] == "f" * 64
+
+
+def test_the_publisher_relinks_job_raw_pages_of_three_system_reports_only():
+    from obench.mc.publish import Publisher as P
+    txt = '<a href="../p1-os39-gen1-XS/raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>'
+    assert P.sibling_relink(txt, "p1-os39-gen1-XS-3SYS") == (
+        '<a href="merged-p1-os39-gen1-XS--raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>')
+    assert P.sibling_relink(txt, "p1-os39-gen1-XS") == txt
