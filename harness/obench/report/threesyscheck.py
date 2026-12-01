@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-424: the independent check of the three-system round report (threesys.py, threesys_page.py).
+
+A second implementation: it reads the two campaign-report.json files with its own code, derives every figure the
+pages show (the query sets, the three pairs, the matrix, the per-query rows, storage, load and load errors, first
+run, time-range points, answer counts, settings, cost, drift), formats each by the pages' stated rules with its own
+formatter, and compares value and text with every number span of both pages (data-k / data-v). It shares no code
+with the generator; the one primitive both use is obench.stats.boot_medians, whose random draws define the
+documented seeds. Result: {values, differences, diffs, unknown}; a key the check does not know is a difference.
+"""
+from __future__ import annotations
+
+import html
+import json
+import math
+import re
+import zlib
+from decimal import Decimal, ROUND_HALF_UP
+
+import numpy as np
+
+from .. import stats
+
+SPAN = re.compile(r'<span class="n[^"]*" data-k="([^"]*)" data-v="([^"]*)">(.*?)</span>', re.S)
+NM = {"ch": "CH", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "CH job 2"}
+VSYS = {"all": ("ch", "opt", "gen"), "opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
+
+
+def _r(v, nd):
+    return Decimal(v).quantize(Decimal(1).scaleb(-nd), rounding=ROUND_HALF_UP)
+
+
+def t_ms(v):
+    return str(_r(abs(v), 1)) if abs(v) < 100 else "{:,}".format(int(_r(abs(v), 0)))
+
+
+def t_x(v):
+    return "%s\u00d7" % _r(v, 2)
+
+
+def t_int(v):
+    return "{:,}".format(int(v))
+
+
+def _jl(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _gm(xs):
+    return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else None
+
+
+def _qk(q):
+    m = re.match(r"([A-Za-z]*)(\d+)(.*)", q)
+    return (m.group(1), int(m.group(2)), m.group(3)) if m else (q, 0, "")
+
+
+class Truth:
+    """Every figure, recomputed from the two documents."""
+
+    def __init__(self, d1, d2):
+        self.d = {1: d1, 2: d2}
+        self.run = {1: d1["runs"][0], 2: d2["runs"][0]}
+        self.rid = {j: self.run[j]["run_id"] for j in (1, 2)}
+        self.where = {"ch": (1, "ch"), "opt": (1, "os"), "gen": (2, "os"), "ch2": (2, "ch")}
+        un = set((d1.get("catalog") or {}).get("unscored") or {}) | set((d2.get("catalog") or {}).get("unscored") or {})
+        self.med, self.ms, self.fail = {}, {}, {}
+        for s, (j, k) in self.where.items():
+            d = self.d[j]
+            self.med[s] = {q: v[k + "_ms"] for q, v in d["merged"]["queries"].items() if v.get(k + "_ms") is not None}
+            ser = d["tests"]["per_test"].get("TC-SER-01") or {}
+            self.ms[s] = {q: ((v.get(k) or {}).get("rounds") or {}).get("1", {}).get("ms") for q, v in ser.items()}
+            r = self.run[j]
+            jf = (r.get("excluded") or {}).get("failed") or []
+            sf = r.get("serial_failures") or {}
+            self.fail[s] = {q for q in jf if (not sf.get(q)) or any(x.get("system") == k for x in sf[q])}
+        qs = set()
+        for s in self.where:
+            qs |= set(self.med[s]) | {q for q, v in self.ms[s].items() if v} | self.fail[s]
+        self.cand = sorted((q for q in qs if q not in un), key=_qk)
+        self.sc = {}
+        for s, (j, k) in self.where.items():
+            r = self.run[j]
+            ex = r.get("excluded") or {}
+            jf = set(ex.get("failed") or [])
+            ids = set(r.get("scored_ids") or [])
+            out = []
+            for q in self.cand:
+                if q in self.fail[s] or q not in self.med[s]:
+                    continue
+                if k == "os" and (q in set(ex.get("answers") or []) or (q not in ids and q not in jf)):
+                    continue
+                out.append(q)
+            self.sc[s] = out
+        self.three = [q for q in self.cand if all(q in self.sc[s] for s in ("ch", "opt", "gen"))]
+        self.pq = {"opt_ch": [q for q in self.cand if q in self.sc["opt"] and q in self.sc["ch"]],
+                   "gen_ch": [q for q in self.cand if q in self.sc["gen"] and q in self.sc["ch2"]],
+                   "gen_opt": [q for q in self.cand if q in self.sc["gen"] and q in self.sc["opt"]]}
+        self.aa = {s: (((self.d[j].get("summary") or {}).get("runs") or {}).get(self.rid[j]) or {}).get(
+            "aa_drift_p90", {}).get(k) for s, (j, k) in self.where.items()}
+        self.cmp, self.ov = {}, {}
+        for key, j, a, b in (("opt_ch", 1, "opt", "ch"), ("gen_ch", 2, "gen", "ch")):
+            sq = self.d[j]["summary"]["runs"][self.rid[j]]["queries"]
+            self.cmp[key] = {}
+            for q in self.pq[key]:
+                c = sq[q]
+                f = {"lower latency: os": a, "lower latency: ch": b}.get(c["reading"], "nd")
+                self.cmp[key][q] = (c["ratio"], c["lo"], c["hi"], f)
+            o = self.run[j]["overall"]
+            self.ov[key] = (o["geomean"], o["lo"], o["hi"])
+        thr = max([0.05] + [x for x in (self.aa["gen"], self.aa["opt"]) if x is not None])
+        self.cmp["gen_opt"], logs = {}, []
+        for q in self.pq["gen_opt"]:
+            rng = np.random.default_rng(zlib.crc32(("gen_opt:%s:%s" % (self.rid[2], q)).encode()))
+            num = stats.boot_medians([list(self.ms["gen"][q])], 10000, rng)
+            den = stats.boot_medians([list(self.ms["opt"][q])], 10000, rng)
+            rr = num / den
+            ratio = self.med["gen"][q] / self.med["opt"][q]
+            lo, hi = float(np.percentile(rr, 2.5)), float(np.percentile(rr, 97.5))
+            f = ("gen" if ratio < 1 else "opt") if ((lo > 1 or hi < 1) and abs(ratio - 1) > thr) else "nd"
+            self.cmp["gen_opt"][q] = (ratio, lo, hi, f)
+            logs.append(np.log(rr))
+        if logs:
+            g = np.exp(np.mean(np.vstack(logs), axis=0))
+            self.ov["gen_opt"] = (_gm([self.cmp["gen_opt"][q][0] for q in self.pq["gen_opt"]]),
+                                  float(np.percentile(g, 2.5)), float(np.percentile(g, 97.5)))
+        else:
+            self.ov["gen_opt"] = (None, None, None)
+        self.thr = {"opt_ch": max([0.05] + [x for x in (self.aa["opt"], self.aa["ch"]) if x is not None]),
+                    "gen_ch": max([0.05] + [x for x in (self.aa["gen"], self.aa["ch2"]) if x is not None]),
+                    "gen_opt": thr}
+
+    def pt(self, j, t):
+        return self.d[j]["tests"]["per_test"].get(t) or {}
+
+    # ------------------------------------------------------------------ key -> (value, text)
+    def value(self, parts):
+        p0 = parts[0]
+        if p0 == "mx":
+            r, c, what = parts[1], parts[2], parts[3]
+            k = "%s_%s" % (r, c) if "%s_%s" % (r, c) in self.ov else "%s_%s" % (c, r)
+            a = k.split("_")[0]
+            g, lo, hi = self.ov[k]
+            inv = a != r
+            if inv:
+                g, lo, hi = 1 / g, 1 / hi, 1 / lo
+            if what == "x":
+                return max(g, 1 / g), t_x(max(g, 1 / g))
+            if what in ("geo", "lo", "hi"):
+                v = {"geo": g, "lo": lo, "hi": hi}[what]
+                return v, t_x(v)
+            if what == "q":
+                return len(self.pq[k]), t_int(len(self.pq[k]))
+            if what == "n":
+                v = parts[4]
+                n = sum(1 for q in self.pq[k] if self.cmp[k][q][3] == v)
+                return n, t_int(n)
+        if p0 == "gm":
+            v = _gm([self.med[parts[1]][q] for q in self.three])
+            return v, "%s" % _r(v, 1)
+        if p0 == "three":
+            return len(self.three), t_int(len(self.three))
+        if p0 == "sp":
+            sp = [q for q in self.cand if q in self.sc["ch"] and q in self.sc["ch2"]]
+            rs = [self.med["ch2"][q] / self.med["ch"][q] for q in sp]
+            if parts[1] == "n":
+                return len(sp), t_int(len(sp))
+            if parts[1] == "geo":
+                v = _gm(rs)
+                return v, t_x(v)
+            if parts[1] == "max":
+                v = max(rs, key=lambda x: abs(math.log(x)))
+                return v, t_x(v)
+            if parts[1] == "med":
+                v = math.exp(float(np.median(sorted(abs(math.log(x)) for x in rs)))) - 1
+                return v, "%s%%" % _r(v * 100, 1)
+        if p0 == "pn":
+            return len(self.pq[parts[1]]), t_int(len(self.pq[parts[1]]))
+        if p0 == "thr":
+            v = self.thr[parts[1]]
+            return v, "%s%%" % _r(v * 100, 1)
+        if p0 == "q":
+            q = parts[1]
+            if parts[2] == "med":
+                v = self.med[parts[3]].get(q)
+                return v, t_ms(v)
+            c = self.cmp[parts[2]][q]
+            if parts[3] == "ratio":
+                return c[0], t_x(c[0])
+            if parts[3] == "v":
+                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+        if p0 == "p":
+            v, q, what = parts[1], parts[2], parts[3]
+            c = self.cmp[v][q]
+            a, b = VSYS[v]
+            if what in ("a", "b"):
+                x = self.med[a if what == "a" else b][q]
+                return x, t_ms(x)
+            if what == "v":
+                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+            x = {"ratio": c[0], "lo": c[1], "hi": c[2]}[what]
+            return x, t_x(x)
+        if p0 == "po":
+            v, what = parts[1], parts[2]
+            if what == "n":
+                return len(self.pq[v]), t_int(len(self.pq[v]))
+            x = dict(zip(("geo", "lo", "hi"), self.ov[v]))[what]
+            return x, t_x(x)
+        if p0 == "sc":
+            n = len(self.three) if parts[1] == "three" else len(self.sc[parts[1]])
+            return n, t_int(n)
+        if p0 == "st":
+            s, t, what = parts[2], parts[3], parts[4]
+            j, k = self.where[s]
+            rr = (self.pt(j, "TC-STO-01").get("%s/%s" % (k, t)) or {})["rounds"]["1"]
+            x = {"gb": rr["gb"], "bpr": rr.get("bytes_per_row"), "pq": rr.get("ratio_vs_parquet")}[what]
+            return x, ("%s GB" % _r(x, 3)) if what == "gb" else ("%s" % _r(x, 1)) if what == "bpr" else t_x(x)
+        if p0 in ("sto", "ld") and parts[2] == "r":
+            a, b = parts[3], parts[4]
+            x = self._tot(p0, a) / self._tot(p0, b)
+            return x, t_x(x)
+        if p0 == "ld":
+            s, what = parts[2], parts[3]
+            j, k = self.where[s]
+            rr = self.pt(j, "TC-ING-01")[k]["rounds"]["1"]
+            if what == "rows":
+                return rr["rows"], t_int(rr["rows"])
+            if what == "sec":
+                return rr["seconds"], "%s s" % _r(rr["seconds"], 1)
+            return rr["rows_per_s"], "{:,}".format(int(_r(rr["rows_per_s"], 0)))
+        if p0 == "le":
+            s, rnd, t = parts[1], parts[2], parts[3]
+            j, k = self.where[s]
+            v = self.pt(j, "TC-ING-01")[k]["load_errors"][rnd]
+            if parts[4] == "wr":
+                x = v["with_retries"]["bulks_resent" if parts[5] == "b" else "items_resent_total"] or 0
+                return x, t_int(x)
+            tv = v["targets"][t]
+            if parts[4].startswith("g"):
+                g = tv["groups"][int(parts[4][1:])]
+                x = g[{"count": "count", "resent": "resent", "acc": "accepted_after_resend", "unres": "unresolved",
+                       "nst": "not_stored"}[parts[5]]] or 0
+                return x, t_int(x)
+            rq = tv["requests"][int(parts[4][1:])]
+            if parts[5] == "el":
+                return rq["elapsed_ms"], "%s" % _r(rq["elapsed_ms"], 1)
+            return rq["count"] or 0, t_int(rq["count"] or 0)
+        if p0 == "fr":
+            v = parts[1]
+            ss = VSYS[v]
+            F = {s: self._first(s) for s in ss}
+            order = sorted(set().union(*[set(F[s]) for s in ss]), key=_qk)
+            qs = [q for q in order if all(F[s].get(q) is not None for s in ss)]
+            if parts[2] == "n":
+                return len(qs), t_int(len(qs))
+            if parts[2] == "gm":
+                x = _gm([F[parts[3]][q] for q in qs])
+                return x, "%s" % _r(x, 1)
+            x = F[parts[3]][parts[2]]
+            return x, t_ms(x)
+        if p0 == "win":
+            q, s, step = parts[1], parts[2], parts[3]
+            j, k = self.where[s]
+            pts = self.pt(j, "TC-WIN-01")["points"][q][k]["1"]
+            x = [p[1] for p in pts if str(p[0]) == step][0]
+            return x, t_ms(x)
+        if p0 == "ans":
+            j, t, k = int(parts[1]), parts[2], parts[3]
+            x = self.pt(j, t)["1"]["counts"][k]
+            return x, t_int(x)
+        if p0 == "set":
+            a, b = self._settings(1), self._settings(2)
+            keys = set(a) | set(b)
+            if parts[1] == "n":
+                return len(keys), t_int(len(keys))
+            n = sum(1 for k in keys if (a.get(k) or {}).get("value") != (b.get(k) or {}).get("value"))
+            return n, t_int(n)
+        if p0 == "cost":
+            c = self.d[int(parts[1])]["tests"]["cost"]["1"]
+            x = c["hours" if parts[2] == "h" else "usd"]
+            return x, "%s" % _r(x, 1)
+        if p0 == "aa":
+            x = self.aa[parts[1]]
+            return x, "%s%%" % _r(x * 100, 1)
+        raise KeyError(parts)
+
+    def _tot(self, kind, s):
+        j, k = self.where[s]
+        if kind == "sto":
+            return self.pt(j, "TC-STO-01")["summary"]["1"]["bytes"][k + "_disk"]["total"]
+        return self.pt(j, "TC-ING-01")[k]["rounds"]["1"]["rows_per_s"]
+
+    def _first(self, s):
+        j, k = self.where[s]
+        return {q: ((v.get(k) or {}).get("rounds") or {}).get("1") for q, v in self.pt(j, "TC-SER-02").items()
+                if ((v.get(k) or {}).get("rounds") or {}).get("1") is not None}
+
+    def _settings(self, j):
+        o = ((self.d[j].get("systems") or {}).get("os_cluster_settings") or {}).get(self.rid[j]) or {}
+        return o.get("settings") or ((o.get("timed") or {}).get("start")) or {}
+
+
+def _close(a, b):
+    if isinstance(a, str) or isinstance(b, str) or a is None or b is None:
+        return str(a) == str(b)
+    return abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(b)))
+
+
+def check(pages: dict, f1: str, f2: str) -> dict:
+    """Compare every number span of the pages ({name: html}) with the figures recomputed from the two files."""
+    T = Truth(_jl(f1), _jl(f2))
+    n, diffs, unknown = 0, [], []
+    for name, page in pages.items():
+        for k, v, text in SPAN.findall(page):
+            parts = html.unescape(k).split("|")
+            v = html.unescape(v)
+            try:
+                want, wtext = T.value(parts[1:])
+            except (KeyError, IndexError, TypeError, ValueError) as ex:
+                unknown.append((name, k, repr(ex)))
+                continue
+            n += 1
+            shown = html.unescape(re.sub(r"<[^>]+>", "", text)).replace("\u00a0", " ").strip()
+            got = v if isinstance(want, str) else float(v)
+            if not _close(got, want):
+                diffs.append({"page": name, "key": k, "page_value": v, "recomputed": want})
+            elif isinstance(want, str):
+                lab = "no diff." if want == "nd" else NM[want]
+                if lab not in shown:
+                    diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": lab})
+            elif shown != wtext:
+                diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": wtext})
+    diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
+    return {"values": n, "differences": len(diffs), "diffs": diffs}
