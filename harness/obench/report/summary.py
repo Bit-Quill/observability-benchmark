@@ -251,6 +251,7 @@ def query_stats(doc: dict, blk: dict) -> dict:
 
 
 def run_model(x: dict) -> dict:
+    from .osengine import doc_mode
     d = x["doc"]
     runs = d.get("runs") or [{}]
     r0 = runs[0]
@@ -297,7 +298,8 @@ def run_model(x: dict) -> dict:
                 sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat,
                 examples=sblk.get("examples") or {}, has_block=bool(sblk),
                 repeat_key=(x["wl"], x["tier"], plan.get("name"), plan.get("hash"),
-                            str((r0.get("record") or {}).get("code_hash") or "")[:12] or None))
+                            str((r0.get("record") or {}).get("code_hash") or "")[:12] or None,
+                            doc_mode(d, x["run"])))          # D-417: runs on another engine are not repeats
 
 
 def repeat_groups(R: list) -> list:
@@ -1166,13 +1168,17 @@ def rawblock(name, r, key, q, side):
 
 
 def unsettled_targets(doc: dict) -> list:
-    """D-387: ["OS-OPT logs", ...] of the TC-STO-01 readings of round 1 that had not settled when read."""
+    """D-387: ["OS-OPT logs", ...] of the TC-STO-01 readings of round 1 that had not settled when read (D-417: OS-GEN
+    for a run on a general-engine domain)."""
+    from ..systems import os_names
+    from .osengine import doc_mode
     sto1 = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
     out = []
+    osn = os_names(doc_mode(doc))[0]
     for k, r in sorted((sto1.get("read") or {}).items()):
         for t, v in sorted((r.get("targets") or {}).items()):
             if (v or {}).get("settled") is False:
-                out.append("%s %s" % ("OS-OPT" if k == "os" else "CH", t))
+                out.append("%s %s" % (osn if k == "os" else "CH", t))
     return out
 
 
@@ -1233,7 +1239,8 @@ def setup_of(a) -> dict:
                                                       (" " + " ".join(diffs)) if diffs else "")))
     sto1 = ((((d.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}
     from .storage import compression_line
-    comp = compression_line(sto1) if sto1 else ""
+    from .osengine import doc_mode
+    comp = compression_line(sto1, doc_mode(d, a["run"])) if sto1 else ""
     if comp:
         lines.append(("Compression", comp.replace("Compression as read with the sizes: ", "As read with the sizes: ")))
     csr = (sysd.get("os_cluster_settings") or {}).get(a["run"])

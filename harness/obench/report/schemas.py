@@ -208,6 +208,7 @@ def hash_html(h):
 
 def files_html(repo_root, lock) -> tuple:
     """(html, rows) of every schema file verbatim, with its hash and the run's recorded hash."""
+    from .osengine import keep
     rows, blocks = [], []
     for name, p in schema_files(repo_root):
         with open(p, "rb") as f:
@@ -217,7 +218,8 @@ def files_html(repo_root, lock) -> tuple:
         txt = b.decode("utf-8", "replace")
         what, used = _purpose(name, txt)
         st = "n/a" if rec is None else ("match" if rec == h else "mismatch")
-        rows.append([escape(name), escape(what), escape(used), hash_html(h),
+        # D-417: a file's description names the engine its layout is for, also in a general-engine job's report
+        rows.append([escape(name), keep(escape(what)), keep(escape(used)), hash_html(h),
                      status_span(st) if rec is not None else '<span class="note">not recorded by this run</span>'])
         blocks.append("<details><summary><code>schemas/%s</code> (%d bytes)</summary><p class=\"note\">%s</p>"
                       "<pre>%s</pre></details>" % (escape(name), len(b), hash_html(h), escape(txt)))

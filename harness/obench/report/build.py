@@ -1331,7 +1331,15 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     """Write the run's reports, one per comparison. A run of OS-OPT and ClickHouse (ClickStack) has one: report/ (or
     out_dir). A run recorded with both ClickHouse schemas keeps two: OS-OPT / exporter in report/ and OS-OPT /
     ClickStack in report-clickstack/ beside it, each opening with both headline figures (no combined figure). Each
-    has index.html, summary.md and report.json. Returns the path of the primary report's index.html."""
+    has index.html, summary.md and report.json. Returns the path of the primary report's index.html. D-417: a run
+    on a general-engine domain names its OpenSearch system OS-GEN (report.osengine)."""
+    from ..systems import os_engine
+    from .osengine import run_mode
+    with os_engine(run_mode(run_path)):
+        return _build_runs(run_path, out_dir, known_accounts, recorded_gates)
+
+
+def _build_runs(run_path: str, out_dir: str | None, known_accounts, recorded_gates: bool) -> str:
     from ..redact import scrub_str
     from .model import ch_schema, comparisons, report_dir
     base = out_dir or os.path.join(os.path.abspath(run_path), "report")
@@ -1388,9 +1396,11 @@ def _relabel_external(run_path: str, outs: list) -> None:
     the banner on its declared hardware; a run on a domain of its own stack whose spec pins a label is named by it
     (nothing else changes); any other run is left as written."""
     from . import extos
+    from ..systems import os_mode
     env = extos.env_of(run_path)
     lab = extos.label(env)
     if not lab:
+        _relabel_engine(outs, os_mode())
         return
     ext = extos.is_external(env)
     for out in outs:
@@ -1405,6 +1415,16 @@ def _relabel_external(run_path: str, outs: list) -> None:
                 with open(p + ".tmp", "w", encoding="utf-8") as fh:
                     fh.write(txt)
                 os.replace(p + ".tmp", p)
+    _relabel_engine(outs, os_mode())
+
+
+def _relabel_engine(outs: list, mode) -> None:
+    """D-417: a run on a general-engine domain names its OpenSearch system OS-GEN in its pages (after a D-171
+    label, which replaces the short name); an OPTIMIZED run's pages are left as written."""
+    from . import osengine
+    for out in outs:
+        for f in ("index.html", "summary.md"):
+            osengine.relabel_file(os.path.join(out, f), mode)
 
 
 def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch_sys: str) -> tuple:
