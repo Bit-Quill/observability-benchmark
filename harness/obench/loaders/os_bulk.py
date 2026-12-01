@@ -73,9 +73,9 @@ def runs_no_pipeline(env: dict, target: str) -> bool:
     index.default_pipeline on it means the index was created from another layout."""
     from .. import oslayout, osspans
     if target == "logs":
-        return oslayout.of(env) == "ch-exact-np"
+        return oslayout.of(env) in oslayout.NO_PIPELINE        # D-416: ch-exact-gen has none either
     if target == "spans":
-        return osspans.of(env) == "improved-np"
+        return osspans.of(env) in osspans.NO_PIPELINE
     return False
 
 
@@ -98,7 +98,7 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     from .. import caches, oslayout, osspans
     if target == "w2":
         from .. import w2schema
-        body = w2schema.os_body()
+        body = w2schema.os_body(layout_=w2schema.layout(env))       # D-416
     elif target == "spans" and osspans.is_improved(env):            # D-320, D-377: the Improved spans index file
         body = osspans.body(names(env)["os_spans"], osspans.of(env))
     elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375: the ch-exact logs index file
@@ -662,7 +662,7 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             continue
         if target == "w2":                            # D-308: the W2 body of obench.w2schema
             from .. import w2schema
-            want = w2schema.os_body()
+            want = w2schema.os_body(layout_=w2schema.layout(env))   # D-416
         elif target == "spans" and osspans.is_improved(env):            # D-320, D-377
             want = osspans.body(idx, osspans.of(env))
         elif target == "logs" and oslayout.is_chexact(env):             # D-367, D-375

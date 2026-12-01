@@ -3,7 +3,8 @@
 
     python -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id <old conductor run> --round N [--out F]
 
-Drops the round's load targets (OS-OPT indexes, the ClickHouse database) and the volume-scaling targets
+Drops the round's load targets (OS-OPT indexes, the ClickHouse database; `--systems os`: the OpenSearch indexes only,
+D-415) and the volume-scaling targets
 (suffixes `scl`, `scl2`) under the names the aborted attempt used, so the next attempt starts from empty engines and
 its row identity check (G-03) compares against its own load only. A target that does not exist is not an error.
 """
@@ -29,7 +30,7 @@ def names_of(env: dict, run_id: str, round_no: int) -> list:
     return out
 
 
-def drop(env: dict, run_id: str, round_no: int) -> dict:
+def drop(env: dict, run_id: str, round_no: int, systems: str = "all") -> dict:
     from ..loaders.ch_insert import ChLoader
     from ..loaders.os_bulk import OsLoader
     res = []
@@ -41,8 +42,9 @@ def drop(env: dict, run_id: str, round_no: int) -> dict:
             if d["status"] not in (200, 404):
                 raise RuntimeError("drop %s: HTTP %s" % (d["index"], d["status"]))
             r["os"].append(d)
-        r["ch"] = ChLoader("ch").drop(e)        # a database an earlier run created (no new run creates it)
-        r["cs"] = ChLoader("cs").drop(e)
+        if systems == "all":
+            r["ch"] = ChLoader("ch").drop(e)        # a database an earlier run created (no new run creates it)
+            r["cs"] = ChLoader("cs").drop(e)
         res.append(r)
     return {"run_id": run_id, "round": round_no, "dropped": res}
 
@@ -52,11 +54,12 @@ def main(argv=None) -> int:
     ap.add_argument("--env", required=True)
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--round", type=int, required=True)
+    ap.add_argument("--systems", choices=("all", "os"), default="all")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     env = json.load(open(a.env))
     env["_path"] = a.env
-    r = drop(env, a.run_id, a.round)
+    r = drop(env, a.run_id, a.round, a.systems)
     txt = json.dumps(r, indent=1, default=str)
     if a.out:
         open(a.out, "w").write(txt)

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-415: the second job of a three-system stack (campaigns/p1-os39-gen1.yaml), tier M. It runs on the stack's
+# general-engine domain (the job's `params.os_domain: gen`) after the stack's first job has loaded both systems and run
+# plans/p1-np2-full-M.yaml: the same tests (that plan's base, plans/p1-nr1-daily-full-M.yaml, on tier M), with
+# TC-ING-01 loading only OpenSearch (the job's ch-exact-gen logs and improved-gen spans layouts, D-416). The ClickHouse
+# tables are the ones the first job loaded: the D-294 data check reads them before the first unit, and every
+# ClickHouse unit runs again on them, so each query is measured on all three systems on one stack and the two
+# ClickHouse measurements show the run-to-run spread.
+schema: obench-plan/1
+extends: p1-nr1-daily-full-M.yaml
+name: p1-gen1-os-M
+tier: M
+test_overrides:
+  TC-ING-01: {systems: [os], params: {targets: {os: [logs, spans]}}}

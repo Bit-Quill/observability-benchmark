@@ -35,16 +35,21 @@ import copy
 import json
 from pathlib import Path
 
-LAYOUTS = ("current", "improved", "improved-np")
+LAYOUTS = ("current", "improved", "improved-np", "improved-gen")
 DEFAULT = "current"
 # D-377: the layouts created from an Improved spans index file, and the file of each
-IMPROVED = ("improved", "improved-np")
+IMPROVED = ("improved", "improved-np", "improved-gen")
 INDEX_FILES = {"improved": "obench-spans-improved-index.json", "improved-np": "obench-spans-improved-np-index.json"}
+# D-416: improved-gen, the improved-np mapping for a general-engine domain (obench.genlayout), in schemas/opensearch/gen/
+GEN = "improved-gen"
+GEN_INDEX = "gen/obench-spans-gen-index.json"
+NO_PIPELINE = ("improved-np", "improved-gen")
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "improved"
 FILES = {"index": "obench-spans-improved-index.json", "pipeline": "obench-spans-improved-pipeline.json"}
 ATTR_MAPS = (("resource_attributes", "resource_attr_keys", "resource_attr_items"),
              ("span_attributes", "span_attr_keys", "span_attr_items"))
-LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline"}
+LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline",
+          "improved-gen": "spans: improved, general engine, every field indexed"}
 # D-387: what the improved-np spans index does not index that ClickHouse does, and the reverse (the summary page)
 NP_FAIRNESS = (
     "The improved-np spans layout runs no ingest pipeline (D-377): the four attribute key and item arrays are in the "
@@ -94,6 +99,8 @@ def pipeline_name(spans: str) -> str:
 
 
 def _file(kind: str, spans: str, layout: str = "improved") -> dict:
+    if kind == "index" and layout == GEN:             # D-416
+        return json.loads((DIR.parent / GEN_INDEX).read_text().replace("{spans}", spans))
     f = INDEX_FILES[layout] if kind == "index" else FILES[kind]
     return json.loads((DIR / f).read_text().replace("{spans}", spans))
 
@@ -110,7 +117,8 @@ def label(env: dict) -> str:
     """Both views' layout label, e.g. `logs: ch-exact daily, spans: improved` (D-320)."""
     from . import oslayout
     lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single",
-          "ch-exact-np": "logs: ch-exact single, no pipeline"}.get(oslayout.of(env), "logs: single")
+          "ch-exact-np": "logs: ch-exact single, no pipeline",
+          "ch-exact-gen": "logs: ch-exact single, general engine, every field indexed"}.get(oslayout.of(env), "logs: single")
     return "%s, %s" % (lg, LABELS[of(env)])
 
 

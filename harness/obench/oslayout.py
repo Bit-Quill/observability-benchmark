@@ -72,13 +72,17 @@ import re
 import time
 from pathlib import Path
 
-LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-np")
+LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-np", "ch-exact-gen")
 DEFAULT = "single"
 # D-367: the layouts whose PPL logs texts render in the layout's own form (layout_text)
-RENDERED = ("daily", "ch-exact", "ch-exact-np")
+RENDERED = ("daily", "ch-exact", "ch-exact-np", "ch-exact-gen")
 # D-375: the layouts of one logs index with the ch-exact mapping, and the index file of each
-CHEXACT = ("ch-exact", "ch-exact-np")
+CHEXACT = ("ch-exact", "ch-exact-np", "ch-exact-gen")
 CHX_INDEX = {"ch-exact": "obench-logs-chexact-index.json", "ch-exact-np": "obench-logs-chexact-np-index.json"}
+# D-416: ch-exact-gen, the ch-exact-np mapping for a general-engine domain (obench.genlayout), in schemas/opensearch/gen/
+GEN = "ch-exact-gen"
+GEN_INDEX = "gen/obench-logs-gen-index.json"
+NO_PIPELINE = ("ch-exact-np", "ch-exact-gen")
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
@@ -239,6 +243,8 @@ def write_index_settings(env: dict, logs: str) -> dict:
 
 # ------------------------------------------------------------------ D-367: the ch-exact mapping in one index
 def _chx_file(kind: str, logs: str, layout: str = "ch-exact") -> dict:
+    if kind == "index" and layout == GEN:             # D-416
+        return json.loads((CHX_DIR.parent / GEN_INDEX).read_text().replace("{logs}", logs))
     f = CHX_INDEX[layout] if kind == "index" else CHX_FILES[kind]
     return json.loads((CHX_DIR / f).read_text().replace("{logs}", logs))
 

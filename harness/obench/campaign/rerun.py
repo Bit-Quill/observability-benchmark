@@ -184,7 +184,7 @@ def request(eng, job, js, sig) -> bool:
         return refuse("phase %s (a halted job, or one between steps)" % js.get("phase"))
     if not js.get("conductor_run"):
         return refuse("phase %s with no conductor run" % js.get("phase"))
-    env = eng.stack_env(js["run"])
+    env = eng.stack_env(js["run"], job)
     if env is None:
         return refuse("no env for stack %s" % js.get("run"))
     cr = js["conductor_run"]
@@ -218,6 +218,13 @@ def request(eng, job, js, sig) -> bool:
                     return refuse("copy of the code tree failed: %s" % r.stderr[-200:])
             code = CODE.format(n=n, tag=h[:16])
             install = {"hash": h, "files": nfiles, "was": js.get("code_hash")}
+    if env.get("os_gen"):
+        # D-415: the shared run env names this job's domain before its units run again (a job of the same stack may
+        # have written the other domain's record since)
+        try:
+            eng.write_run_env(env, {"os": dict(env["os"])})
+        except RuntimeError as e:
+            return refuse("run env update failed: %s" % str(e)[-200:])
     script = SCRIPT.format(n=n, job=job.id, code=code, lines=lines(cr, units, shlex.quote(reason), n))
     sp = eng.home / "stacks" / js["run"] / ("rerun-%s-%d.sh" % (job.id, n))
     sp.write_text(script)
@@ -240,7 +247,7 @@ def request(eng, job, js, sig) -> bool:
 def poll(eng, job, js):
     """A job in `rerunning`: follow the units; when all ended, resume the conductor or go back to halted."""
     rec = js["rerun"]
-    env = eng.stack_env(js["run"])
+    env = eng.stack_env(js["run"], job)
     pr = _probe(eng, env, js["conductor_run"], [u["unit"] for u in rec["units"]], rec["n"])
     if pr is None:
         rec["reachable"] = False
