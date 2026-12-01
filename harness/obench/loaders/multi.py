@@ -156,6 +156,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     # D-164: the run's index layout (os_layout_opt); D-171: an external domain's auth
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024),
             "layout": os_layout_opt(env, jobs), **getattr(o, "auth_opts", dict)()}
+    cap = (env.get("loader") or {}).get("os_bulk_resend_cap")         # D-437: a rerun's load-setting override
+    if cap:
+        opts["resend_cap"] = int(cap)
     entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
     work = []
     for j in jobs:

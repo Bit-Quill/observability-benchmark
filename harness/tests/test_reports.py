@@ -445,6 +445,23 @@ def test_d427_an_earlier_attempts_load_errors_render_in_both_views(tmp_path, mon
         assert "engine_exception" in cells and "out_of_memory_exception" in cells and 'href="%s"' % ev in sec
 
 
+def test_d437_a_loads_setting_override_is_named_in_both_views(tmp_path, monkeypatch):
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        if name == "r2-TC-ING-01-os":
+            res = dict(res, loader_setting={"os_procs": 96, "bulk_mb": 10, "os_bulk_resend_cap": 1000})
+        orig(run, name, res, status, typ)
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    doc = json.loads((out / "campaign-report.json").read_text())
+    assert doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["2"]["loader_override"] == {"os_bulk_resend_cap": 1000}
+    for f in ("index.html", "concise.html"):
+        t = re.sub(r"<[^>]+>", "", (out / f).read_text())
+        assert "Load settings changed for a rerun (D-437): round 2, OS-OPT: OpenSearch bulk re-send cap per client " \
+               "1000" in t, f
+
+
 QUICK = os.path.join(catalog.REPO_ROOT, "plans", "quick.yaml")
 ACCT = "123456789012"
 

@@ -523,6 +523,32 @@ def earlier_load_errors_of(us) -> dict:
     return out
 
 
+def loader_override(res) -> dict:
+    """D-437: the load-setting override a rerun's load ran with (the keys of conductor.LOADER_OVERRIDE in its
+    loader_setting), {} when none."""
+    from ..conductor import LOADER_OVERRIDE
+    ls = (res or {}).get("loader_setting") or {}
+    return {k: ls[k] for k in sorted(LOADER_OVERRIDE) if k in ls}
+
+
+OVERRIDE_TEXT = {"os_bulk_resend_cap": "OpenSearch bulk re-send cap per client %s (instead of D-176's min(50, "
+                                       "max(10, bulks sent / 100)))"}
+
+
+def override_text(ov: dict) -> str:
+    return "; ".join(OVERRIDE_TEXT.get(k, k + " %s") % v for k, v in sorted(ov.items()))
+
+
+def overrides_html(ovs: dict) -> str:
+    """D-437: the loads that ran with a rerun's load-setting override, named in both views."""
+    if not ovs:
+        return ""
+    return ('<p class="note"><b>Load settings changed for a rerun (D-437):</b> %s. Every other load setting is the '
+            'job\'s own; the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(
+                "round %s, %s: %s" % (r, NAME.get(s, s), escape(override_text(ov)))
+                for (s, r), ov in sorted(ovs.items(), key=lambda kv: (kv[0][1], kv[0][0]))))
+
+
 def earlier_html(earlier: dict, one) -> str:
     """D-427: the load errors of the earlier attempts, after the current ones (`one(s, r, le, label)` renders one
     load's errors)."""
@@ -625,10 +651,10 @@ def _resend_rule_text(les: dict) -> str:
     return "; ".join(parts) + "."
 
 
-def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None) -> str:
+def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None, overrides: dict | None = None) -> str:
     """D-176: every item and request error of the load units, per round, system and target; D-427: then those of
-    the earlier attempts of the same load units."""
-    if not les and not earlier:
+    the earlier attempts of the same load units; D-437: the loads that ran with an override."""
+    if not les and not earlier and not overrides:
         return ""
     out = ['<h4 id="load-errors">Load errors</h4><p class="note">Every item error and every request error of each '
            'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
@@ -637,7 +663,7 @@ def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None) -> st
            '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); '
            + escape(_resend_rule_text(les)) + ' The row check (G-03) decides whether a re-send '
            'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
-           'the file linked per load. Nothing here is read from the target.</p>']
+           'the file linked per load. Nothing here is read from the target.</p>', overrides_html(overrides or {})]
     def one(s, r, le, label=None):
         out = []
         fl = _le_flag(le)
@@ -734,7 +760,9 @@ def sec_ingest(us, rounds, data, mf=None):
         rates = [d[r].get("rows_per_s") for r in rounds if r in d and r in ok]
         js[s] = {"rounds": {str(r): {**{k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
                                                                  "all_targets_rows_per_s")},
-                                     **({"groups": d[r]["groups"]} if d[r].get("groups") else {})} for r in d},
+                                     **({"groups": d[r]["groups"]} if d[r].get("groups") else {}),
+                                     **({"loader_override": loader_override(d[r])} if loader_override(d[r]) else {})}
+                            for r in d},
                  "mean_rows_per_s": mean(rates), "spread": spread(rates)}
         rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)%s" % (
             _f(d[r].get("rows_per_s"), 0), _f(d[r].get("rows"), 0), _f(d[r].get("seconds"), 0),
@@ -822,7 +850,10 @@ def sec_ingest(us, rounds, data, mf=None):
                 '(errors above) and the first reason, without values (D-169).</p>'
                 + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
                          "first reason"], itf)) if itf and not les else "")
-            + le_html(les, earlier=earlier) + mf_html(merge_failures_of(us) if mf is None else mf))
+            + le_html(les, earlier=earlier, overrides={(s, r): loader_override(u["result"]) for u in us
+                                                       for s, r in [(u["system"], u["round"])]
+                                                       if loader_override(u["result"])})
+            + mf_html(merge_failures_of(us) if mf is None else mf))
 
 
 NOT_MEASURED = "not measured in this campaign"

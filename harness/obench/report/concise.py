@@ -495,7 +495,9 @@ def load_errors_html(doc: dict) -> str:
     # D-427: the load errors of earlier attempts of the same load unit, after the current ones
     early = [((s, int(r)), x) for s in ("os", "ch") for r, lst in
              sorted(((pt.get(s) or {}).get("load_errors_earlier") or {}).items()) for x in lst or []]
-    if not les and not early:
+    ovs = {(s, int(r)): v["loader_override"] for s in ("os", "ch")
+           for r, v in ((pt.get(s) or {}).get("rounds") or {}).items() if (v or {}).get("loader_override")}
+    if not les and not early and not ovs:
         return ""
     from .campaign_tests import _nores_note, le_group_rows, le_req_rows
     from .html import table
@@ -503,6 +505,8 @@ def load_errors_html(doc: dict) -> str:
            'as its clients recorded them, grouped by kind, status and type, with what happened to them; the per-item '
            'list is linked per load, and the <a href="%s#load-errors">full report</a> has the same tables in its '
            'ingest section.</p>' % FULL]
+    from .campaign_tests import overrides_html
+    out.append(overrides_html(ovs))
     items = [((s, r), le, None) for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
     items += [((s, r), x, "earlier attempt a%s, %s to %s, failed gates %s; not scored" % (
         x.get("attempt"), x.get("started") or "?", x.get("ended") or "?", ", ".join(x.get("gates_failed") or [])

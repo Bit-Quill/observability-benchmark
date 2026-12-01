@@ -1137,7 +1137,24 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
-def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None) -> dict:
+# D-437: the load settings a rerun may override, for that rerun's own load only, with their checks: the OpenSearch
+# bulk re-send cap per client (D-176's rule otherwise). The override goes into the load's env and so into the load
+# result's loader_setting, and into the unit attempt's record.
+LOADER_OVERRIDE = {"os_bulk_resend_cap": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 10000}
+
+
+def check_loader_override(ov) -> dict:
+    if not isinstance(ov, dict) or not ov:
+        raise ValueError("loader override must be a non-empty JSON object")
+    bad = [k for k, v in ov.items() if k not in LOADER_OVERRIDE or not LOADER_OVERRIDE[k](v)]
+    if bad:
+        raise ValueError("loader override: not allowed or out of range: %s (allowed: %s)" % (
+            ", ".join(sorted(bad)), ", ".join(sorted(LOADER_OVERRIDE))))
+    return dict(ov)
+
+
+def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None,
+          loader_override: dict | None = None) -> dict:
     """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt. With `reason`
     the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
     is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
@@ -1155,6 +1172,9 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     if info.get("results_from") and not env.get("results_from"):
         # A post-plan run reads the round's own results (D-71); its rerun needs the same source
         env = dict(env, results_from=os.path.join(runs_dir, info["results_from"]))
+    if loader_override is not None:                                  # D-437
+        loader_override = check_loader_override(loader_override)
+        env = dict(env, loader=dict(env.get("loader") or {}, **loader_override))
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
     if sel.tier:
@@ -1178,6 +1198,11 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
             raise RuntimeError(why)
     r = c.run_unit(target, system, unit)
     c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
+    if loader_override:                     # D-437: the attempt records the override it ran with
+        um = rd.unit_manifest(unit)
+        if um.get("attempts"):
+            um["attempts"][-1]["loader_override"] = loader_override
+            write_json(rd.p(unit, "manifest.json"), um)
     with rd.state_lock():
         st = rd.state()
         for rec in st.get("steps", []):

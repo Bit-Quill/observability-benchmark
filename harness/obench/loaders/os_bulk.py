@@ -208,8 +208,13 @@ class ResendBudget:
     client's re-sends stay under min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, bulks sent // 100)), the bulks sent
     being the lines of the client's request records. Without a progress directory the count is the process's own."""
 
-    def __init__(self, progress=None):
-        self.dir, self.n = progress, 0
+    def __init__(self, progress=None, cap=None):
+        # D-437: `cap` (loader.os_bulk_resend_cap of a rerun's load-setting override) replaces the rule's cap with a
+        # fixed per-client number; None keeps the rule
+        self.dir, self.n, self.cap = progress, 0, (int(cap) if cap else None)
+
+    def limit(self, sent: int) -> int:
+        return self.cap if self.cap else min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, sent // 100))
 
     def _sent(self) -> int:
         n = 0
@@ -223,7 +228,7 @@ class ResendBudget:
 
     def allow(self) -> bool:
         if not self.dir:
-            ok = self.n < min(BULK_RESEND_CAP, BULK_RESEND_FLOOR)
+            ok = self.n < (self.cap if self.cap else min(BULK_RESEND_CAP, BULK_RESEND_FLOOR))
             self.n += ok
             return ok
         import fcntl
@@ -232,7 +237,7 @@ class ResendBudget:
         with open(Path(self.dir) / "resend-502.lock", "a") as lf:
             fcntl.flock(lf, fcntl.LOCK_EX)
             used = len(list(d.iterdir()))
-            cap = min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, self._sent() // 100))
+            cap = self.limit(self._sent())
             if used >= cap:
                 return False
             (d / ("%d-%d" % (os.getpid(), used))).touch()
@@ -280,7 +285,7 @@ def _bulk_file(job):
           "item_retries_transient": 0, "item_failures": {}, "item_failure_reason": None,
           "item_resent": {}, "items_unresolved": 0, "bulks_resent_502": 0, "bulks_resent_no_response": 0,
           "retry_s": 0.0}
-    budget = ResendBudget(opts.get("progress"))
+    budget = ResendBudget(opts.get("progress"), opts.get("resend_cap"))
     t0 = time.monotonic()
     buf, nbytes = [], 0
 

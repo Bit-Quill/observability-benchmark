@@ -20,6 +20,11 @@ steps), or (D-362) `done` with failed units, whose clients are idle (CPU under I
    test such as a D-77 failure or a knee search without a knee are counted apart) and moves the job to `running`;
    when a rerun unit did not end `done`, the job goes back to `halted` with the reason, and nothing is resumed.
 
+D-437: a signal body may carry `loader_override` ({key: value}, the keys in conductor.LOADER_OVERRIDE: the
+OpenSearch bulk re-send cap per client) for OpenSearch load units only: each rerun's `obench rerun` gets it as
+`--loader-override`, the load runs with it, and the job's rerun record, the unit attempt and the load result
+(loader_setting) keep it. Any other key or unit is refused.
+
 D-373: a signal whose body has `remeasure: true` (`obench campaign rerun --remeasure`) and names TC-STO-01 units only
 is also accepted for a job that ended `done` with no failed unit: storage is measured again on the loaded data (for
 example once OpenSearch's merges after the load are over), the conductor is resumed and the job ends again, and its
@@ -120,26 +125,29 @@ if ! grep -q '^CODE=ok' ~/camp/code-{tag}.done 2>/dev/null; then
   echo "CODE=fail $(cat ~/camp/code-{tag}.done 2>/dev/null)" >> $D; echo "END" >> $D; exit 1
 fi
 """
-LINE = ("($PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
+LINE = ("($PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason}{ov} "
         ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D) &")
-STEP = ("$PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
+STEP = ("$PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason}{ov} "
         ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D")
 
 
-def lines(run: str, units: list, reason: str, n: int) -> str:
+def lines(run: str, units: list, reason: str, n: int, override: dict | None = None) -> str:
     """The script lines of one rerun (D-187): one background lane per engine of the units' systems (os; ch for both
     ClickHouse schemas), the lane's units one after another in the order given. A lane of one unit is the single
     background line it always was."""
     from ..systems import engine
+    # D-437: a load-setting override (signal body `loader_override`) goes to every rerun unit's obench rerun
+    ov = (" --loader-override %s" % shlex.quote(json.dumps(override, sort_keys=True, separators=(",", ":")))) \
+        if override else ""
     lanes = {}
     for u in units:
         lanes.setdefault(engine(u.rsplit("-", 1)[1]), []).append(u)
     out = []
     for us in lanes.values():
         if len(us) == 1:
-            out.append(LINE.format(run=run, unit=us[0], reason=reason, n=n))
+            out.append(LINE.format(run=run, unit=us[0], reason=reason, n=n, ov=ov))
         else:
-            out.append("(%s) &" % "; ".join(STEP.format(run=run, unit=u, reason=reason, n=n) for u in us))
+            out.append("(%s) &" % "; ".join(STEP.format(run=run, unit=u, reason=reason, n=n, ov=ov) for u in us))
     return "\n".join(out)
 
 
@@ -173,6 +181,15 @@ def request(eng, job, js, sig) -> bool:
         return refuse("job kind %s has no conductor run to recover" % job.kind)
     if not units or not reason:
         return refuse("the signal names no units or no reason")
+    override = body.get("loader_override")             # D-437: load settings for these reruns only
+    if override is not None:
+        from ..conductor import check_loader_override
+        try:
+            override = check_loader_override(override)
+        except ValueError as e:
+            return refuse(str(e))
+        if not all(re.match(r"^r\d+-TC-ING-01-os$", u) for u in units):
+            return refuse("loader_override applies to OpenSearch load units (r<round>-TC-ING-01-os) only")
     if js.get("phase") == "done":
         # D-362: a job that ended done with failed units (fewer than the halt threshold) is recovered the same way;
         # its report is then built again from the job set the rerun changes
@@ -225,7 +242,7 @@ def request(eng, job, js, sig) -> bool:
             eng.write_run_env(env, {"os": dict(env["os"])})
         except RuntimeError as e:
             return refuse("run env update failed: %s" % str(e)[-200:])
-    script = SCRIPT.format(n=n, job=job.id, code=code, lines=lines(cr, units, shlex.quote(reason), n))
+    script = SCRIPT.format(n=n, job=job.id, code=code, lines=lines(cr, units, shlex.quote(reason), n, override))
     sp = eng.home / "stacks" / js["run"] / ("rerun-%s-%d.sh" % (job.id, n))
     sp.write_text(script)
     r = eng.scp_to(env, str(sp), "camp/rerun-%d.sh" % n)
@@ -234,13 +251,17 @@ def request(eng, job, js, sig) -> bool:
     eng.ssh(env, "nohup bash ~/camp/rerun-%d.sh > /dev/null 2>&1 < /dev/null &" % n, timeout=30)
     rec = {"n": n, "signal": sig, "reason": reason, "requested": _iso(), "from_phase": js["phase"],
            "units": [{"unit": u, "state": "running", "started_at": _iso(),
-                      "attempt": None} for u in units], "resume": None, **({"code": install} if install else {})}
-    js.setdefault("reruns", []).append({"n": n, "signal": sig, "units": units, "reason": reason, "at": _iso()})
+                      "attempt": None} for u in units], "resume": None, **({"code": install} if install else {}),
+           **({"loader_override": override} if override else {})}
+    js.setdefault("reruns", []).append({"n": n, "signal": sig, "units": units, "reason": reason, "at": _iso(),
+                                        **({"loader_override": override} if override else {})})
     js["rerun"] = rec
     eng.set_phase(job.id, RERUN_PHASE, "rerun %d: %s (%s)" % (n, ", ".join(units), reason))
-    eng.event(job.id, "rerun_started", "%s: rerun %d of %s on the loaded data%s: %s" % (
+    eng.event(job.id, "rerun_started", "%s: rerun %d of %s on the loaded data%s%s: %s" % (
         js["run"], n, ", ".join(units), (", code %s installed on both clients first (was %s)" % (
-            install["hash"][:12], str(install["was"])[:12])) if install else "", reason))
+            install["hash"][:12], str(install["was"])[:12])) if install else "",
+        (", load settings for this rerun: %s (D-437)" % json.dumps(override, sort_keys=True)) if override else "",
+        reason))
     return True
 
 
