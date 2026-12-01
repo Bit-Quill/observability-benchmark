@@ -65,7 +65,15 @@ svg .ln-gen{stroke:var(--gen);fill:none;stroke-width:1.8;stroke-dasharray:5 3}sv
 .sm-grid figcaption{font-size:12px}
 """
 
-W_DOT, X0, X1 = 330, 8, 322
+W_DOT, X0, X1 = 330, 22, 308         # the dot plot's width and its first and last positions
+CHAR_W = 6.6                          # upper bound of one 11 px label character's width
+
+
+def tick_label(xx, lab, y=11):
+    """An axis label centred on its tick, moved inwards just enough to stay whole inside the plot's width."""
+    half = len(lab) * CHAR_W / 2
+    cx = min(max(xx, half + 1), W_DOT - half - 1)
+    return '<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, y, e(lab))
 
 
 def sysname(s, long=False):
@@ -212,7 +220,7 @@ class Page:
                     out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="%d" y2="20"/>' % (
                         xx, xx, 13 if m == 1 else 16))
                     if m == 1:              # decades labelled; 2 and 5 are ticks only
-                        out.append('<text x="%.1f" y="11" text-anchor="middle">%s</text>' % (xx, lab))
+                        out.append(tick_label(xx, lab))
             t *= 10
         return '<svg viewBox="0 0 %d 20" width="%d" height="20" aria-hidden="true">%s</svg>' % (W_DOT, W_DOT,
                                                                                                "".join(out))
@@ -270,8 +278,8 @@ class Page:
             if abs(math.log10(t)) <= ll + 1e-9:
                 xx = cx + math.log10(t) * sc
                 lab = ("%g" % t) if t >= 1 else "1/%g" % (1 / t)
-                out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="14" y2="20"/><text x="%.1f" y="11" '
-                           'text-anchor="middle">%s&times;</text>' % (xx, xx, xx, lab))
+                out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="14" y2="20"/>%s' % (
+                    xx, xx, tick_label(xx, lab + "\u00d7")))
         return '<svg viewBox="0 0 %d 20" width="%d" height="20" aria-hidden="true">%s</svg>' % (W_DOT, W_DOT,
                                                                                                "".join(out))
 

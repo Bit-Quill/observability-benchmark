@@ -239,3 +239,13 @@ def test_a_planted_model_error_stops_the_build(three_sys, tmp_path, monkeypatch)
     rc = threesys.write(str(three_sys["dirs"]["XS"]), str(three_sys["dirs"]["XS-GEN"]), str(tmp_path / "o"),
                         log=logs.append)
     assert rc == 2 and not (tmp_path / "o").exists() and any("DIFF" in x for x in logs)
+
+
+def test_axis_labels_stay_inside_the_plot():
+    P = threesys_page
+    for xx, lab in ((P.X0, "10 ms"), (P.X1, "100 s"), (1.5, "1/20\u00d7"), (P.W_DOT, "20\u00d7"), (165.5, "1 s")):
+        cx = float(re.search(r'x="([\d.]+)"', P.tick_label(xx, lab)).group(1))
+        half = len(lab) * P.CHAR_W / 2
+        assert cx - half >= 1 and cx + half <= P.W_DOT - 1 and (">%s<" % lab) in P.tick_label(xx, lab)
+    axis = P.Page._axis_svg(P.Page.__new__(P.Page), 10.0, 100000.0)
+    assert re.findall(r">([^<]+)</text>", axis) == ["10 ms", "100 ms", "1 s", "10 s", "100 s"]
