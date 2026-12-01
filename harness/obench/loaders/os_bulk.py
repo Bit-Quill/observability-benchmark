@@ -31,7 +31,7 @@ import pyarrow.parquet as pq
 from .. import osmapping
 from ..backends.conninfo import RecordFile
 from ..backends.ppl import OsHttp, os_http
-from ..ossettings import REUSE_SKIP, UNSET_UNLESS_BODY, settings_diff  # noqa: F401  (D-249; re-exported)
+from ..ossettings import REUSE_SKIP, UNSET_UNLESS_BODY, _flat, settings_diff  # noqa: F401  (D-249; re-exported)
 from ..env import REPO, names
 from .osdocs import docs
 from .w2docs import docs as w2docs           # D-308: the W2 documents (a module of their own)
@@ -109,7 +109,31 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
     from ..tuning import os_create_settings
     body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
     body["settings"].update(caches.create_settings(env))         # D-321: the run's cache policy ({} by default)
+    add = override_settings(env, target, body["settings"])
+    if add:                                                       # D-446: a rerun's index settings, on top
+        body["settings"].update(add)
     return body
+
+
+def override_settings(env: dict, target: str, layout_settings: dict) -> dict:
+    """D-446: the index settings a rerun's load-setting override adds to the create body of `target`'s index ({}
+    when none). Refused (ValueError, before any index is created) for a key the layout's body sets itself, which the
+    override would replace, and for the daily logs layout, whose day indices the template creates at the first row of
+    each day, after the created-indices check (D-390) that reads the settings back."""
+    from .. import loadoverride, oslayout
+    add = loadoverride.index_settings(env)
+    if not add:
+        return {}
+    if target == "logs" and oslayout.logs_name(env):
+        raise ValueError("loader override os_index_settings: the daily logs layout creates its day indices from a "
+                         "template after the created-indices check (D-390), which could not read them back; not "
+                         "applied")
+    have = {k if k.startswith("index.") else "index." + k for k in _flat(layout_settings)}
+    clash = sorted(k for k in add if k in have)
+    if clash:
+        raise ValueError("loader override os_index_settings: the %s index layout sets %s itself; an override never "
+                         "replaces a layout setting" % (target, ", ".join(clash)))
+    return add
 
 
 AMBIGUOUS = (0, 502, 503, 504)     # no response or a gateway error: the bulk may or may not have been applied
@@ -200,6 +224,39 @@ def item_failures(items) -> dict:
         if first is None and e.get("reason"):
             first = clean_reason(e.get("reason"))
     return {"by": by, "reason": first}
+
+
+PREBUILT_ACTION = b'{"index":{}}'         # the action line of a pre-built body (prebuilt.ACTION without its newline)
+
+
+def rechunk(bodies, limit: int):
+    """D-446: the pre-built bodies (raw body, docs) cut again into bulks of at most `limit` bytes, as the Parquet
+    path cuts its own (a pair that alone exceeds `limit` goes alone): every (action, document) pair of the input,
+    in the input's order, each exactly once. A body that is not whole pairs of the pre-built action line and one
+    document line, or whose pair count differs from its manifest's docs, raises ValueError before it is sent (the
+    documents are JSON on one line each, so a newline always ends a line)."""
+    buf, n, k = [], 0, 0
+    for raw, nd in bodies:
+        lines = raw.split(b"\n")
+        if lines[-1] != b"" or (len(lines) - 1) % 2:
+            raise ValueError("pre-built body is not whole action and document lines; not re-cut")
+        lines.pop()
+        if (len(lines) // 2) != nd:
+            raise ValueError("pre-built body holds %d documents, its manifest says %d; not re-cut"
+                             % (len(lines) // 2, nd))
+        for j in range(0, len(lines), 2):
+            if lines[j] != PREBUILT_ACTION:
+                raise ValueError("pre-built body line %d is not the action line %s; not re-cut"
+                                 % (j, PREBUILT_ACTION.decode()))
+            pair = lines[j] + b"\n" + lines[j + 1] + b"\n"
+            if buf and n + len(pair) > limit:
+                yield b"".join(buf), k
+                buf, n, k = [], 0, 0
+            buf.append(pair)
+            n += len(pair)
+            k += 1
+    if buf:
+        yield b"".join(buf), k
 
 
 class ResendBudget:
@@ -519,7 +576,10 @@ def _bulk_file(job):
     st["partial"] = False
     if pre:
         from .prebuilt import iter_bodies
-        for raw, nd in iter_bodies({"region": region}, pre["entry"], pre["bucket"], pre["prefix"]):
+        bodies = iter_bodies({"region": region}, pre["entry"], pre["bucket"], pre["prefix"])
+        if pre.get("rechunk_bytes"):        # D-446: a rerun's bulk size: the same documents, in bulks of that size
+            bodies = rechunk(bodies, int(pre["rechunk_bytes"]))
+        for raw, nd in bodies:
             if deadline and time.time() >= deadline:
                 st["partial"] = True
                 break
@@ -752,6 +812,11 @@ def settings_check(env: dict, indices: dict, http=None) -> dict:
             continue
         from .. import caches, osspans
         d = caches.explain(settings_diff(index_body(env, target).get("settings") or {}, live, skip))
+        from .. import loadoverride
+        ovk = loadoverride.index_settings(env)
+        for x in d:                     # D-446: a setting a rerun's override gave, named as such in the reason
+            if x.get("setting") in ovk:
+                x["from"] = "override"
         if target == "spans" and osspans.has_pipeline(env):            # D-320: its pipeline as the file gives it
             ps = osspans.pipeline_status(o, idx)
             if ps != "same":
@@ -779,8 +844,10 @@ def settings_problem(rec: dict) -> str | None:
     parts = []
     for idx, r in sorted((rec.get("indices") or {}).items()):
         if r["status"] == "differs":
-            parts.append("%s: %s" % (idx, ", ".join("%s is %s, the schema file gives %s" % (
-                x["setting"], json.dumps(x["live"]), "no value (the default)" if x["want"] is None
+            parts.append("%s: %s" % (idx, ", ".join("%s is %s, %s gives %s" % (
+                x["setting"], json.dumps(x["live"]),
+                "the rerun's load-setting override (D-446)" if x.get("from") == "override" else "the schema file",
+                "no value (the default)" if x["want"] is None
                 else json.dumps(x["want"])) for x in r["diff"][:4])))
         elif r["status"] in ("absent", "differs") and r.get("diff"):
             parts.append("%s: %s" % (idx, r["status"]))
@@ -828,7 +895,10 @@ class OsLoader:
         if not chk["ok"]:
             raise RuntimeError("D-390: %s was created with other settings than its body; no bulk is sent: %s"
                                % (idx, settings_problem(chk)))
-        return {"index": idx, "created": True, "settings_check": chk}
+        from .. import loadoverride as _lo
+        ovs = _lo.index_settings(env)
+        return {"index": idx, "created": True, "settings_check": chk,
+                **({"override_settings": ovs} if ovs else {})}         # D-448: the rerun's settings, read back above
 
     def place_shards(self, env: dict, dataset_manifest: dict, targets: list, indexes: list, ad: str):
         """D-274: create the round's indexes, check their shard placement before any bulk (obench.shardplace.check,

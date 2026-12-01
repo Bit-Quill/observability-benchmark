@@ -635,3 +635,48 @@ def test_shown_numbers_are_p95_and_verdicts_stay_on_medians(three_sys):
     assert M["pairs"]["gen_opt"]["p95"]["geo"] == pytest.approx(
         float(np.exp(np.mean([np.log(M["queries"][q]["cmp"]["gen_opt"]["p95"]["ratio"]) for q in g]))), rel=1e-12)
     assert 'data-k="c|gm|gen"' in pages["concise"] and M["gm95"]["gen"] > 0
+def test_d446_bulk_size_index_settings_and_append_only_in_both_views(three_sys, tmp_path):
+    import shutil
+    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
+    shutil.copytree(three_sys["dirs"]["XS"], a)
+    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
+    f = b / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override"] = {
+        "os_bulk_mb": 16, "os_index_settings": {"index.append_only.enabled": "true",
+                                                "index.translog.batch_append.max_size": "16mb"}}
+    doc["tests"]["per_test"].setdefault("TC-STO-01", {})["append_only"] = [["os", 1]]
+    f.write_text(json.dumps(doc))
+    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
+    import html as H
+    for name in ("concise.html", "index.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+        assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk size 16 MB " \
+               "(instead of the job's); index settings added to every index the load created: " \
+               "index.append_only.enabled = true, index.translog.batch_append.max_size = 16mb" in t, name
+        assert "Append-only indices (D-446): \u25b2 OS-GEN, round 1 ran with index.append_only.enabled true" in t, name
+
+
+def test_d448_a_request_the_load_did_not_receive_is_named_as_not_applied(three_sys, tmp_path):
+    import shutil
+    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
+    shutil.copytree(three_sys["dirs"]["XS"], a)
+    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
+    f = b / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override_not_applied"] = {
+        "requested": {"os_bulk_resend_cap": 1000}, "applied": {}, "not_applied": {"os_bulk_resend_cap": 1000},
+        "reason": "not_passed", "clients": {"cli-a": {"requests": 185166, "resent": 0, "d176_cap": 50},
+                                            "cli-b": {"requests": 184900, "resent": 3, "d176_cap": 50}}}
+    f.write_text(json.dumps(doc))
+    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
+    import html as H
+    for name in ("concise.html", "index.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+        assert "Load settings requested for a rerun but not applied (D-448): \u25b2 OS-GEN, round 1: OpenSearch " \
+               "bulk re-send cap per client 1000 (instead of D-176's min(50, max(10, bulks sent / 100))) was " \
+               "requested and not applied: the loader code of that attempt did not pass it to the clients (D-447). " \
+               "The load ran with the D-176 re-send rule" in t, name
+        assert "client cli-a: 0 whole-bulk re-sends of 185,166 bulk requests (D-176 cap at that count: 50); client " \
+               "cli-b: 3 whole-bulk re-sends of 184,900 bulk requests" in t, name
+        assert "Load settings changed for a rerun (D-437)" not in t, name

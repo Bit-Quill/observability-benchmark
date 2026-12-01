@@ -555,6 +555,15 @@ class Page:
                         self._ratios(pfx, "sto|" + v, vals, "smaller", None), head, rows))
         return self.tabs(pfx + "-sto", view)
 
+    def append_only(self):
+        """D-446: the systems whose load ran with append-only indices (a rerun's load-setting override)."""
+        ao = ["%s, round %s" % (sysname(s), ", ".join(str(r) for r in self.M["storage"][s]["append_only"]))
+              for s in ("ch", "opt", "gen", "ch2") if (self.M["storage"].get(s) or {}).get("append_only")]
+        return ("<p class='small'><b>Append-only indices (D-446):</b> %s ran with index.append_only.enabled true (a "
+                "rerun's load-setting override): such an index takes no update, delete or custom document id, and "
+                "keeps no soft deletes or version tracking, so its stored bytes are not those of an index loaded "
+                "with the job's own settings.</p>" % "; ".join(ao)) if ao else ""
+
     def load(self, pfx):
         M = self.M
         L = M["load"]
@@ -645,6 +654,13 @@ class Page:
         ovp = ('<p><b>Load settings changed for a rerun (D-437):</b> %s. Every other load setting is the job\'s own; '
                'the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(ovs)
                ) if ovs else ""
+        from ..loadapplied import not_applied_text                    # D-448
+        nas = ["%s, %s" % (sysname(s), e(not_applied_text(st, override_text, "round %s" % r)))
+               for s in ("ch", "opt", "gen", "ch2")
+               for r, st in sorted(((M["load_errors"].get(s) or {}).get("not_applied") or {}).items())]
+        if nas:
+            ovp += ('<p><b>Load settings requested for a rerun but not applied (D-448):</b> %s</p>'
+                    % " ".join(nas))
         att = "".join("<li>Job %d (%s): %s</li>" % (j, e(M["groups"]["opt" if j == 1 else "gen"]), e("; ".join(
             "attempt %s %s to %s, %s%s" % (a.get("attempt"), a.get("start"), a.get("end"), a.get("outcome"),
                                           " (current)" if a.get("current") else "") for a in M["attempts"][j])) or
@@ -910,7 +926,7 @@ def render(M) -> tuple:
                 P.detail(pfx) if full else "",
                 '<h2 id="sets">Which queries count</h2>', P.sets(pfx),
                 '<h2 id="first">First run (TC-SER-02)</h2>', P.first_run(pfx, full),
-                '<h2 id="storage">Storage (TC-STO-01)</h2>', P.storage(pfx, full),
+                '<h2 id="storage">Storage (TC-STO-01)</h2>', P.append_only(), P.storage(pfx, full),
                 '<h2 id="load">Load (TC-ING-01)</h2>', P.load(pfx), P.ingest_detail(pfx) if full else "",
                 '<h2 id="window">Time-range scaling (TC-WIN-01)</h2>', P.window(pfx, full),
                 '<h2 id="answers">Answer checks (TC-VAL-01, TC-VAL-02)</h2>', P.answers(pfx),

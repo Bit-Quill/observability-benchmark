@@ -497,7 +497,10 @@ def load_errors_html(doc: dict) -> str:
              sorted(((pt.get(s) or {}).get("load_errors_earlier") or {}).items()) for x in lst or []]
     ovs = {(s, int(r)): v["loader_override"] for s in ("os", "ch")
            for r, v in ((pt.get(s) or {}).get("rounds") or {}).items() if (v or {}).get("loader_override")}
-    if not les and not early and not ovs:
+    # D-448: a rerun's request the load's own records do not show applied
+    na = {(s, int(r)): v["loader_override_not_applied"] for s in ("os", "ch")
+          for r, v in ((pt.get(s) or {}).get("rounds") or {}).items() if (v or {}).get("loader_override_not_applied")}
+    if not les and not early and not ovs and not na:
         return ""
     from .campaign_tests import _nores_note, le_group_rows, le_req_rows
     from .html import table
@@ -505,8 +508,8 @@ def load_errors_html(doc: dict) -> str:
            'as its clients recorded them, grouped by kind, status and type, with what happened to them; the per-item '
            'list is linked per load, and the <a href="%s#load-errors">full report</a> has the same tables in its '
            'ingest section.</p>' % FULL]
-    from .campaign_tests import overrides_html
-    out.append(overrides_html(ovs))
+    from .campaign_tests import not_applied_html, overrides_html
+    out.append(overrides_html(ovs) + not_applied_html(na))
     items = [((s, r), le, None) for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
     items += [((s, r), x, "earlier attempt a%s, %s to %s, failed gates %s; not scored" % (
         x.get("attempt"), x.get("started") or "?", x.get("ended") or "?", ", ".join(x.get("gates_failed") or [])
@@ -1210,11 +1213,14 @@ def storage_html(doc: dict) -> str:
     when = ("read after the data settled" if not bad else
             "read at the settle limit, before the merges ended, for %s (the others after the data settled)"
             % ", ".join(bad))
+    from .campaign_tests import append_only_html          # D-446: the loads whose indices were append-only
+    ao = append_only_html([tuple(x) for x in ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-STO-01")
+                                              or {}).get("append_only") or [])], cls="mut sm")
     return ('<p class="mut sm">What the stored data takes on each system, %s. The figures '
             'come from the systems\' own statistics, in exact bytes, shown in GB (10^9 bytes). "On disk" counts '
             'every stored copy. The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % (when, FULL)
-            + sto.html(sm, table, tier=tiers[0] if len(tiers) == 1 else None, cls="mut sm",
-                       mark=lambda r: mf_mark(doc, [r])))
+            + ao + sto.html(sm, table, tier=tiers[0] if len(tiers) == 1 else None, cls="mut sm",
+                            mark=lambda r: mf_mark(doc, [r])))
 
 
 def storage_errors_html(doc: dict) -> str:

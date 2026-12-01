@@ -532,11 +532,83 @@ def loader_override(res) -> dict:
 
 
 OVERRIDE_TEXT = {"os_bulk_resend_cap": "OpenSearch bulk re-send cap per client %s (instead of D-176's min(50, "
-                                       "max(10, bulks sent / 100)))"}
+                                       "max(10, bulks sent / 100)))",
+                 # D-446
+                 "os_bulk_mb": "OpenSearch bulk size %s MB (instead of the job's)",
+                 "os_index_settings": "index settings added to every index the load created: %s"}
+
+
+def _ov_value(k, v) -> str:
+    if k == "os_index_settings" and isinstance(v, dict):
+        return ", ".join("%s = %s" % (x, v[x]) for x in sorted(v))
+    if k == "os_bulk_mb" and isinstance(v, float) and v.is_integer():
+        return "%d" % v
+    return str(v)
 
 
 def override_text(ov: dict) -> str:
-    return "; ".join(OVERRIDE_TEXT.get(k, k + " %s") % v for k, v in sorted(ov.items()))
+    return "; ".join(OVERRIDE_TEXT.get(k, k + " %s") % _ov_value(k, v) for k, v in sorted(ov.items()))
+
+
+_STATE = {}
+
+
+def override_state(u) -> dict | None:
+    """D-448: {requested, applied, not_applied, reason, clients} of a load unit's current attempt: what its rerun
+    asked for, checked against the attempt's own load records (obench.loadapplied); None without a request."""
+    from .. import loadapplied
+    att = next((a for a in u.get("attempts") or [] if a.get("attempt") == u.get("current")), {}) or {}
+    req = loadapplied.requested_of(u.get("result"), att)
+    if not req:
+        return None
+    key = (u.get("dir") or "", json.dumps(req, sort_keys=True))
+    if key not in _STATE:
+        _STATE[key] = loadapplied.status(u.get("dir") or "", req)
+    return _STATE[key]
+
+
+def applied_override(u) -> dict:
+    """D-448: the override keys the load's own records show applied ({} when none)."""
+    return dict((override_state(u) or {}).get("applied") or {})
+
+
+def not_applied_of(us) -> dict:
+    """D-448: {(system, round): state} of the load units whose rerun asked for settings the load did not run with."""
+    return {(u["system"], u["round"]): override_state(u) for u in us
+            if (override_state(u) or {}).get("not_applied")}
+
+
+def _na_json(st: dict) -> dict:
+    return {k: st[k] for k in ("requested", "applied", "not_applied", "reason", "clients") if k in st}
+
+
+def not_applied_html(na: dict, label=None, cls="note") -> str:
+    """D-448: the requests that did not reach the load, in plain words (both views)."""
+    if not na:
+        return ""
+    from ..loadapplied import not_applied_text
+    label = label or (lambda s, r: "round %s, %s" % (r, NAME.get(s, s)))
+    return ('<p class="%s"><b>Load settings requested for a rerun but not applied (D-448):</b> %s</p>' % (
+        cls, " ".join(escape(not_applied_text(st, override_text, label(s, r)))
+                      for (s, r), st in sorted(na.items(), key=lambda kv: (kv[0][1], kv[0][0])))))
+
+
+def append_only_loads(us) -> list:
+    """D-446: [(system, round)] of the current load units whose rerun made their indices append-only."""
+    from ..loadoverride import append_only
+    return sorted({(u["system"], int(u["round"])) for u in us if u.get("test") == "TC-ING-01"
+                   and append_only(applied_override(u))}, key=lambda x: (x[1], x[0]))
+
+
+def append_only_html(loads, cls="note") -> str:
+    """D-446: the storage note of the loads whose indices were append-only (both views)."""
+    if not loads:
+        return ""
+    return ('<p class="%s"><b>Append-only indices (D-446):</b> %s ran with <code>index.append_only.enabled</code> '
+            'true (a rerun\'s load-setting override): such an index takes no update, delete or custom document id, '
+            'and keeps no soft deletes or version tracking, so its stored bytes are not those of an index loaded '
+            'with the job\'s own settings.</p>' % (cls, "; ".join("round %s, %s" % (r, NAME.get(s, s))
+                                                                for s, r in loads)))
 
 
 def overrides_html(ovs: dict) -> str:
@@ -651,10 +723,11 @@ def _resend_rule_text(les: dict) -> str:
     return "; ".join(parts) + "."
 
 
-def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None, overrides: dict | None = None) -> str:
+def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None, overrides: dict | None = None,
+            not_applied: dict | None = None) -> str:
     """D-176: every item and request error of the load units, per round, system and target; D-427: then those of
     the earlier attempts of the same load units; D-437: the loads that ran with an override."""
-    if not les and not earlier and not overrides:
+    if not les and not earlier and not overrides and not not_applied:
         return ""
     out = ['<h4 id="load-errors">Load errors</h4><p class="note">Every item error and every request error of each '
            'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
@@ -663,7 +736,8 @@ def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None, overr
            '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); '
            + escape(_resend_rule_text(les)) + ' The row check (G-03) decides whether a re-send '
            'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
-           'the file linked per load. Nothing here is read from the target.</p>', overrides_html(overrides or {})]
+           'the file linked per load. Nothing here is read from the target.</p>', overrides_html(overrides or {}),
+           not_applied_html(not_applied or {})]
     def one(s, r, le, label=None):
         out = []
         fl = _le_flag(le)
@@ -756,12 +830,18 @@ def sec_ingest(us, rounds, data, mf=None):
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
             continue
+        ur = {u["round"]: u for u in us if u["system"] == s}
         ok = _scored_rounds(us, s)
         rates = [d[r].get("rows_per_s") for r in rounds if r in d and r in ok]
         js[s] = {"rounds": {str(r): {**{k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
                                                                  "all_targets_rows_per_s")},
                                      **({"groups": d[r]["groups"]} if d[r].get("groups") else {}),
-                                     **({"loader_override": loader_override(d[r])} if loader_override(d[r]) else {})}
+                                     # D-437, D-448: only what the load's own records show applied; a request
+                                     # that did not reach the load is kept apart
+                                     **({"loader_override": applied_override(ur[r])} if applied_override(ur[r])
+                                        else {}),
+                                     **({"loader_override_not_applied": _na_json(override_state(ur[r]))}
+                                        if (override_state(ur[r]) or {}).get("not_applied") else {})}
                             for r in d},
                  "mean_rows_per_s": mean(rates), "spread": spread(rates)}
         rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)%s" % (
@@ -850,9 +930,8 @@ def sec_ingest(us, rounds, data, mf=None):
                 '(errors above) and the first reason, without values (D-169).</p>'
                 + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
                          "first reason"], itf)) if itf and not les else "")
-            + le_html(les, earlier=earlier, overrides={(s, r): loader_override(u["result"]) for u in us
-                                                       for s, r in [(u["system"], u["round"])]
-                                                       if loader_override(u["result"])})
+            + le_html(les, earlier=earlier, overrides={(u["system"], u["round"]): applied_override(u) for u in us
+                                                       if applied_override(u)}, not_applied=not_applied_of(us))
             + mf_html(merge_failures_of(us) if mf is None else mf))
 
 
@@ -1394,6 +1473,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                 body += chart_generic(tid, us, data)
         elif tid in secs:
             body = secs[tid](us, rr, data, mf=mf) if tid in MF_SECS or tid == "TC-ING-01" else secs[tid](us, rr, data)
+            if tid == "TC-STO-01" and append_only_loads(current):      # D-446: what an append-only index stores
+                data.setdefault(tid, {})["append_only"] = [[s, r] for s, r in append_only_loads(current)]
+                body = append_only_html(append_only_loads(current)) + body
         elif us and all(u.get("type") == "sweep" for u in us):
             body = sec_sweep(us, rr, data, mf=mf)
         elif tid.startswith("TC-ENV-"):

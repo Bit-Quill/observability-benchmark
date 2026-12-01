@@ -65,6 +65,15 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
         return _run_summary(path, build_dir)
 
 
+def load_override_state(path: str, s: str, r, res: dict | None) -> dict | None:
+    """D-448: what a rerun of round r's load unit of system s asked for, checked against the current attempt's own
+    load records (obench.loadapplied); None without a request."""
+    from .. import loadapplied
+    ad, att = loadapplied.current_attempt(os.path.join(path, "r%s-TC-ING-01-%s" % (r, s)))
+    req = loadapplied.requested_of(res, att)
+    return loadapplied.status(ad or "", req) if req else None
+
+
 def _run_summary(path: str, build_dir: str | None = None) -> dict:
     import tempfile
     from .build import build
@@ -87,10 +96,17 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
     # again here would read a run folder synced without its telemetry (D-113) and fail G-10, dropping the unit's
     # samples from the scores and the confidence intervals
     m = RunModel(path, recorded_gates=True)
-    ing = {}
+    ing, lovs, lovs_na = {}, {}, {}
     for s in ("os", "ch"):
         for r in m.rounds("TC-ING-01"):
             res = m.scored_result("TC-ING-01", s, r) or {}
+            # D-437, D-446: a rerun's load ran with an override of its settings; D-448: only what the load's own
+            # records show applied counts as applied
+            st = load_override_state(path, s, r, res)
+            if st and st["applied"]:
+                lovs["%s|%s" % (s, r)] = st["applied"]
+            if st and st["not_applied"]:
+                lovs_na["%s|%s" % (s, r)] = st["not_applied"]
             if res.get("rows_per_s"):
                 ing[s] = {"rows_per_s": res["rows_per_s"], "all_targets_rows_per_s": res.get("all_targets_rows_per_s"),
                           "loader": res.get("loader_setting"), "round": r}
@@ -124,6 +140,10 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             **({"warmup_failures": wf} if wf else {}),
             # D-294: only for a round without a load unit, so other summaries are unchanged
             **({"reused_data": rr} if rr else {}),
+            # D-446: only for a run with a rerun's load-setting override, so other summaries are unchanged
+            **({"load_overrides": lovs} if lovs else {}),
+            # D-448: only for a run whose rerun asked for settings its load did not run with
+            **({"load_overrides_not_applied": lovs_na} if lovs_na else {}),
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
             **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
@@ -817,6 +837,18 @@ def earlier_cost_html(cost: dict) -> str:
     return ('<p class="note">Earlier attempts (D-213): %s.</p>' % "; ".join(rows)) if rows else ""
 
 
+def _overrides_text(ovs, applied=True) -> str:
+    """D-446: the settings a rerun's load ran with in place of the loader setting, per system and round; D-448
+    (`applied` False): the settings a rerun asked for that its load's own records do not show applied."""
+    if not ovs:
+        return ""
+    from .campaign_tests import NAME, override_text
+    return ("; applied to a rerun's load (D-437, D-446): " if applied else
+            "; requested for a rerun's load, not applied, the load ran with the setting above (D-448): ") + "; ".join(
+        "%s round %s: %s" % (NAME.get(k.split("|")[0], k.split("|")[0]), k.split("|")[1], override_text(v))
+        for k, v in sorted(ovs.items()))
+
+
 def _stack_rows(runs, common=None):
     """One row per run; `common`: each run's scores over the common query set (D-114), shown before its own set."""
     rows = []
@@ -832,7 +864,8 @@ def _stack_rows(runs, common=None):
                      _n0((r["ingest"].get("os") or {}).get("rows_per_s")),
                      _n0((r["ingest"].get("ch") or {}).get("rows_per_s")),
                      escape(_kv((r["record"] or {}).get("loader_setting") or (r["ingest"].get("os") or {}).get(
-                         "loader"))),
+                         "loader")) + _overrides_text(r.get("load_overrides"))
+                            + _overrides_text(r.get("load_overrides_not_applied"), applied=False)),
                      # D-260: a run whose env holds no service software (an external domain) says so, not "None"
                      escape(str(r["service_software"])) if r.get("service_software") is not None else "not recorded",
                      len(r.get("invalid_units") or []),

@@ -241,6 +241,8 @@ def _sections(d1, d2, run1, run2) -> dict:
         summ = (sto.get("summary") or {}).get("1") or {}
         tot = ((summ.get("bytes") or {}).get(ds + "_disk") or {}).get("total")
         out["storage"][s] = {"targets": out["storage"][s], "total_bytes": tot}
+        if any(x[0] == ds for x in sto.get("append_only") or []):     # D-446: an append-only load of this system
+            out["storage"][s]["append_only"] = sorted(int(x[1]) for x in sto["append_only"] if x[0] == ds)
         comp = (summ.get("compression") or {}).get(ds)
         if comp is not None and s in ("ch", "opt", "gen"):
             out["compression"][s] = comp
@@ -256,7 +258,11 @@ def _sections(d1, d2, run1, run2) -> dict:
         out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {},
                                  # D-437: a rerun's load-setting override, per round
                                  "override": {r: v["loader_override"] for r, v in (ing.get("rounds") or {}).items()
-                                              if (v or {}).get("loader_override")}}
+                                              if (v or {}).get("loader_override")},
+                                 # D-448: a request the load's own records do not show applied
+                                 "not_applied": {r: v["loader_override_not_applied"]
+                                                 for r, v in (ing.get("rounds") or {}).items()
+                                                 if (v or {}).get("loader_override_not_applied")}}
         f = _pertest(d, "TC-SER-02")
         out["first"][s] = {q: (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") for q, v in f.items()
                            if (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") is not None}

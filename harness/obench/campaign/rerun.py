@@ -21,7 +21,8 @@ steps), or (D-362) `done` with failed units, whose clients are idle (CPU under I
    when a rerun unit did not end `done`, the job goes back to `halted` with the reason, and nothing is resumed.
 
 D-437: a signal body may carry `loader_override` ({key: value}, the keys in conductor.LOADER_OVERRIDE: the
-OpenSearch bulk re-send cap per client) for OpenSearch load units only: each rerun's `obench rerun` gets it as
+OpenSearch bulk re-send cap per client; D-446: the OpenSearch bulk size and index settings of the indices the load
+creates, obench.loadoverride) for OpenSearch load units only: each rerun's `obench rerun` gets it as
 `--loader-override`, the load runs with it, and the job's rerun record, the unit attempt and the load result
 (loader_setting) keep it. Any other key or unit is refused.
 

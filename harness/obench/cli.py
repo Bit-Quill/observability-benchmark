@@ -208,7 +208,8 @@ def main(argv=None) -> int:
     p.add_argument("--runs", default=None)
     p.add_argument("--reason", default=None, help="label the earlier attempts superseded, with this reason")
     p.add_argument("--loader-override", default=None,
-                   help="D-437: JSON object of load settings for this rerun only (keys in conductor.LOADER_OVERRIDE)")
+                   help="D-437, D-446: JSON object of load settings for this rerun only (keys in "
+                        "obench.loadoverride.LOADER_OVERRIDE)")
     for name in ("stop", "report", "live"):
         p = sub.add_parser(name)
         p.add_argument("run_id")
