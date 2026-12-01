@@ -850,6 +850,23 @@ def refresh_known_hosts(kh: Path, drop: list, scan: list, keyscan=_keyscan, trie
     return {"dropped": sorted(gone), "recorded": added}
 
 
+def stop(env_path, aws: Aws, confirm: str | None = None) -> dict:
+    """Stop a stack's EC2 instances (`resources.instances`: the ClickHouse hosts and the clients) and keep them, their
+    volumes and data; `start` brings them back. The OpenSearch domain is managed and not stopped. Needs
+    `--confirm <run_id>`. Idempotent: stopped instances are not stopped again."""
+    env = load_env(env_path)
+    run = env["run_id"]
+    if confirm != run:
+        raise SystemExit("refusing stop: pass --confirm %s" % run)
+    ids = list(env["resources"]["instances"])
+    d = aws.must("ec2", "describe-instances", "--instance-ids", *ids)
+    st = {i["InstanceId"]: i["State"]["Name"] for r in d.get("Reservations", []) for i in r["Instances"]}
+    todo = [i for i in ids if st.get(i) in ("running", "pending")]
+    if todo:
+        aws("ec2", "stop-instances", "--instance-ids", *todo)
+    return {"run_id": run, "stopped": todo, "already": [i for i in ids if i not in todo], "states_before": st}
+
+
 def start(env_path, aws: Aws, timeout_s=1200, poll_s=15.0, keyscan=_keyscan, upload=True) -> dict:
     """Start a stopped stack: its EC2 instances (`resources.instances`) are started and waited for until they are
     running with their instance and system status checks ok. The new public addresses go into every host record of
@@ -1097,6 +1114,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("start", help="start a stopped stack's hosts; refresh env.json addresses and known_hosts")
     common(s)
     s.add_argument("--timeout", type=int, default=1200, help="seconds for running + status checks ok")
+    so = sub.add_parser("stop", help="stop a stack's EC2 hosts (kept with their data); start brings them back")
+    common(so)
+    so.add_argument("--confirm", required=True, help="the stack's run id")
     t = sub.add_parser("teardown")
     common(t)
     t.add_argument("--force", action="store_true")
@@ -1134,6 +1154,8 @@ def main(argv=None) -> int:
         print(json.dumps(extend(a.env, aws, a.ttl)))
     elif a.cmd == "start":
         print(json.dumps(start(a.env, aws, timeout_s=a.timeout), indent=1))
+    elif a.cmd == "stop":
+        print(json.dumps(stop(a.env, aws, a.confirm), indent=1))
     elif a.cmd == "teardown":
         r = teardown(a.env, aws, a.force, a.confirm)
         print(json.dumps(r, indent=1))
