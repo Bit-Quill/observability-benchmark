@@ -332,12 +332,14 @@ def build_model(R1: dict, R2: dict) -> dict:
             if ov_oc["n"] != len(qs) or abs(P["geo"] - ov_oc["geo"]) > 1e-9 * ov_oc["geo"]:
                 raise ValueError("OS-OPT vs ClickHouse: %d queries, %s; job 1's overall %s over %s" % (
                     len(qs), P["geo"], ov_oc["geo"], ov_oc["n"]))
+            P["geo"] = ov_oc["geo"]            # the document's own figure (equal to the recomputed one)
         elif k == "gen_ch":
             P.update(lo=ov_gc["lo"], hi=ov_gc["hi"], thr=max([stats.TIE_MIN] + [x for x in (X["gen"]["aa"],
                      X["ch2"]["aa"]) if x is not None]), source="job 2's own scoring (report G-GEN)")
             if ov_gc["n"] != len(qs) or abs(P["geo"] - ov_gc["geo"]) > 1e-9 * ov_gc["geo"]:
                 raise ValueError("OS-GEN vs ClickHouse: %d queries, %s; job 2's overall %s over %s" % (
                     len(qs), P["geo"], ov_gc["geo"], ov_gc["n"]))
+            P["geo"] = ov_gc["geo"]            # the document's own figure (equal to the recomputed one)
         else:
             if qs:
                 gb = np.exp(np.vstack([np.log(per[k][q]["_boot"]) for q in qs]).mean(axis=0))

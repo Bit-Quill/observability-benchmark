@@ -512,6 +512,28 @@ OPTIMIZED (or unrecorded), or a job 2 domain not recorded as GENERAL stops the b
 `--three-way`; `--publish` and `--public-copy` work as for the two-system page. Without `--three-way` the
 two-system page is built as before, from the same inputs.
 
+**Three-system round report of one stack (D-423 to D-425).** From the two merged reports of one stack, job 1 (group
+G, OS-OPT and ClickHouse) and job 2 (group G-GEN, OS-GEN and ClickHouse again), build the round report the reader
+compares all three systems in, G-3SYS, as a concise view and a full view:
+
+```bash
+obench report --three-system <home>/www/reports/p1-os39-gen1-XS <home>/www/reports/p1-os39-gen1-XS-GEN --out <dir>
+```
+
+It reads the two `campaign-report.json` files only (no run folders, no network) and writes `concise.html`,
+`index.html`, `report-3sys.json` (every figure, the number list and the check result) and `check.json`. The pair is
+refused unless job 1 is OPTIMIZED and job 2 GENERAL on the same stack, tier, workload, campaign and dataset manifest.
+OS-OPT vs ClickHouse and OS-GEN vs ClickHouse are each job's own scoring, so they equal the two-system reports; OS-GEN
+vs OS-OPT uses the compare_query rule with the seeds of the three-system combined page; job 2's ClickHouse is shown as
+the stability control. `obench.report.threesyscheck` recomputes every number of both views from the two files and
+the build writes nothing (exit 2) on a difference. The pages have no script: the view selector at the top of each
+comparison section (All three, OS-OPT vs CH, OS-GEN vs CH, OS-GEN vs OS-OPT) is radio inputs and CSS. Each system keeps
+one Okabe-Ito colour and one marker shape everywhere (ClickHouse vermillion square, OS-OPT blue circle as in the
+two-system reports, OS-GEN reddish purple triangle), so no reading depends on colour alone; latency per query is a dot
+plot on one shared log axis inside each table row, because positions on a common scale are compared more accurately
+than bar lengths and a log axis keeps millisecond and multi-second queries readable together. The two-system reports
+stay as they are and remain each job's record.
+
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
 
