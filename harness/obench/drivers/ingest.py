@@ -520,6 +520,14 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     ds = dataset(env, tier)
     env["_dataset_manifest"] = ds["manifest"]
     loader = backends.make_loader(env, ctx.system)
+    if ctx.system == "os":
+        from .. import loadoverride
+        if loadoverride.index_settings(env):
+            # D-446: a rerun's index settings are checked against every target's layout before anything is dropped
+            # or created (a key the layout sets itself, or the daily logs layout, is refused here)
+            from ..loaders.os_bulk import index_body
+            for t in targets:
+                index_body(env, t)
     dropped = []
     drop = getattr(loader, "drop", None)
     if drop and env.get("kind") != "fake":

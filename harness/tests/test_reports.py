@@ -462,6 +462,40 @@ def test_d437_a_loads_setting_override_is_named_in_both_views(tmp_path, monkeypa
                "1000" in t, f
 
 
+def test_d446_bulk_size_and_index_settings_are_named_in_both_views(tmp_path, monkeypatch):
+    orig = make_unit
+    ov = {"os_bulk_mb": 16, "os_bulk_resend_cap": 1000, "os_index_settings": {
+        "index.append_only.enabled": "true", "index.translog.batch_append.max_operations": "50000",
+        "index.translog.batch_append.max_size": "16mb"}}
+
+    def unit(run, name, res, status="done", typ="serial"):
+        if name == "r2-TC-ING-01-os":
+            res = dict(res, loader_setting={"os_procs": 96, "bulk_mb": 10, **ov})
+        orig(run, name, res, status, typ)
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    doc = json.loads((out / "campaign-report.json").read_text())
+    assert doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["2"]["loader_override"] == ov
+    assert doc["tests"]["per_test"]["TC-STO-01"]["append_only"] == [["os", 2]]
+    note = ("Load settings changed for a rerun (D-437): round 2, OS-OPT: OpenSearch bulk size 16 MB (instead of the "
+            "job's); OpenSearch bulk re-send cap per client 1000 (instead of D-176's min(50, max(10, bulks sent / "
+            "100))); index settings added to every index the load created: index.append_only.enabled = true, "
+            "index.translog.batch_append.max_operations = 50000, index.translog.batch_append.max_size = 16mb")
+    import html as H
+    for f in ("index.html", "concise.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (out / f).read_text()))
+        assert note in t, f
+    full = H.unescape(re.sub(r"<[^>]+>", "", (out / "index.html").read_text()))
+    assert "Append-only indices (D-446): round 2, OS-OPT ran with index.append_only.enabled true" in full
+    from obench.report import campaign as rcampaign
+    row = rcampaign._stack_rows([{"overall": {}, "record": {"loader_setting": {"os_procs": 96, "bulk_mb": 10}},
+                                  "stack": "s1", "run_id": "rs-b1", "rounds": [2], "ingest": {},
+                                  "service_software": None, "invalid_units": [], "load_overrides": {"os|2": ov}}])[0]
+    cell = H.unescape(next(c for c in row if isinstance(c, str) and "os_procs" in c))
+    assert cell.startswith("bulk_mb 10; os_procs 96; applied to a rerun's load (D-437, D-446): OS-OPT round 2: "
+                           "OpenSearch bulk size 16 MB"), cell
+    assert "index.translog.batch_append.max_size = 16mb" in cell
+
 QUICK = os.path.join(catalog.REPO_ROOT, "plans", "quick.yaml")
 ACCT = "123456789012"
 

@@ -532,11 +532,40 @@ def loader_override(res) -> dict:
 
 
 OVERRIDE_TEXT = {"os_bulk_resend_cap": "OpenSearch bulk re-send cap per client %s (instead of D-176's min(50, "
-                                       "max(10, bulks sent / 100)))"}
+                                       "max(10, bulks sent / 100)))",
+                 # D-446
+                 "os_bulk_mb": "OpenSearch bulk size %s MB (instead of the job's)",
+                 "os_index_settings": "index settings added to every index the load created: %s"}
+
+
+def _ov_value(k, v) -> str:
+    if k == "os_index_settings" and isinstance(v, dict):
+        return ", ".join("%s = %s" % (x, v[x]) for x in sorted(v))
+    if k == "os_bulk_mb" and isinstance(v, float) and v.is_integer():
+        return "%d" % v
+    return str(v)
 
 
 def override_text(ov: dict) -> str:
-    return "; ".join(OVERRIDE_TEXT.get(k, k + " %s") % v for k, v in sorted(ov.items()))
+    return "; ".join(OVERRIDE_TEXT.get(k, k + " %s") % _ov_value(k, v) for k, v in sorted(ov.items()))
+
+
+def append_only_loads(us) -> list:
+    """D-446: [(system, round)] of the current load units whose rerun made their indices append-only."""
+    from ..loadoverride import append_only
+    return sorted({(u["system"], int(u["round"])) for u in us if u.get("test") == "TC-ING-01"
+                   and append_only(loader_override(u.get("result")))}, key=lambda x: (x[1], x[0]))
+
+
+def append_only_html(loads, cls="note") -> str:
+    """D-446: the storage note of the loads whose indices were append-only (both views)."""
+    if not loads:
+        return ""
+    return ('<p class="%s"><b>Append-only indices (D-446):</b> %s ran with <code>index.append_only.enabled</code> '
+            'true (a rerun\'s load-setting override): such an index takes no update, delete or custom document id, '
+            'and keeps no soft deletes or version tracking, so its stored bytes are not those of an index loaded '
+            'with the job\'s own settings.</p>' % (cls, "; ".join("round %s, %s" % (r, NAME.get(s, s))
+                                                                for s, r in loads)))
 
 
 def overrides_html(ovs: dict) -> str:
@@ -1394,6 +1423,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                 body += chart_generic(tid, us, data)
         elif tid in secs:
             body = secs[tid](us, rr, data, mf=mf) if tid in MF_SECS or tid == "TC-ING-01" else secs[tid](us, rr, data)
+            if tid == "TC-STO-01" and append_only_loads(current):      # D-446: what an append-only index stores
+                data.setdefault(tid, {})["append_only"] = [[s, r] for s, r in append_only_loads(current)]
+                body = append_only_html(append_only_loads(current)) + body
         elif us and all(u.get("type") == "sweep" for u in us):
             body = sec_sweep(us, rr, data, mf=mf)
         elif tid.startswith("TC-ENV-"):
