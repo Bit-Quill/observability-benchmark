@@ -225,7 +225,7 @@ def html(recs: dict, concise: bool = False) -> str:
                        'created from schemas/opensearch/chexact/%s, %s. %s</p><p class="note"><b>Pre-filter.</b> '
                        '%s</p>' % (escape(r["layout"]), escape(str(n.get("index"))),
                                    escape(oslayout.CHX_INDEX[r["layout"]]), pipe, escape(r.get("fairness") or ""),
-                                   escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
+                                   escape((r.get("pre_filter_text") or "") + _doc_text())))
             ix = r.get("index")
             if ix:
                 if not concise:
@@ -254,7 +254,7 @@ def html(recs: dict, concise: bool = False) -> str:
                    'empty write index <code>%s</code>. %s</p><p class="note"><b>Pre-filter.</b> %s</p>' % (
                        escape(n["alias"]), escape(n["pipeline"]), escape(n["template"]), escape(n["pattern"]),
                        escape(n["write"]), escape(r.get("fairness") or ""),
-                       escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
+                       escape((r.get("pre_filter_text") or "") + _doc_text())))
         if days:
             rows = [["<code>%s</code>" % escape(d["index"]), fmt(d.get("docs")), _gb(d.get("store_bytes")),
                      escape(str(d.get("primaries"))), escape(d.get("sort") or "none")] for d in days]
@@ -274,3 +274,11 @@ def html(recs: dict, concise: bool = False) -> str:
         out.append(field_html(concise))                     # D-313: what each system indexes
         out.append(catalog_form_html(r))
     return "".join(out)
+
+
+def _doc_text() -> str:
+    """The note on the Optimized engine's cluster setting analytics.query.pre_filter_shard_size (oslayout.DOC_TEXT,
+    after a space); nothing for a general-engine job (D-417), whose pre-filter sentence is what its records hold."""
+    from .. import oslayout
+    from ..systems import is_general
+    return "" if is_general() else " " + oslayout.DOC_TEXT

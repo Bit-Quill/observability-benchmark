@@ -69,10 +69,13 @@ def relabel(text: str, lab: str | None, external: bool = True) -> str:
     (`external` False) only the name changes."""
     if not lab:
         return text
+    from .osengine import outside_kept       # D-417: a general-engine job's list of the Optimized engine's files
+
     if not external:
-        return text.replace("OS-OPT", lab)
-    return (text.replace("OS-OPT (%s)" % LONG, "%s (external OpenSearch domain, hardware %s)" % (lab, DECLARED))
-            .replace(LONG, "external OpenSearch domain").replace("OS-OPT", lab))
+        return outside_kept(text, lambda t: t.replace("OS-OPT", lab))
+    return outside_kept(text, lambda t: (
+        t.replace("OS-OPT (%s)" % LONG, "%s (external OpenSearch domain, hardware %s)" % (lab, DECLARED))
+        .replace(LONG, "external OpenSearch domain").replace("OS-OPT", lab)))
 
 
 def relabel_obj(obj, lab: str | None, external: bool = True):

@@ -127,23 +127,25 @@ def html(recs: dict, concise: bool = False) -> str:
                                                           POLICY_OFF + " Runs without the policy: " + POLICY)]
     if off:
         out.append('<p class="note"><b>Comparability.</b> %s</p>' % escape(EARLIER))
+    from ..systems import is_general
+    pq = not is_general()          # D-417: a general-engine index has no Parquet data: no Parquet column
     for rid, r in sorted(recs.items()):
         head = "<h4>%s</h4>" % escape(rid) if len(recs) > 1 else ""
         rows = []
         for ix, d in sorted((r.get("os") or {}).items(), key=lambda x: (x[1].get("kind", ""), x[0])):
             if d.get("readable") is False:
                 rows.append(["<code>%s</code>" % escape(ix), escape(d.get("kind", "")), "not readable (HTTP %s)" %
-                             escape(str(d.get("http"))), "", ""])
+                             escape(str(d.get("http"))), ""] + ([""] if pq else []))
                 continue
             rows.append(["<code>%s</code>" % escape(ix), escape(d.get("kind", "")),
-                         _cell(d.get("index.queries.cache.enabled")), _cell(d.get("index.requests.cache.enable")),
-                         _pq(d)])
+                         _cell(d.get("index.queries.cache.enabled")), _cell(d.get("index.requests.cache.enable"))]
+                        + ([_pq(d)] if pq else []))
         out.append(head + ("<p class=\"note\">OpenSearch, read live at %s (before %s).</p>" % (
             escape(str(r.get("at"))), escape(str(r.get("before_step")))) if not concise else ""))
         if rows:
             out.append('<div style="overflow-x:auto">%s</div>' % table(
-                ["index", "layout / kind", "index.queries.cache.enabled", "index.requests.cache.enable",
-                 "Parquet compression"], rows))
+                ["index", "layout / kind", "index.queries.cache.enabled", "index.requests.cache.enable"]
+                + (["Parquet compression"] if pq else []), rows))
         if r.get("os_error"):
             out.append('<p class="note bad">OpenSearch caches not read: %s</p>' % escape(r["os_error"]))
         ch = r.get("ch") or {}

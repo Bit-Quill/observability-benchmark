@@ -140,8 +140,11 @@ def _read_line(s: dict) -> str:
     return " ".join(out)
 
 
-def compression_line(s: dict) -> str:
-    """D-383: "Compression as read: ..." for a round whose readings recorded it, "" otherwise (runs before D-383)."""
+def compression_line(s: dict, mode=None) -> str:
+    """D-383: "Compression as read: ..." for a round whose readings recorded it, "" otherwise (runs before D-383).
+    D-417: on a general-engine domain (`mode` GENERAL; None: the mode being rendered) an index has no Parquet data, so
+    its part names only index.codec as read."""
+    from ..systems import is_general, os_names
     comp = s.get("compression") or {}
     parts = []
     for t, c in sorted((comp.get("os") or {}).items()):
@@ -150,6 +153,9 @@ def compression_line(s: dict) -> str:
         kind = (c.get("index.parquet.compression_type") or {}).get("value")
         level = (c.get("index.parquet.compression_level") or {}).get("value")
         codec = (c.get("index.codec") or {}).get("value")
+        if is_general(mode):
+            parts.append("%s %s: index.codec %s" % (os_names(mode)[0], t, codec or "not set"))
+            continue
         parts.append("OS-OPT %s: Parquet %s%s%s" % (t, kind or "not set", " level %s" % level if level else "",
                                                     ", index.codec %s" % codec if codec else ""))
     for t, c in sorted((comp.get("ch") or {}).items()):

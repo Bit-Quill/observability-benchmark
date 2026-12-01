@@ -128,13 +128,17 @@ def flavour(doc: dict) -> dict:
     lay = sorted({(r or {}).get("layout") or "single" for r in (sysd.get("os_logs_layout") or {}).values()})
     if lay:                                     # D-299: only a campaign that records its logs layout
         f["logs_layout"] = ", ".join(lay)
+    from .osengine import doc_mode
+    if doc_mode(doc) == "GENERAL":              # D-417: only a campaign on a general-engine domain
+        f["engine"] = "general"
     f["label"] = flavour_label(f)
     return f
 
 
 def flavour_label(f: dict) -> str:
-    return "OS %s, %s, %s; %s %s%s" % (
-        f["os_version"], "external domain" if f["external"] else "our domain",
+    return "OS %s%s, %s, %s; %s %s%s" % (
+        f["os_version"], " general engine" if f.get("engine") == "general" else "",                         # D-417
+        "external domain" if f["external"] else "our domain",
         "dedicated cluster managers" if f["dedicated_managers"] else "no dedicated cluster managers",
         f["region"], "/".join(f["az_ids"]) or "n/a",
         "; logs: %s" % ("one index per day" if f["logs_layout"] == "daily" else
@@ -147,6 +151,13 @@ def flavour_label(f: dict) -> str:
 # ------------------------------------------------------------------ reasons (mirrored in compare.ts)
 
 NAME = {"os": "OS-OPT", "ch": "CH"}
+
+
+def _name(system) -> str:
+    """NAME of a system; the OpenSearch system's is that of the campaign being read (D-417: OS-GEN on a
+    general-engine domain, inside systems.os_engine)."""
+    from ..systems import os_names
+    return os_names()[0] if system == "os" else NAME.get(system, system)
 
 
 ALSO = "; also "          # D-208: obench.report.campaign joins an answer-gate and a D-184 reason with it
@@ -178,7 +189,7 @@ def _plain(reason: str):
     if m:                       # D-208: some sets errored, some answered differently
         e = re.search(r"execution failed: (os|ch) (?:error|rejected)", r)
         return "The two systems return different answers in %s of %s literal sets, and %s returns an error in %s " \
-               "(TC-VAL-01)." % (m.group(3), m.group(1), NAME[e.group(1)] if e else "a system", m.group(2))
+               "(TC-VAL-01)." % (m.group(3), m.group(1), _name(e.group(1)) if e else "a system", m.group(2))
     m = re.search(r"mismatch in (\d+) of (\d+) literal sets(?! \(\d+ error)(?: \(the other ([^)]*)\))?", r)
     if m:                       # D-232: how many sets answered differently, and the others
         return "The two systems return different answers in %s of %s literal sets%s (TC-VAL-01)." % (
@@ -186,10 +197,10 @@ def _plain(reason: str):
     if "mismatch" in r:
         return "The two systems return different answers (TC-VAL-01)."
     if "G-13" in r:
-        return "The OS-OPT answer hits a PPL result-size or join limit (G-13)."
+        return "The %s answer hits a PPL result-size or join limit (G-13)." % _name("os")
     m = re.search(r"execution failed: (os|ch) error", r)
     if m:
-        return "%s returns an error for this query as written (TC-VAL-01)." % NAME[m.group(1)]
+        return "%s returns an error for this query as written (TC-VAL-01)." % _name(m.group(1))
     if r.startswith("failed executions in a serial latency unit"):
         return "Failed executions in a serial latency unit (D-184)."
     return r
@@ -220,7 +231,7 @@ def reason(per_run: list) -> str:
 def serial_failure_text(s: dict) -> str:
     kinds = ", ".join("%s %s" % (v, k) for k, v in sorted((s.get("kinds") or {}).items()))
     return "%s %s round %s: %s of %s executions failed%s%s%s" % (
-        NAME.get(s.get("system"), s.get("system")), s.get("test"), s.get("round"), s.get("failed"), s.get("total"),
+        _name(s.get("system")), s.get("test"), s.get("round"), s.get("failed"), s.get("total"),
         (" (%s)" % kinds) if kinds else "", ("; " + "; ".join(s.get("reasons") or [])) if s.get("reasons") else "",
         ("; over-limit probe %s" % s["probe"]) if s.get("probe") else "")
 
@@ -367,6 +378,13 @@ def identities(doc) -> list:
 
 
 def campaign_entry(doc: dict, name: str, common: list) -> dict:
+    from ..systems import os_engine
+    from .osengine import doc_mode
+    with os_engine(doc_mode(doc)):              # D-417: the campaign's own OpenSearch name in its texts
+        return _campaign_entry(doc, name, common)
+
+
+def _campaign_entry(doc: dict, name: str, common: list) -> dict:
     mg = doc.get("merged") or {}
     o = mg.get("overall") or {}
     own = own_set(doc)
@@ -932,9 +950,11 @@ def run_labels(runs: list) -> list:
            lambda f: (f["region"], f["region"]),
            lambda f: ("/".join(f["az_ids"]) or "n/a", "/".join(f["az_ids"]) or "n/a")]
     ver = [re.sub(r"^(\d+\.\d+)\.0$", r"\1", f["os_version"]) for f in fl]     # 3.9.0 -> 3.9
+    gen = [f.get("engine") == "general" for f in fl]          # D-417: a general-engine campaign says so first
     wh = [where(r) for r in runs]
-    lng = ["OS %s %s" % (v, w[0]) for v, w in zip(ver, wh)]
-    sht = ["%s %s" % (v, w[1]) for v, w in zip(ver, wh)]
+    lng = ["OS %s%s %s" % (v, " general engine," if g else "", w[0]) for v, g, w in zip(ver, gen, wh)]
+    sht = ["%s%s %s" % (v, " gen" if g else "", w[1]) for v, g, w in zip(ver, gen, wh)]
+    ver = [v + (" gen" if g else "") for v, g in zip(ver, gen)]
     for a in att + [None]:
         groups = {}
         for i, s in enumerate(sht):

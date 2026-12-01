@@ -522,7 +522,7 @@ def schema_html(repo_root, lock, run_path=None) -> str:
     from .model import ch_system
     from ..systems import NAME as SYS_NAME
     cs = ch_system()
-    out = [SCHEMA_WHY, targetmap.DIFFERENCES]
+    out = [SCHEMA_WHY, targetmap.differences()]
     rec = targetmap.recorded_fields(run_path) if run_path else {}
     for sig, idx in (("logs", "obench-logs"), ("spans", "obench-spans")):
         try:

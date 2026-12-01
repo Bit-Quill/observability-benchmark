@@ -186,7 +186,15 @@ def read_run(i, path):
             "cats": (d.get("merged") or {}).get("categories") or {}, "sfail": d.get("serial_failures") or [],
             "ex": blk.get("examples") or {}, "reasons": r0.get("exclusion_reasons") or {},
             "plan": r0.get("plan") or {}, "code": str((r0.get("record") or {}).get("code_hash") or "")[:12],
-            "path": f}
+            "general": _general(d, run_id), "path": f}
+
+
+def _general(d, run_id) -> bool:
+    """D-417, derived here on its own: the run's OpenSearch domain ran the general engine (its hardware record's
+    engine mode, or the domain config's, is GENERAL); runs on another engine are never repeat runs of each other."""
+    o = ((((d.get("systems") or {}).get("hardware") or {}).get(run_id) or {}).get("os") or {})
+    m = o.get("engine_mode") or (o.get("domain_config") or {}).get("engine_mode")
+    return str(m or "").strip().upper() == "GENERAL"
 
 
 def derived(a):
@@ -394,7 +402,8 @@ class Checker:
         g = {}
         for a in self.sorted_runs():
             if a["plan"].get("name") and a["plan"].get("hash") and a["code"]:
-                g.setdefault((a["wl"], a["tier"], a["plan"]["name"], a["plan"]["hash"], a["code"]), []).append(a)
+                g.setdefault((a["wl"], a["tier"], a["plan"]["name"], a["plan"]["hash"], a["code"], a["general"]),
+                             []).append(a)
         return g
 
     def abst(self, a, b):

@@ -1189,12 +1189,15 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     has = {s: any(os.path.isdir(p) and any(u.endswith("-" + s) for u in os.listdir(p)) for p in run_paths)
            for s in ("ch", "cs")}
     out = None
-    for s, both in comparisons(has["ch"], has["cs"]):
-        with ch_schema(s, both):
-            p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
-                                    secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
-                                    repro_post_path, attempts_path)
-            out = out or p
+    from ..systems import os_engine
+    from .osengine import runs_mode
+    with os_engine(runs_mode(run_paths)):            # D-417: the rounds' engine mode names their OpenSearch system
+        for s, both in comparisons(has["ch"], has["cs"]):
+            with ch_schema(s, both):
+                p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
+                                        secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
+                                        repro_post_path, attempts_path)
+                out = out or p
     return out
 
 
@@ -1456,12 +1459,17 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
         html = extos.relabel(html, ext_label, ext)
         if ext:
             html = html.replace("</header>", "</header>" + extos.note_html(extos.env_of(run_paths[0])), 1)
+    from ..systems import is_general, os_mode
+    from . import osengine
+    html = osengine.relabel(html, os_mode())          # D-417: a general-engine job's names; unchanged for OPTIMIZED
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     with open(p, "w") as f:
         f.write(html)
     if ext_label:          # D-177: the JSON names the external target as the pages do; else written as before
         txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label, ext), indent=1, default=str)
+    if is_general():       # D-417: and the general engine's names; an OPTIMIZED job's JSON is written as before
+        txt = json.dumps(osengine.relabel_obj(json.loads(txt), os_mode()), indent=1, default=str)
     known = account_fills(run_paths)            # D-203: values recorded as <account>, filled from the stack's env
     txt = fill_accounts(txt, known)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
@@ -1470,6 +1478,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     cp = concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     if ext_label:
         extos.relabel_file(cp, ext_label, ext)
+    osengine.relabel_file(cp, os_mode())
     fill_files(out_dir, known)
     return p
 
