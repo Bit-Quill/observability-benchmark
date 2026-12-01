@@ -66,12 +66,13 @@ def run_record(run_path) -> dict | None:
     later unit's compared with it (`changed`: the keys whose reading differs in some unit; G-14 fails such a unit).
     None when the run has no G-14 record."""
     paths = sorted(glob.glob(os.path.join(str(run_path or ""), "r*-*-os", "a*", "compat", "g14.json")))
-    first, changed, units = None, set(), 0
+    first, changed, units, accepted = None, set(), 0, set()
     for p in paths:
         r = _rj(p)
         if not isinstance(r, dict):
             continue
         units += 1
+        accepted |= {str(t).split(" changed ", 1)[0] for t in r.get("accepted") or []}     # D-421
         one = _one(r)
         if first is None:
             first = one + (os.path.relpath(p, str(run_path)).split(os.sep)[0],)
@@ -85,7 +86,8 @@ def run_record(run_path) -> dict | None:
         if not e.endswith("."):
             st.setdefault(e, {"absent": True})
     return {"recorded_by": kind, "units": units, "first_unit": unit, "settings": dict(sorted(st.items())),
-            "absent_entries": absent, "changed": sorted(changed), "timed": timed_pass(run_path),
+            "absent_entries": absent, "changed": sorted(changed), "accepted": sorted(accepted & changed),
+            "timed": timed_pass(run_path),
             "read_from": READ_FROM[kind]}
 
 
@@ -185,9 +187,17 @@ def html(recs: dict, concise: bool = False, title: str = "<h3>OpenSearch cluster
         if pre:
             notes.append("%s: no key of the domain's answer starts with %s." % (
                 escape(str(r)), ", ".join("<code>%s</code>" % escape(e) for e in pre)))
-        if rec.get("changed"):
+        acc = [k for k in rec.get("changed") or [] if k in (rec.get("accepted") or [])]
+        bad = [k for k in rec.get("changed") or [] if k not in acc]
+        if bad:
             notes.append("<b>%s: %s changed between its units</b> (G-14 failed those units)." % (
-                escape(str(r)), escape(", ".join(rec["changed"]))))
+                escape(str(r)), escape(", ".join(bad))))
+        if acc:
+            notes.append("<b>%s: %s changed between its units</b>: the managed service set it from false (default) "
+                         "to true (persistent) on its own during the round. It only exempts dot-prefixed (system) "
+                         "indices from the cluster shard-limit check when such an index is created or opened, so "
+                         "G-14 records the change as accepted instead of failing a unit for it (D-421)." % (
+                             escape(str(r)), escape(", ".join(acc))))
     tp = [str(r) for r in rids if (recs[r] or {}).get("timed")]
     if tp:
         notes.append("%s: the readings at the start and end of the timed pass (D-269, D-271; "

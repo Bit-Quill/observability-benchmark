@@ -1460,3 +1460,48 @@ def test_a_reuse_load_run_checks_the_indexes_it_reads_and_a_fresh_run_does_not(t
     assert rec["checks"][-1]["ok"] is False
     c2, st2, by2 = _conductor_d249_reuse(tmp_path / "b", Selection.from_args(only="TC-SER-01", query="Q7"))
     assert c2.reused_os_rounds(st2, by2) == []          # the run loads round 1 before it reads it
+
+
+# ------------------------------------------------------------------ D-421: a change the service makes on its own
+def _settings(dot=None, slices="16"):
+    j = {"defaults": {"search.concurrent.max_slice_count": "2", "cluster.ignore_dot_indexes": "false",
+                      "plugins.query.size_limit": "10000"}, "persistent": {"search.concurrent.max_slice_count": slices}}
+    if dot is not None:
+        j["persistent"]["cluster.ignore_dot_indexes"] = dot
+    return j
+
+
+def test_d421_the_service_setting_ignore_dot_indexes_is_accepted_and_reported(tmp_path, monkeypatch):
+    seq = [_settings(), _settings("true"), _settings("true")]
+    units = ("r1-COMPAT-os", "r1-TC-ING-01-os", "r1-TC-SER-01-os")
+    for u, ans in zip(units, seq):
+        monkeypatch.setattr("obench.backends.ppl.os_http", lambda env, a=ans: Http(a))
+        r = hooks.g14(_env(tmp_path), str(_unit(tmp_path, u)))
+        (_unit(tmp_path, u) / "compat").mkdir(exist_ok=True)
+        (_unit(tmp_path, u) / "compat" / "g14.json").write_text(json.dumps(r))
+        if u == units[0]:
+            assert r["status"] == "pass" and "accepted" not in r
+        else:
+            assert r["status"] == "pass", r["detail"]
+            assert r["accepted"] == ["cluster.ignore_dot_indexes changed false (default) -> true (persistent) "
+                                     "during round 1"] and "D-421" in r["detail"]
+    rec = cs.run_record(tmp_path / "runs" / "run1")
+    assert rec["changed"] == rec["accepted"] == ["cluster.ignore_dot_indexes"]
+    h = cs.html({"run1": rec})
+    assert "set it from false (default) to true (persistent)" in h and "G-14 failed those units" not in h
+
+
+def test_d421_any_other_change_still_fails(tmp_path, monkeypatch):
+    for ans, u in ((_settings(), "r1-COMPAT-os"), (_settings("false"), "r1-TC-ING-01-os")):
+        monkeypatch.setattr("obench.backends.ppl.os_http", lambda env, a=ans: Http(a))
+        r = hooks.g14(_env(tmp_path), str(_unit(tmp_path, u)))
+    assert r["status"] == "fail" and "accepted" not in r        # the source changed (default -> persistent), not the service's
+    for ans, u in ((_settings("true"), "r1-COMPAT-os"), (_settings(), "r1-TC-ING-01-os")):
+        monkeypatch.setattr("obench.backends.ppl.os_http", lambda env, a=ans: Http(a))
+        r = hooks.g14(_env(tmp_path, rnd=2), str(_unit(tmp_path, u)))
+    assert r["status"] == "fail"                                # true -> false is not accepted
+    for ans, u in ((_settings(), "r1-COMPAT-os"), (_settings(slices="8"), "r1-TC-SER-01-os")):
+        monkeypatch.setattr("obench.backends.ppl.os_http", lambda env, a=ans: Http(a))
+        r = hooks.g14(_env(tmp_path, rnd=3), str(_unit(tmp_path, u)))
+    assert r["status"] == "fail" and "max_slice_count changed" in r["detail"]
+    assert set(hooks.G14_SERVICE_SET) == {"cluster.ignore_dot_indexes"}
