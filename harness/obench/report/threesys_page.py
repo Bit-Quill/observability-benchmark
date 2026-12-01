@@ -629,6 +629,13 @@ class Page:
         ovp = ('<p><b>Load settings changed for a rerun (D-437):</b> %s. Every other load setting is the job\'s own; '
                'the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(ovs)
                ) if ovs else ""
+        from ..loadapplied import not_applied_text                    # D-448
+        nas = ["%s, %s" % (sysname(s), e(not_applied_text(st, override_text, "round %s" % r)))
+               for s in ("ch", "opt", "gen", "ch2")
+               for r, st in sorted(((M["load_errors"].get(s) or {}).get("not_applied") or {}).items())]
+        if nas:
+            ovp += ('<p><b>Load settings requested for a rerun but not applied (D-448):</b> %s</p>'
+                    % " ".join(nas))
         att = "".join("<li>Job %d (%s): %s</li>" % (j, e(M["groups"]["opt" if j == 1 else "gen"]), e("; ".join(
             "attempt %s %s to %s, %s%s" % (a.get("attempt"), a.get("start"), a.get("end"), a.get("outcome"),
                                           " (current)" if a.get("current") else "") for a in M["attempts"][j])) or

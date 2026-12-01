@@ -895,7 +895,10 @@ class OsLoader:
         if not chk["ok"]:
             raise RuntimeError("D-390: %s was created with other settings than its body; no bulk is sent: %s"
                                % (idx, settings_problem(chk)))
-        return {"index": idx, "created": True, "settings_check": chk}
+        from .. import loadoverride as _lo
+        ovs = _lo.index_settings(env)
+        return {"index": idx, "created": True, "settings_check": chk,
+                **({"override_settings": ovs} if ovs else {})}         # D-448: the rerun's settings, read back above
 
     def place_shards(self, env: dict, dataset_manifest: dict, targets: list, indexes: list, ad: str):
         """D-274: create the round's indexes, check their shard placement before any bulk (obench.shardplace.check,

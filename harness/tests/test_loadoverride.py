@@ -232,3 +232,103 @@ def test_prebuilt_code_hash_is_unchanged_by_the_override():
     from pathlib import Path
     src = (Path(os_bulk.__file__).parent / "prebuilt.py").read_text()
     assert "rechunk" not in src
+
+
+# ------------------------------------------------------------------ D-448: applied only on the load's own evidence
+def _client(ad, name, jobs=None, effective=None, lines=0, resent=0, group=None):
+    from pathlib import Path
+    cd = Path(ad) / "load" / (group or "") / ("client-%s" % name)
+    cd.mkdir(parents=True, exist_ok=True)
+    if jobs is not None:
+        (cd / "jobs.json").write_text(json.dumps(jobs))
+    if effective is not None:
+        (cd / "worker.json").write_text(json.dumps({"system": "os", "per_file": [], "loader_effective": effective}))
+    with open(cd / "bulks-1.jsonl", "w") as f:
+        for i in range(lines):
+            f.write(json.dumps({"code": 200, "bulk": i}) + "\n")
+        for i in range(resent):
+            f.write(json.dumps({"code": 0, "outcome": "re-sent", "transport": "closed"}) + "\n")
+
+
+def test_d448_status_reads_the_clients_own_records(tmp_path):
+    from obench import loadapplied
+    assert (loadapplied.D176_CAP, loadapplied.D176_FLOOR) == (os_bulk.BULK_RESEND_CAP, os_bulk.BULK_RESEND_FLOOR)
+    req = {"os_bulk_resend_cap": 1000}
+    old = tmp_path / "old"                       # loader code before D-447: jobs.json without the override
+    _client(old, "cli-a", jobs={"jobs": []}, lines=2000)
+    _client(old, "cli-b", jobs={"jobs": []}, lines=500, resent=4)
+    st = loadapplied.status(str(old), req)
+    assert st["applied"] == {} and st["not_applied"] == req and st["reason"] == "not_passed"
+    assert st["clients"]["cli-a"] == {"requests": 2000, "resent": 0, "d176_cap": 20, "received": {},
+                                      "record": "jobs.json"}
+    assert st["clients"]["cli-b"]["resent"] == 4 and st["clients"]["cli-b"]["d176_cap"] == 10
+    new = tmp_path / "new"                       # D-447 jobs.json on one client, D-448 worker.json on the other
+    _client(new, "cli-a", jobs={"loader_override": req})
+    _client(new, "cli-b", jobs={"jobs": []}, effective={"bulk_mb": 10.0, "resend_cap": 1000, "loader_override": req})
+    assert loadapplied.status(str(new), req)["applied"] == req
+    half = tmp_path / "half"                     # one client without it: not applied
+    _client(half, "cli-a", jobs={"loader_override": req})
+    _client(half, "cli-b", jobs={"jobs": []})
+    assert loadapplied.status(str(half), req)["not_applied"] == req
+    grp = tmp_path / "grp"                       # the unscored group's clients count too
+    _client(grp, "cli-a", jobs={"loader_override": req}, lines=3)
+    _client(grp, "cli-a", jobs={"jobs": []}, lines=2, group="group2")
+    s2 = loadapplied.status(str(grp), req)
+    assert s2["clients"]["cli-a"]["requests"] == 5
+    none = loadapplied.status(str(tmp_path / "absent"), req)
+    assert none["reason"] == "no_record" and none["clients"] == {}
+    assert loadapplied.status(str(old), {}) is None
+
+
+def test_d448_index_settings_are_applied_from_the_created_indices_record(tmp_path):
+    from obench import loadapplied
+    req = {"os_index_settings": dict(IS), "os_bulk_mb": 16}
+    _client(tmp_path, "cli-a", jobs={"loader_override": req})
+    assert loadapplied.status(str(tmp_path), req)["not_applied"] == {"os_index_settings": IS}
+    (tmp_path / "created-indices.json").write_text(json.dumps([
+        {"index": "a", "created": True, "override_settings": IS}, {"index": "b", "created": True,
+                                                                   "override_settings": IS}]))
+    assert loadapplied.status(str(tmp_path), req)["applied"] == req
+    (tmp_path / "created-indices.json").write_text(json.dumps([
+        {"index": "a", "created": True, "override_settings": IS}, {"index": "b", "created": True}]))
+    st = loadapplied.status(str(tmp_path), req)
+    assert st["not_applied"] == {"os_index_settings": IS} and st["applied"] == {"os_bulk_mb": 16}
+
+
+def test_d448_ensure_index_and_the_worker_record_what_they_applied(tmp_path, monkeypatch):
+    d = Domain()
+    monkeypatch.setattr(os_bulk, "os_http", lambda env: d)
+    assert os_bulk.OsLoader().ensure_index(_ov(W2, os_index_settings=dict(IS)), "w2")["override_settings"] == IS
+    d2 = Domain()
+    monkeypatch.setattr(os_bulk, "os_http", lambda env: d2)
+    assert "override_settings" not in os_bulk.OsLoader().ensure_index(W2, "w2")
+    ef = tmp_path / "env.json"
+    ef.write_text(json.dumps({"loader": {"os_procs": 4, "bulk_mb": 10}}))
+    jp = tmp_path / "jobs.json"
+    monkeypatch.setattr(multi, "_os_worker", lambda env, jobs, conc, out, deadline, bulk_mb, pb=None: [])
+    for spec, want in (({"jobs": []}, {"bulk_mb": 10.0, "resend_cap": None, "resend_rule": "D-176",
+                                       "loader_override": {}}),
+                       ({"jobs": [], "loader_override": {"os_bulk_resend_cap": 1000, "os_bulk_mb": 16}},
+                        {"bulk_mb": 16.0, "resend_cap": 1000, "resend_rule": "fixed cap (D-437)",
+                         "loader_override": {"os_bulk_mb": 16, "os_bulk_resend_cap": 1000}})):
+        jp.write_text(json.dumps(spec))
+        out = tmp_path / ("w%d" % len(want["loader_override"]))
+        multi.worker(str(ef), "os", str(jp), 1, str(out), bulk_mb=want["bulk_mb"])
+        assert json.loads((out / "worker.json").read_text())["loader_effective"] == want
+
+
+def test_d448_the_not_applied_sentence_names_every_part():
+    from obench import loadapplied
+    from obench.report.campaign_tests import override_text
+    st = {"not_applied": {"os_bulk_resend_cap": 1000}, "applied": {"os_bulk_mb": 16}, "reason": "not_passed",
+          "clients": {"cli-a": {"requests": 185166, "resent": 0, "d176_cap": 50}}}
+    t = loadapplied.not_applied_text(st, override_text, "round 1, OS-OPT")
+    assert t == ("round 1, OS-OPT: OpenSearch bulk re-send cap per client 1000 (instead of D-176's min(50, max(10, "
+                 "bulks sent / 100))) was requested and not applied: the loader code of that attempt did not pass it "
+                 "to the clients (D-447). The load ran with the D-176 re-send rule (per client min(50, max(10, bulk "
+                 "requests / 100))) instead (the other settings of the override were applied). Whole-bulk re-sends "
+                 "the load records show: client cli-a: 0 whole-bulk re-sends of 185,166 bulk requests (D-176 cap at "
+                 "that count: 50).")
+    t2 = loadapplied.not_applied_text(dict(st, reason="no_record", clients={}, applied={}), override_text, "r")
+    assert "no client record of that attempt's load shows its loaders received it" in t2
+    assert t2.endswith("The attempt holds no request records of its load.")

@@ -258,7 +258,11 @@ def _sections(d1, d2, run1, run2) -> dict:
         out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {},
                                  # D-437: a rerun's load-setting override, per round
                                  "override": {r: v["loader_override"] for r, v in (ing.get("rounds") or {}).items()
-                                              if (v or {}).get("loader_override")}}
+                                              if (v or {}).get("loader_override")},
+                                 # D-448: a request the load's own records do not show applied
+                                 "not_applied": {r: v["loader_override_not_applied"]
+                                                 for r, v in (ing.get("rounds") or {}).items()
+                                                 if (v or {}).get("loader_override_not_applied")}}
         f = _pertest(d, "TC-SER-02")
         out["first"][s] = {q: (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") for q, v in f.items()
                            if (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") is not None}

@@ -414,6 +414,14 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     failed = [r for r in res if isinstance(r, dict) and r.get("error")]
     summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res,
             "failed": len(failed), "worker_died": any(r.get("worker_died") for r in failed)}
+    if system == "os":
+        # D-448: the settings this loader ran with, as it read them: the reports name a rerun's override as applied
+        # only from this record (or jobs.json)
+        from .. import loadoverride
+        cap = (env.get("loader") or {}).get("os_bulk_resend_cap")
+        summ["loader_effective"] = {"bulk_mb": float(bulk_mb), "resend_cap": int(cap) if cap else None,
+                                    "resend_rule": "fixed cap (D-437)" if cap else "D-176",
+                                    "loader_override": loadoverride.of(env)}
     Path(out, "worker.json").write_text(json.dumps(summ, indent=1, default=str))
     return summ
 
