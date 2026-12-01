@@ -289,15 +289,18 @@ def _retry(fn, what, tries=8, delay=10, log=print):
 def host_policy(env: dict) -> dict:
     a, r, run, b = env["account"], env["region"], env["run_id"], env["bucket"]
     db = env.get("data_bucket") or b
-    dom = f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"
+    doms = [f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"]
+    if (env.get("os_gen") or {}).get("domain"):
+        # D-415: the stack's general-engine domain (obench.osgen), beside its own
+        doms.append(f"arn:aws:es:{r}:{a}:domain/{env['os_gen']['domain']}")
     # D-171: an external domain is not in this account; the hosts get no OpenSearch permission at all
     es = [] if env["os"].get("external") else [
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
-                                       "es:ESHttpHead"], "Resource": [dom, dom + "/*"]},
+                                       "es:ESHttpHead"], "Resource": [x for d in doms for x in (d, d + "/*")]},
         {"Effect": "Allow", "Action": ["es:DescribeDomain", "es:DescribeDomains", "es:DescribeDomainNodes",
                                        "es:DescribeDomainConfig", "es:StartDomainMaintenance",
                                        "es:GetDomainMaintenanceStatus", "es:ListDomainMaintenances"],
-         "Resource": dom}]
+         "Resource": doms[0] if len(doms) == 1 else doms}]
     return {"Version": "2012-10-17", "Statement": es + [
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{b}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": f"arn:aws:s3:::{b}/runs/{run}/*"},
