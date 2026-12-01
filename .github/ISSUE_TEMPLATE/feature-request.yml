@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+---
+name: "\U0001F680 Feature Request"
+description: Suggest a new test, query, workload or tool
+title: "(short issue description)"
+labels: [enhancement]
+assignees: []
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the feature
+      description: A clear and concise description of the feature you are proposing.
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use Case
+      description: Why do you need this feature? What question would it answer?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Suggest how to implement the addition or change, and how it treats both systems alike.
+    validations:
+      required: false
+  - type: textarea
+    id: other
+    attributes:
+      label: Other Information
+      description: Any alternative solutions or features you considered, a more detailed explanation, or links to related issues.
+    validations:
+      required: false
