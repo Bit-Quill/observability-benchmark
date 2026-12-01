@@ -133,6 +133,43 @@ class Truth:
         self.thr = {"opt_ch": max([0.05] + [x for x in (self.aa["opt"], self.aa["ch"]) if x is not None]),
                     "gen_ch": max([0.05] + [x for x in (self.aa["gen"], self.aa["ch2"]) if x is not None]),
                     "gen_opt": thr}
+        # D-441: the P95 figures, recomputed with this module's own percentile and the shared bootstrap primitive
+        self.c95, self.o95 = {}, {}
+        for k, (a, b) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch2")), ("gen_opt", ("gen", "opt"))):
+            self.c95[k], logs5 = {}, []
+            for q in self.pq[k]:
+                xa, xb = self.execs(a, q), self.execs(b, q)
+                rng = np.random.default_rng(zlib.crc32(("p95:%s:%s:%s" % (k, self.rid[2], q)).encode()))
+                rr = stats.boot_quantile([xa], 95.0, 10000, rng) / stats.boot_quantile([xb], 95.0, 10000, rng)
+                self.c95[k][q] = (self.pctl(xa, 95) / self.pctl(xb, 95), float(np.percentile(rr, 2.5)),
+                                  float(np.percentile(rr, 97.5)))
+                logs5.append(np.log(rr))
+            if logs5:
+                g = np.exp(np.mean(np.vstack(logs5), axis=0))
+                self.o95[k] = (_gm([self.c95[k][q][0] for q in self.pq[k]]), float(np.percentile(g, 2.5)),
+                               float(np.percentile(g, 97.5)))
+            else:
+                self.o95[k] = (None, None, None)
+
+    def p95(self, s, q):
+        xs = self.execs(s, q)
+        if not xs:
+            raise ValueError("no executions of %s on %s" % (q, s))
+        return self.pctl(xs, 95)
+
+    def sp95(self):
+        sp = [q for q in self.cand if q in self.sc["ch"] and q in self.sc["ch2"]]
+        return sp, [self.p95("ch2", q) / self.p95("ch", q) for q in sp]
+
+    def p95cell(self, s, q, tail):
+        """A P95 cell (tail []) or its count (tail ['n'], shown under 20 executions only)."""
+        if tail and tail[0] == "n":
+            n = len(self.execs(s, q))
+            if n >= 20:
+                raise ValueError("a count shown for %s %s with %d executions" % (q, s, n))
+            return n, "n=%d" % n
+        v = self.p95(s, q)
+        return v, t_ms(v)
 
     def pt(self, j, t):
         return self.d[j]["tests"]["per_test"].get(t) or {}
@@ -144,14 +181,16 @@ class Truth:
             r, c, what = parts[1], parts[2], parts[3]
             k = "%s_%s" % (r, c) if "%s_%s" % (r, c) in self.ov else "%s_%s" % (c, r)
             a = k.split("_")[0]
-            g, lo, hi = self.ov[k]
+            g = self.ov[k][0]                          # the median decides the side (D-441)
+            g5, lo, hi = self.o95[k]
             inv = a != r
             if inv:
-                g, lo, hi = 1 / g, 1 / hi, 1 / lo
+                g, g5, lo, hi = 1 / g, 1 / g5, 1 / hi, 1 / lo
             if what == "x":
-                return max(g, 1 / g), t_x(max(g, 1 / g))
+                v = g5 if g >= 1 else 1 / g5
+                return v, t_x(v)
             if what in ("geo", "lo", "hi"):
-                v = {"geo": g, "lo": lo, "hi": hi}[what]
+                v = {"geo": g5, "lo": lo, "hi": hi}[what]
                 return v, t_x(v)
             if what == "q":
                 return len(self.pq[k]), t_int(len(self.pq[k]))
@@ -160,13 +199,12 @@ class Truth:
                 n = sum(1 for q in self.pq[k] if self.cmp[k][q][3] == v)
                 return n, t_int(n)
         if p0 == "gm":
-            v = _gm([self.med[parts[1]][q] for q in self.three])
+            v = _gm([self.p95(parts[1], q) for q in self.three])
             return v, "%s" % _r(v, 1)
         if p0 == "three":
             return len(self.three), t_int(len(self.three))
         if p0 == "sp":
-            sp = [q for q in self.cand if q in self.sc["ch"] and q in self.sc["ch2"]]
-            rs = [self.med["ch2"][q] / self.med["ch"][q] for q in sp]
+            sp, rs = self.sp95()
             if parts[1] == "n":
                 return len(sp), t_int(len(sp))
             if parts[1] == "geo":
@@ -185,17 +223,17 @@ class Truth:
             return v, "%s%%" % _r(v * 100, 1)
         if p0 == "q":
             q = parts[1]
-            if parts[2] == "med":
-                v = self.med[parts[3]].get(q)
-                return v, t_ms(v)
-            if parts[2] == "spread":
-                x = self.med["ch2"][q] / self.med["ch"][q]
+            if parts[2] == "p95":
+                return self.p95cell(parts[3], q, parts[4:])
+            if parts[2] == "sp95":
                 if q not in self.sc["ch"] or q not in self.sc["ch2"]:
                     raise ValueError("no control ratio for %s" % q)
+                x = self.p95("ch2", q) / self.p95("ch", q)
                 return x, t_x(x)
             c = self.cmp[parts[2]][q]
-            if parts[3] == "ratio":
-                return c[0], t_x(c[0])
+            if parts[3] == "r95":
+                x = self.c95[parts[2]][q][0]
+                return x, t_x(x)
             if parts[3] == "v":
                 return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
         if p0 == "p":
@@ -203,17 +241,16 @@ class Truth:
             c = self.cmp[v][q]
             a, b = VSYS[v]
             if what in ("a", "b"):
-                x = self.med[a if what == "a" else b][q]
-                return x, t_ms(x)
+                return self.p95cell(a if what == "a" else b, q, parts[4:])
             if what == "v":
                 return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
-            x = {"ratio": c[0], "lo": c[1], "hi": c[2]}[what]
+            x = dict(zip(("r95", "lo95", "hi95"), self.c95[v][q]))[what]
             return x, t_x(x)
         if p0 == "po":
             v, what = parts[1], parts[2]
             if what == "n":
                 return len(self.pq[v]), t_int(len(self.pq[v]))
-            x = dict(zip(("geo", "lo", "hi"), self.ov[v]))[what]
+            x = dict(zip(("geo", "lo", "hi"), self.o95[v]))[what]
             return x, t_x(x)
         if p0 == "sc":
             n = len(self.three) if parts[1] == "three" else len(self.sc[parts[1]])
@@ -334,10 +371,13 @@ class Truth:
     @staticmethod
     def pctl(xs, p):
         """Linear-interpolation percentile, exact on the recorded decimals, returned as a float."""
-        a = sorted(Decimal(repr(float(x))) for x in xs)
-        pos = Decimal(len(a) - 1) * Decimal(p) / 100
-        i = int(pos)
-        return float(a[i] if i + 1 >= len(a) else a[i] + (a[i + 1] - a[i]) * (pos - i))
+        import decimal
+        with decimal.localcontext() as ctx:
+            ctx.prec = 40
+            a = sorted(Decimal(repr(float(x))) for x in xs)
+            pos = Decimal(len(a) - 1) * Decimal(p) / 100
+            i = int(pos)
+            return float(a[i] if i + 1 >= len(a) else a[i] + (a[i + 1] - a[i]) * (pos - i))
 
     def stat(self, s, q, f):
         import decimal
@@ -399,6 +439,9 @@ class Truth:
         if kind == "cp":
             pk, what = rest[1], rest[2]
             c = self.cmp[pk][q]
+            if what in ("r95", "lo95", "hi95"):
+                v = dict(zip(("r95", "lo95", "hi95"), self.c95[pk][q]))[what]
+                return v, t_x(v)
             if what == "v":
                 return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
             if what == "thr":
@@ -473,9 +516,9 @@ class Truth:
         if not xs:
             raise ValueError("no executions of %s on %s" % (q, s))
         if kind == "mk":
-            p = {k: self.pctl(xs, k) for k in (10, 50, 90, 99)}
-            return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p99 %s ms, n %d" % (
-                name, t_ms(p[10]), t_ms(p[50]), t_ms(p[90]), t_ms(p[99]), len(xs))
+            p = {k: self.pctl(xs, k) for k in (10, 50, 90, 95, 99)}
+            return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p95 %s ms, p99 %s ms, max %s ms, n %d" % (
+                name, t_ms(p[10]), t_ms(p[50]), t_ms(p[90]), t_ms(p[95]), t_ms(p[99]), t_ms(max(xs)), len(xs))
         if kind == "dp":
             k = int(parts[3])
             return "%s, execution %d of %d: %s ms" % (name, k + 1, len(xs), t_ms(xs[k]))

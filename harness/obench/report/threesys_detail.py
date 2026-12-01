@@ -86,8 +86,9 @@ def qstats(xs) -> dict | None:
 
 
 def tip_lane(s, st) -> str:
-    return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p99 %s ms, n %d" % (
-        NAME[s], fms(st["p10"]), fms(st["p50"]), fms(st["p90"]), fms(st["p99"]), st["n"])
+    return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p95 %s ms, p99 %s ms, max %s ms, n %d" % (
+        NAME[s], fms(st["p10"]), fms(st["p50"]), fms(st["p90"]), fms(st["p95"]), fms(st["p99"]), fms(st["max"]),
+        st["n"])
 
 
 def tip_point(s, k, n, v) -> str:
@@ -454,16 +455,19 @@ def detail(P, pfx, q, prev, nxt) -> str:
     for pk, (a, b) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch2")), ("gen_opt", ("gen", "opt"))):
         c = Q["cmp"].get(pk)
         if not c:
-            pr.append("<tr><td>%s / %s</td><td colspan=4 class=small>not paired: the query is not scored on both"
+            pr.append("<tr><td>%s / %s</td><td colspan=6 class=small>not paired: the query is not scored on both"
                       "</td></tr>" % (sysname(a), sysname(b)))
             continue
-        pr.append("<tr><td>%s / %s</td><td class=n>%s</td><td class=n>%s&ndash;%s</td><td class=n>&plusmn;%s</td>"
-                  "<td>%s</td></tr>" % (sysname(a), sysname(b), P.x("%s|cp|%s|ratio" % (k, pk), c["ratio"]),
-                                        P.x("%s|cp|%s|lo" % (k, pk), c["lo"]), P.x("%s|cp|%s|hi" % (k, pk), c["hi"]),
-                                        P.pct("%s|cp|%s|thr" % (k, pk), c["thr"]),
-                                        P.verdict("%s|cp|%s|v" % (k, pk), c["faster"])))
-    out.append("<h3>Pairs</h3><table><tr><th>pair</th><th>ratio of medians</th><th>95%% interval</th>"
-               "<th>noise limit</th><th>verdict</th></tr>%s</table>" % "".join(pr))
+        c5 = c["p95"]
+        pr.append("<tr><td>%s / %s</td><td class=n>%s</td><td class=n>%s&ndash;%s</td><td class=n>%s</td>"
+                  "<td class=n>%s&ndash;%s</td><td class=n>&plusmn;%s</td><td>%s</td></tr>" % (
+                      sysname(a), sysname(b), P.x("%s|cp|%s|r95" % (k, pk), c5["ratio"]),
+                      P.x("%s|cp|%s|lo95" % (k, pk), c5["lo"]), P.x("%s|cp|%s|hi95" % (k, pk), c5["hi"]),
+                      P.x("%s|cp|%s|ratio" % (k, pk), c["ratio"]),
+                      P.x("%s|cp|%s|lo" % (k, pk), c["lo"]), P.x("%s|cp|%s|hi" % (k, pk), c["hi"]),
+                      P.pct("%s|cp|%s|thr" % (k, pk), c["thr"]), P.verdict("%s|cp|%s|v" % (k, pk), c["faster"])))
+    out.append("<h3>Pairs</h3><table><tr><th>pair</th><th>P95 ratio</th><th>95%% interval</th><th>ratio of medians"
+               "</th><th>95%% interval</th><th>noise limit</th><th>verdict (medians)</th></tr>%s</table>" % "".join(pr))
     W = M.get("window") or {}
     if any((W.get(s) or {}).get(q) for s in LANES):
         steps = sorted({p[0] for s in LANES for p in (W.get(s) or {}).get(q) or []})

@@ -434,6 +434,59 @@ def appendix(R1: dict, R2: dict) -> dict:
     return out
 
 
+def _spread95(Q, cand) -> dict:
+    """D-441: the ClickHouse control on P95: job 2 / job 1 per query, as the median control is."""
+    sp = [q for q in cand if Q[q].get("spread95") is not None]
+    lrs = sorted(abs(math.log(Q[q]["spread95"])) for q in sp)
+    worst = max(sp, key=lambda q: abs(math.log(Q[q]["spread95"]))) if sp else None
+    return {"n": len(sp), "geo": geo([Q[q]["spread95"] for q in sp]), "worst": worst,
+            "max": Q[worst]["spread95"] if worst else None,
+            "med_change": (math.exp(float(np.median(lrs))) - 1) if lrs else None}
+
+
+PAIR_SIDES = {"opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
+
+
+def p95_seed(k: str, run2: str, q: str) -> int:
+    """D-441: the bootstrap seed of a pair's P95 ratio for one query."""
+    return zlib.crc32(("p95:%s:%s:%s" % (k, run2, q)).encode())
+
+
+def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2: str) -> None:
+    """D-441: the numbers the pages show. Per query and system the P95 of its timed executions (obench.stats.p95)
+    and their count; per pair and query the P95 ratio (first system over second, ClickHouse of job 2 in OS-GEN vs
+    CH) with a 95% interval from B bootstrap replicates of each side's P95 (obench.stats.boot_quantile, numerator
+    first, one generator seeded p95_seed); per pair the geometric mean of the P95 ratios over the pair's queries
+    with the interval of the replicates' geometric mean (as obench.stats.suite_score); per system the geometric
+    mean of the P95s over the queries scored on all three; the ClickHouse control as job 2 / job 1 P95. Verdicts,
+    counts and the stored scores stay on medians."""
+    for q, x in Q.items():
+        x["p95"] = {s: (stats.p95(v) if v else None) for s, v in x["ms"].items()}
+        x["nx"] = {s: len(v or []) for s, v in x["ms"].items()}
+    for k, P in pairs.items():
+        a, b = PAIR_SIDES[k]
+        logs = []
+        for q in P["queries"]:
+            num, den = Q[q]["ms"].get(a), Q[q]["ms"].get(b)
+            if not num or not den:
+                raise ValueError("%s %s: no execution list for its P95" % (k, q))
+            rng = np.random.default_rng(p95_seed(k, run2, q))
+            r = stats.boot_quantile([list(num)], stats.P95, B, rng) / stats.boot_quantile([list(den)], stats.P95, B,
+                                                                                            rng)
+            Q[q]["cmp"][k]["p95"] = {"ratio": stats.p95(num) / stats.p95(den), "lo": float(np.percentile(r, 2.5)),
+                                     "hi": float(np.percentile(r, 97.5)), "seed": p95_seed(k, run2, q)}
+            logs.append(np.log(r))
+        if logs:
+            g = np.exp(np.vstack(logs).mean(axis=0))
+            P["p95"] = {"geo": geo([Q[q]["cmp"][k]["p95"]["ratio"] for q in P["queries"]]),
+                        "lo": float(np.percentile(g, 2.5)), "hi": float(np.percentile(g, 97.5))}
+        else:
+            P["p95"] = {"geo": None, "lo": None, "hi": None}
+    for q, x in Q.items():
+        if x.get("spread") is not None:
+            x["spread95"] = x["p95"]["ch2"] / x["p95"]["ch"]
+
+
 def build_model(R1: dict, R2: dict) -> dict:
     """Every figure of the three-system report, from the two loaded documents (load())."""
     d1, d2 = R1["doc"], R2["doc"]
@@ -526,6 +579,7 @@ def build_model(R1: dict, R2: dict) -> dict:
     spread = {"n": len(sp), "geo": geo([Q[q]["spread"] for q in sp]), "worst": worst,
               "max": Q[worst]["spread"] if worst else None,
               "med_change": (math.exp(float(np.median(lrs))) - 1) if lrs else None}
+    p95_block(Q, pairs, cand, scored, three, run2)                       # D-441: the numbers the pages show
     level = [c for c in (cat.get("order") or []) if c.startswith("lvl")]
     M = {"version": 1, "kind": "three-system-round", **meta, "runs": {"opt": run1, "gen": run2},
          "groups": {"opt": R1["group"], "gen": R2["group"]},
@@ -539,6 +593,8 @@ def build_model(R1: dict, R2: dict) -> dict:
          "queries": Q, "order": allq, "cand": cand, "scored": scored, "three": three, "pairs": pairs,
          "left": left, "aa": {s: X[s]["aa"] for s in SYS4},
          "gm": {s: geo([X[s]["med"][q] for q in three]) for s in SYS},
+         "gm95": {s: geo([Q[q]["p95"][s] for q in three]) for s in SYS},                    # D-441
+         "spread95": _spread95(Q, cand),
          "spread": spread, "levels": [[c, (cat.get("labels") or {}).get(c, c)] for c in level],
          "unscored": sorted(unsc, key=qkey),
          "serial_params": ((d1.get("tests") or {}).get("serial_params"))}

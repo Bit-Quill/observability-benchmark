@@ -42,10 +42,42 @@ def _round_matrix(rounds):
     return m, np.array([len(r) for r in rounds])
 
 
+P95 = 95.0       # D-441: the percentile the reports show; linear interpolation (numpy's default, R type 7), as pct
+
+
+def p95(values) -> float:
+    """D-441: the P95 of one execution list by the rule of pct (k = (n - 1) * 0.95, linear between order
+    statistics), computed exactly on the recorded decimal values and returned as a float, so that its rounding for
+    display is defined (a binary sum could land on either side of a half step)."""
+    from decimal import Decimal, localcontext
+    a = sorted(Decimal(repr(float(x))) for x in values)
+    if not a:
+        return float("nan")
+    with localcontext() as ctx:
+        ctx.prec = 40
+        pos = Decimal(len(a) - 1) * Decimal(95) / 100
+        i = int(pos)
+        return float(a[i] if i + 1 >= len(a) else a[i] + (a[i + 1] - a[i]) * (pos - i))
+
+
+def boot_quantile(rounds, q: float, B: int = BOOT, rng=None) -> np.ndarray:
+    """D-441: B hierarchical bootstrap replicates of the pooled q-th percentile (0..100, linear interpolation), drawn
+    exactly as boot_medians draws them (the same generator calls in the same order), so a seed gives the same
+    resamples for the median and for the percentile."""
+    d = _boot_draws(rounds, B, rng or np.random.default_rng(0))
+    # np.nanpercentile walks the rows one by one; with no gap (every drawn round as long as the longest) the
+    # vectorised np.percentile gives the same values far faster
+    return np.percentile(d, q, axis=1) if not np.isnan(d).any() else np.nanpercentile(d, q, axis=1)
+
+
 def boot_medians(rounds, B: int = BOOT, rng=None) -> np.ndarray:
     """B hierarchical bootstrap replicates of the pooled median: draw len(rounds) rounds with replacement, then
     within each drawn round draw as many iterations as it has, with replacement."""
-    rng = rng or np.random.default_rng(0)
+    return np.nanmedian(_boot_draws(rounds, B, rng or np.random.default_rng(0)), axis=1)
+
+
+def _boot_draws(rounds, B, rng) -> np.ndarray:
+    """The (B, total) matrix of resampled values of boot_medians (NaN where a drawn round is shorter)."""
     m, lens = _round_matrix(rounds)
     R, L = m.shape
     picks = rng.integers(0, R, size=(B, R))
@@ -57,7 +89,7 @@ def boot_medians(rounds, B: int = BOOT, rng=None) -> np.ndarray:
         vals = m[rr[:, None], draw]
         vals[np.arange(L)[None, :] >= ln[:, None]] = np.nan
         cols.append(vals)
-    return np.nanmedian(np.concatenate(cols, axis=1), axis=1)
+    return np.concatenate(cols, axis=1)
 
 
 def round_spread(rounds) -> float:

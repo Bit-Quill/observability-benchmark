@@ -26,6 +26,9 @@ from . import threesys_detail as D
 from .threesys import JOB, LONG, NAME, OUT_TEXT, SHORT, SYS, qkey
 
 CHECK_MARK = "<!--THREESYS-CHECK-->"
+P95_NOTE = ("Numbers shown are P95 (the 95th percentile of each query's timed executions); which system is lower and "
+            "the no-difference band are decided on medians (D-441).")
+N_FULL = 20          # D-441: a P95 over fewer timed executions carries its count ("n=5")
 MARK = {"ch": "\u25a0", "opt": "\u25cf", "gen": "\u25b2", "ch2": "\u25a1"}     # square, circle, triangle
 VIEWS = (("all", "All three"), ("opt_ch", "OS-OPT vs CH"), ("gen_ch", "OS-GEN vs CH"), ("gen_opt", "OS-GEN vs OS-OPT"))
 VIEW_SYS = {"all": ("ch", "opt", "gen"), "opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
@@ -109,6 +112,14 @@ class Page:
     def ms(self, key, v):
         return self.N(key, v, fms(v)) if v is not None else '<span class="small">&ndash;</span>'
 
+    def p95(self, key, Qq, s):
+        """D-441: a system's P95 of one query, with its count when it has fewer than N_FULL timed executions."""
+        v, n = (Qq.get("p95") or {}).get(s), (Qq.get("nx") or {}).get(s) or 0
+        if v is None:
+            return '<span class="small">&ndash;</span>'
+        return self.N(key, v, fms(v)) + ((' <span class="small">%s</span>' % self.N(key + "|n", n, "n=%d" % n))
+                                         if n < N_FULL else "")
+
     def x(self, key, v):
         return self.N(key, v, fx2(v)) if v is not None else "&ndash;"
 
@@ -161,20 +172,24 @@ class Page:
                 k = "%s_%s" % (r, c) if "%s_%s" % (r, c) in P else "%s_%s" % (c, r)
                 p = P[k]
                 inv = p["a"] != r
-                g = 1 / p["geo"] if inv else p["geo"]
+                g = 1 / p["geo"] if inv else p["geo"]              # medians: which side is lower (D-441)
                 lo, hi = (1 / p["hi"], 1 / p["lo"]) if inv else (p["lo"], p["hi"])
                 called = lo > 1 or hi < 1
+                q5 = p["p95"]                                        # P95: the number shown
+                g5 = 1 / q5["geo"] if inv else q5["geo"]
+                lo5, hi5 = (1 / q5["hi"], 1 / q5["lo"]) if inv else (q5["lo"], q5["hi"])
                 kk = "%s|mx|%s|%s" % (pfx, r, c)
-                big = ('%s <span class="small">%s</span>' % (self.N(kk + "|x", max(g, 1 / g), fx2(max(g, 1 / g))),
-                       "lower on " + sysname(c if g >= 1 else r)) if called else
+                big = ('%s <span class="small">%s</span>' % (self.N(kk + "|x", g5 if g >= 1 else 1 / g5, fx2(
+                    g5 if g >= 1 else 1 / g5)), "lower on " + sysname(c if g >= 1 else r)) if called else
                        '<span class="small">no measurable difference</span>')
                 cnt = " &middot; ".join("%s %s" % (self.i("%s|n|%s" % (kk, v), p["count"][v]),
                                                    ("lower on " + SHORT[v]) if v != "nd" else "no diff.")
                                         for v in (r, c, "nd"))
-                cells.append('<td><div class="big">%s</div><div class="sm">%s / %s = %s, 95%% interval %s&ndash;%s'
-                             '</div><div class="sm">%s queries: %s</div></td>' % (
-                                 big, e(SHORT[r]), e(SHORT[c]), self.x(kk + "|geo", g), self.x(kk + "|lo", lo),
-                                 self.x(kk + "|hi", hi), self.i(kk + "|q", p["n"]), cnt))
+                cells.append('<td><div class="big">%s</div><div class="sm">P95 ratio %s / %s = %s, geometric mean '
+                             'over %s queries, 95%% interval %s&ndash;%s</div><div class="sm">on medians: %s</div>'
+                             '</td>' % (
+                                 big, e(SHORT[r]), e(SHORT[c]), self.x(kk + "|geo", g5), self.i(kk + "|q", p["n"]),
+                                 self.x(kk + "|lo", lo5), self.x(kk + "|hi", hi5), cnt))
             rows.append("<tr>%s</tr>" % "".join(cells))
         head = "<tr><th class='small'>row / column</th>%s</tr>" % "".join("<th>%s</th>" % sysname(c) for c in SYS)
         return '<table class="mx">%s%s</table>' % (head, "".join(rows))
@@ -184,13 +199,14 @@ class Page:
         P = M["pairs"]
         lines = []
         for s in SYS:
-            lines.append("<li>%s: typical hot latency %s ms (geometric mean of the medians over the %s queries "
-                         "scored on all three)</li>" % (sysname(s, True), self.f1("%s|gm|%s" % (pfx, s), M["gm"][s]),
-                                                         self.i("%s|three" % pfx, len(M["three"]))))
-        sp = M["spread"]
+            lines.append("<li>%s: typical hot latency %s ms (P95: geometric mean of each query's P95 over the %s "
+                         "queries scored on all three)</li>" % (
+                             sysname(s, True), self.f1("%s|gm|%s" % (pfx, s), M["gm95"][s]),
+                             self.i("%s|three" % pfx, len(M["three"]))))
+        sp = M["spread95"]
         ctl = ("<li>Stability control: ClickHouse timed again in job 2 (%s) against job 1's timing of the same data, "
-               "over %s queries: geometric mean %s (job 2 / job 1); median change per query %s, largest %s on "
-               "%s.</li>" % (
+               "over %s queries: P95 ratio geometric mean %s (job 2 / job 1); median change of the P95 per query %s, "
+               "largest %s on %s.</li>" % (
                    sysname("ch2"), self.i(pfx + "|sp|n", sp["n"]), self.x(pfx + "|sp|geo", sp["geo"]),
                    self.pct(pfx + "|sp|med", sp["med_change"]), self.x(pfx + "|sp|max", sp["max"]),
                    e(str(sp["worst"])))) if sp["n"] else "<li>No ClickHouse query was scored in both jobs.</li>"
@@ -198,10 +214,11 @@ class Page:
             sysname(P[k]["a"]), sysname(P[k]["b"] if k != "gen_ch" else "ch2"), e(P[k]["source"]),
             self.i("%s|pn|%s" % (pfx, k), P[k]["n"]), self.pct("%s|thr|%s" % (pfx, k), P[k]["thr"]))
             for k in ("opt_ch", "gen_ch", "gen_opt"))
-        return ('<p><b>Each cell reads its row system against its column system</b>: the geometric mean over the '
-                'pair\'s queries of row median / column median, its 95%% interval, and how many queries are lower on '
-                'each side or show no measurable difference.</p>%s<ul>%s%s</ul><p class="small">Where each pair '
-                'comes from:</p><ul class="small">%s</ul>' % (self.matrix(pfx), "".join(lines), ctl, srcs))
+        return ('<p class="p95note"><b>%s</b></p><p><b>Each cell reads its row system against its column system</b>: '
+                'the geometric mean over the pair\'s queries of each query\'s P95 ratio (row P95 / column P95), its '
+                '95%% interval, and how many queries are lower on each side or show no measurable difference by the '
+                'median rule.</p>%s<ul>%s%s</ul><p class="small">Where each pair comes from:</p><ul class="small">'
+                '%s</ul>' % (P95_NOTE, self.matrix(pfx), "".join(lines), ctl, srcs))
 
     # -- latency -------------------------------------------------------------
     def _axis(self, vals):
@@ -322,10 +339,11 @@ class Page:
                 cols = ('<colgroup><col style="width:220px"><col style="width:396px">%s<col style="width:92px">'
                         '<col style="width:92px"><col style="width:96px"><col style="width:66px"></colgroup>' % (
                             '<col style="width:74px">' * 3))
-                head = ("<thead><tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH</th><th>OS-GEN / CH<br><span "
-                        "class=small>(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th><th>CH job 2 / job 1<br><span "
-                        "class=small>(control)</span></th></tr></thead>" % (
-                            ax, "".join("<th>%s ms</th>" % sysname(s) for s in SYS)))
+                head = ("<thead><tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH<br><span class=small>P95</span></th>"
+                        "<th>OS-GEN / CH<br><span class=small>P95, job 2's CH</span></th><th>OS-GEN / OS-OPT<br>"
+                        "<span class=small>P95</span></th><th>CH job 2 / job 1<br><span "
+                        "class=small>(P95 control)</span></th></tr></thead>" % (
+                            ax, "".join("<th>%s P95 ms</th>" % sysname(s) for s in SYS)))
                 body = []
                 for kind, q, lab in self._groups(rows_q):
                     if kind == "grp":                 # D-435: the scale again on every level row
@@ -339,32 +357,33 @@ class Page:
                     elif x["out"]:
                         note = '<br><span class="small">not scored on %s</span>' % ", ".join(
                             SHORT[s] for s in x["out"] if s != "ch2")
-                    meds = {s: x["med"][s] for s in SYS if x["med"][s] is not None and s not in x["out"]}
+                    meds = {s: x["p95"][s] for s in SYS if x["p95"].get(s) is not None and s not in x["out"]}
                     best = min(meds, key=meds.get) if len(meds) > 1 else None
                     cells = ['<td class="qn">%s %s%s</td>' % (D.qlink(q), e(x["title"] or ""), note),
                              '<td class="lanes">%s</td>' % D.lanes(self, pfx, q, lo, hi)]
-                    cells += ['<td class="n">%s%s%s</td>' % ("<b>" if s == best else "", self.ms(
-                        "%s|q|%s|med|%s" % (pfx, q, s), x["med"][s]), "</b>" if s == best else "") for s in SYS]
+                    cells += ['<td class="n">%s%s%s</td>' % ("<b>" if s == best else "", self.p95(
+                        "%s|q|%s|p95|%s" % (pfx, q, s), x, s), "</b>" if s == best else "") for s in SYS]
                     for k in ("opt_ch", "gen_ch", "gen_opt"):
                         c = x["cmp"].get(k)
                         cells.append('<td class="n">%s<br>%s</td>' % (
-                            self.x("%s|q|%s|%s|ratio" % (pfx, q, k), c["ratio"]),
+                            self.x("%s|q|%s|%s|r95" % (pfx, q, k), c["p95"]["ratio"]),
                             self.verdict("%s|q|%s|%s|v" % (pfx, q, k), c["faster"])) if c else
                             '<td class="small">not paired</td>')
-                    cells.append('<td class="n">%s</td>' % (self.x("%s|q|%s|spread" % (pfx, q), x["spread"])
-                                                            if x.get("spread") is not None else "&ndash;"))
+                    cells.append('<td class="n">%s</td>' % (self.x("%s|q|%s|sp95" % (pfx, q), x["spread95"])
+                                                            if x.get("spread95") is not None else "&ndash;"))
                     body.append('<tr%s>%s</tr>' % (' class="out"' if x["unscored"] or (
                         x["out"] and any(s in x["out"] for s in SYS)) else "", "".join(cells)))
                 return ('%s<p class="small">One row per query, grouped by query level; lanes from top: %s. The '
-                        'lowest median of the scored systems is in bold. A ratio is the first system\'s median over '
-                        'the second\'s; its mark is the verdict (the faster system, or no measurable difference).'
-                        '</p><div class="tw"><table class="lat">%s%s<tbody>%s</tbody></table></div>' % (
-                            D.lanes_legend(), ", ".join(sysname(s) for s in SYS), cols, head, "".join(body)))
+                        'numbers are each system\'s P95 of its timed executions (n=... when fewer than %d), the '
+                        'lowest of the scored systems in bold. A ratio is the first system\'s P95 over the second\'s; '
+                        'its mark is the verdict, decided on medians (the faster system, or no measurable '
+                        'difference).</p><div class="tw"><table class="lat">%s%s<tbody>%s</tbody></table></div>' % (
+                            D.lanes_legend(), ", ".join(sysname(s) for s in SYS), N_FULL, cols, head, "".join(body)))
             a, b = PAIR_OF[v]
             bb = "ch2" if v == "gen_ch" else b
             P = M["pairs"][v]
             qs = [q for q in rows_q if v in Q[q]["cmp"]]
-            ext = sorted(max(Q[q]["cmp"][v]["ratio"], 1 / Q[q]["cmp"][v]["ratio"]) for q in qs)
+            ext = sorted(max(Q[q]["cmp"][v]["p95"]["ratio"], 1 / Q[q]["cmp"][v]["p95"]["ratio"]) for q in qs)
             # the axis spans the 90th-percentile ratio (at least 2x, at most 30x); larger ratios are clipped and
             # their numbers stay in the row
             lim = max(2.0, min(30.0, ext[int(math.ceil(0.9 * len(ext))) - 1] * 1.1)) if ext else 2.0
@@ -374,24 +393,30 @@ class Page:
                     body.append('<tr class="grp"><td colspan="7">%s</td></tr>' % e(lab))
                     continue
                 c = Q[q]["cmp"][v]
+                c5 = c["p95"]
                 kk = "%s|p|%s|%s" % (pfx, v, q)
                 body.append("<tr><td>%s %s</td><td class='dot'>%s</td><td class=n>%s</td><td class=n>%s</td>"
                             "<td class=n>%s</td><td class=n>%s&ndash;%s</td><td>%s</td></tr>" % (
-                                D.qlink(q), e(Q[q]["title"] or ""), self._bar(v, c, lim),
-                                self.ms(kk + "|a", Q[q]["med"][a]), self.ms(kk + "|b", Q[q]["med"][bb]),
-                                self.x(kk + "|ratio", c["ratio"]), self.x(kk + "|lo", c["lo"]),
-                                self.x(kk + "|hi", c["hi"]), self.verdict(kk + "|v", c["faster"])))
+                                D.qlink(q), e(Q[q]["title"] or ""), self._bar(v, dict(c5, faster=c["faster"]), lim),
+                                self.p95(kk + "|a", Q[q], a), self.p95(kk + "|b", Q[q], bb),
+                                self.x(kk + "|r95", c5["ratio"]), self.x(kk + "|lo95", c5["lo"]),
+                                self.x(kk + "|hi95", c5["hi"]), self.verdict(kk + "|v", c["faster"])))
             left = '%s faster &larr;' % sysname(a)
             right = '&rarr; %s faster' % sysname(bb)
-            ov = ("Overall: %s / %s = %s (95%% interval %s&ndash;%s) over %s queries, %s." % (
-                e(SHORT[a]), e(SHORT[bb]), self.x("%s|po|%s|geo" % (pfx, v), P["geo"]),
-                self.x("%s|po|%s|lo" % (pfx, v), P["lo"]), self.x("%s|po|%s|hi" % (pfx, v), P["hi"]),
-                self.i("%s|po|%s|n" % (pfx, v), P["n"]),
-                e(phrase(P["geo"], a, bb, P["lo"] > 1 or P["hi"] < 1)))) if P["n"] else "No query is paired."
-            return ('<p>%s</p><p class="small">%s. Bars: the ratio %s / %s on a log axis centred on 1 (%s %s), '
-                    'clipped at %s&times;; the thin line is its 95%% interval; the bar takes the faster system\'s '
-                    'colour, grey when there is no measurable difference.</p><table><tr><th>query</th><th>%s</th>'
-                    '<th>%s ms</th><th>%s ms</th><th>ratio</th><th>95%% interval</th><th>verdict</th></tr>%s</table>'
+            P5 = P["p95"]
+            med_called = P["n"] and (P["lo"] > 1 or P["hi"] < 1)
+            ov = ("Overall: P95 ratio %s / %s = %s (geometric mean, 95%% interval %s&ndash;%s) over %s queries; by "
+                  "the median rule %s." % (
+                      e(SHORT[a]), e(SHORT[bb]), self.x("%s|po|%s|geo" % (pfx, v), P5["geo"]),
+                      self.x("%s|po|%s|lo" % (pfx, v), P5["lo"]), self.x("%s|po|%s|hi" % (pfx, v), P5["hi"]),
+                      self.i("%s|po|%s|n" % (pfx, v), P["n"]),
+                      ("lower on " + e(SHORT[bb] if P["geo"] >= 1 else SHORT[a])) if med_called else
+                      "no measurable difference")) if P["n"] else "No query is paired."
+            return ('<p>%s</p><p class="small">%s. Bars: the P95 ratio %s / %s on a log axis centred on 1 (%s %s), '
+                    'clipped at %s&times;; the thin line is its 95%% interval; the bar takes the colour of the system '
+                    'the median rule finds faster, grey when there is no measurable difference.</p><table><tr>'
+                    '<th>query</th><th>%s</th><th>%s P95 ms</th><th>%s P95 ms</th><th>P95 ratio</th><th>95%% '
+                    'interval</th><th>verdict (medians)</th></tr>%s</table>'
                     % (ov, e(P["source"]), e(SHORT[a]), e(SHORT[bb]), left, right, rhu(lim, 1),
                        '<span class="small">%s faster &larr; 1 &rarr; %s faster</span>%s' % (
                            e(SHORT[a]), e(SHORT[bb]), self._rax(lim)),

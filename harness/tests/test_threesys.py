@@ -186,10 +186,10 @@ def test_the_check_finds_planted_errors(three_sys):
     i = bad["concise"].index(k1) + len(k1)
     j = bad["concise"].index('"', i)
     bad["concise"] = bad["concise"][:i] + repr(float(bad["concise"][i:j]) * 1.01) + bad["concise"][j:]
-    bad["full"] = re.sub(r'(data-k="f\|q\|Q3\|med\|gen" data-v="[^"]*">)[^<]*', r"\g<1>1.0", bad["full"], count=1)
+    bad["full"] = re.sub(r'(data-k="f\|q\|Q3\|p95\|gen" data-v="[^"]*">)[^<]*', r"\g<1>1.0", bad["full"], count=1)
     bad["full"] += '<span class="n" data-k="f|nonsense" data-v="1">1</span>'
     res = threesyscheck.check(bad, f1, f2)
-    assert {d["key"] for d in res["diffs"]} == {"c|mx|gen|opt|geo", "f|q|Q3|med|gen", "f|nonsense"}
+    assert {d["key"] for d in res["diffs"]} == {"c|mx|gen|opt|geo", "f|q|Q3|p95|gen", "f|nonsense"}
 
 
 def test_every_load_error_is_in_both_views(three_sys):
@@ -265,7 +265,7 @@ def test_a_planted_model_error_stops_the_build(three_sys, tmp_path, monkeypatch)
     def wrong(R1, R2):
         M = orig(R1, R2)
         M = copy.deepcopy(M)
-        M["gm"]["gen"] *= 1.5
+        M["gm95"]["gen"] *= 1.5
         return M
     monkeypatch.setattr(threesys, "build_model", wrong)
     logs = []
@@ -588,3 +588,50 @@ def test_d437_a_reruns_load_setting_override_is_named_in_both_views(three_sys, t
         t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
         assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk re-send cap per " \
                "client 1000" in t, name
+
+
+# ------------------------------------------------------------------ round 5: P95 shown, medians decide (D-441)
+
+def test_stats_p95_and_its_bootstrap_follow_the_median_rules():
+    import numpy as np
+    from obench import stats
+    xs = [12.13, 11.69, 11.19, 11.68, 12.04, 11.92, 12.06, 12.57, 12.16, 11.89, 11.8, 11.15, 11.04, 11.67, 10.76, 11.52,
+          11.99, 11.81, 11.95, 12.62]
+    assert stats.p95(xs) == pytest.approx(float(np.percentile(xs, 95)), rel=1e-12)
+    assert stats.p95([3.0, 1.0, 2.0, 4.0, 5.0]) == pytest.approx(4.8)        # k = (5 - 1) * 0.95 = 3.8
+    # the same draws: the bootstrap 50th percentile is the bootstrap median, the medians are unchanged
+    a = stats.boot_medians([xs, xs[:7]], 500, np.random.default_rng(3))
+    b = stats.boot_quantile([xs, xs[:7]], 50, 500, np.random.default_rng(3))
+    assert np.allclose(a, b)
+    c = stats.boot_quantile([xs], 95, 500, np.random.default_rng(3))
+    d = np.nanpercentile(stats._boot_draws([xs], 500, np.random.default_rng(3)), 95, axis=1)
+    assert np.allclose(c, d)
+
+
+def test_shown_numbers_are_p95_and_verdicts_stay_on_medians(three_sys):
+    import numpy as np
+    from obench import stats
+    M = _M(three_sys)
+    pages = _pages(three_sys)
+    for page in pages.values():
+        assert "Numbers shown are P95" in page and "decided on medians (D-441)" in page
+    for q in M["pairs"]["gen_opt"]["queries"]:
+        x = M["queries"][q]
+        assert x["p95"]["gen"] == pytest.approx(float(np.percentile(x["ms"]["gen"], 95)), rel=1e-12)
+        c = x["cmp"]["gen_opt"]
+        rng = np.random.default_rng(threesys.p95_seed("gen_opt", M["runs"]["gen"], q))
+        r = stats.boot_quantile([x["ms"]["gen"]], 95, 10000, rng) / stats.boot_quantile([x["ms"]["opt"]], 95, 10000, rng)
+        assert c["p95"]["ratio"] == pytest.approx(x["p95"]["gen"] / x["p95"]["opt"], rel=1e-12)
+        assert (c["p95"]["lo"], c["p95"]["hi"]) == (float(np.percentile(r, 2.5)), float(np.percentile(r, 97.5)))
+        # the shown cell is the P95 with its count (12 timed executions here), the verdict the median one
+        assert ('data-k="c|q|%s|p95|gen" data-v="%r"' % (q, x["p95"]["gen"])) in pages["concise"]
+        assert ('data-k="c|q|%s|p95|gen|n" data-v="12">n=12' % q) in pages["concise"]
+        assert ('data-k="c|q|%s|gen_opt|v" data-v="%s"' % (q, c["faster"])) in pages["concise"]
+    # the stored scoring is unchanged: medians and their verdicts as in report G and G-GEN
+    for k, g in (("opt_ch", "XS"), ("gen_ch", "XS-GEN")):
+        r0 = json.loads((three_sys["dirs"][g] / "campaign-report.json").read_text())["runs"][0]
+        assert M["pairs"][k]["geo"] == r0["overall"]["geomean"]
+    g = M["pairs"]["gen_opt"]["queries"]
+    assert M["pairs"]["gen_opt"]["p95"]["geo"] == pytest.approx(
+        float(np.exp(np.mean([np.log(M["queries"][q]["cmp"]["gen_opt"]["p95"]["ratio"]) for q in g]))), rel=1e-12)
+    assert 'data-k="c|gm|gen"' in pages["concise"] and M["gm95"]["gen"] > 0
