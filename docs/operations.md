@@ -496,6 +496,22 @@ The build checks every number with a second implementation and writes nothing (e
 adds a read-only re-read of every stack. `--public-copy` masks bucket names, ARNs and endpoints and refuses to write
 while an identifier is left; `results/p1-os39-np2/README.md` lists what it changed.
 
+**Three-system page (D-418).** For campaigns whose stacks ran a second job on a general-engine domain (groups G and
+G-GEN, for example XS and XS-GEN), add `--three-way`:
+
+```bash
+obench report --combined p1-os39-gen1 p1-os39-gen1-w2 --three-way --bindings /opt/obench-campaign/bindings.yaml --out <dir>
+```
+
+It pairs every group G with G-GEN of the same stack and shows ClickHouse, OS-OPT and OS-GEN per query, the three
+pairwise ratios with their verdicts, the query sets per system with the reason for each query left out, ClickHouse's
+two measurements as the run-to-run spread, storage, load, answer checks, errors and both domains' engine modes,
+versions, service software and settings. A group without its G-GEN counterpart, a job 1 domain not recorded as
+OPTIMIZED (or unrecorded), or a job 2 domain not recorded as GENERAL stops the build. The page is checked by
+`obench.report.combined3check` (exit 2, nothing written, on a difference). `--live` is not available with
+`--three-way`; `--publish` and `--public-copy` work as for the two-system page. Without `--three-way` the
+two-system page is built as before, from the same inputs.
+
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
 

@@ -11,6 +11,7 @@
     obench report --compare REPORT.. --out DIR   comparison of campaigns (their campaign-report.json, D-189)
     obench report --summary REPORT.. --out DIR   one-page summary of one or more campaigns (D-366)
     obench report --combined CAMPAIGN.. --out DIR   combined summary from the raw unit records (D-406)
+    obench report --combined CAMPAIGN.. --three-way --out DIR   the same with ClickHouse, OS-OPT and OS-GEN (D-418)
     obench report --public-copy IN OUT           repository copy of a results page, AWS identifiers masked (D-409)
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
