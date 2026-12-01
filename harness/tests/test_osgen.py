@@ -318,3 +318,95 @@ def test_a_label_relabel_keeps_quoted_decision_rows():
     out = extos.relabel(t, "OS 3.9 general engine", external=False)
     assert out == "<p>OS 3.9 general engine 12 ms</p>" + dec + "<p>OS 3.9 general engine again</p>"
     assert extos.relabel(t, None) == t
+
+
+# ------------------------------------------------------------------ D-420: the row check on a general-engine domain
+class _R:
+    def __init__(self, ok, rows=None, columns=None, http_status=200, error=None):
+        self.ok, self.rows, self.columns, self.http_status, self.error = ok, rows, columns, http_status, error
+
+
+class _GenOs:
+    """Rows of a spans index (trace id, timestamp ms, status, duration); answers the GEN row check's statements and
+    refuses (as the engine does past its limits) any whole-index trace-id or totals statement."""
+
+    def __init__(self, rows):
+        self.rows, self.sent = rows, []
+
+    def execute(self, text, timeout_s=None, query_id=None):
+        import datetime as dt
+        import re
+        self.sent.append(text)
+        rows = self.rows
+        w = re.search(r"where timestamp >= '([^']+)' and timestamp < '([^']+)'", text)
+        if w:
+            a, b = (int(dt.datetime.strptime(x, "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+                    for x in w.groups())
+            rows = [r for r in rows if a <= r[1] < b]
+        p = re.search(r"like\(trace_id, '([0-9a-f]+)%'\)", text)
+        if "stats count() as c by trace_id" in text:
+            if not p:
+                return _R(False, http_status=None, error="connection: Remote end closed connection")
+            sel = [r for r in rows if r[0] and r[0].lower().startswith(p.group(1))]
+            return _R(True, [[len({r[0] for r in sel}), len(sel)]], ["n", "rows"])
+        if "where trace_id != '' | stats count() as rows" in text:
+            return _R(True, [[len([r for r in rows if r[0]])]], ["rows"])
+        if "eval d = duration_ns" in text:
+            if not w:
+                return _R(False, http_status=429, error="HTTP 429: the background task failed or interrupted")
+
+            def ts(ms):
+                return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+            return _R(True, [[len(rows), ts(min(r[1] for r in rows)) if rows else None,
+                              ts(max(r[1] for r in rows)) if rows else None,
+                              sum(r[3] % 1000003 for r in rows), 0]],
+                      ["rows", "tmin", "tmax", "duration_mod_p", "http_route"])
+        if "stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax" in text:
+            def ts(ms):
+                return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+            return _R(True, [[len(rows), ts(min(r[1] for r in rows)), ts(max(r[1] for r in rows))]],
+                      ["rows", "tmin", "tmax"])
+        if "by span(timestamp, 1d)" in text:
+            from collections import Counter
+            c = Counter((dt.datetime.fromtimestamp(r[1] / 1000, dt.timezone.utc).strftime("%Y-%m-%d"), r[2])
+                        for r in rows)
+            return _R(True, [[n, d + " 00:00:00", "svc", s] for (d, s), n in c.items()],
+                      ["n", "day", "service_name", "status_code"])
+        raise AssertionError("unexpected statement: " + text)
+
+
+def _gen_rows(k=5000, seed=5):
+    import random
+    rnd = random.Random(seed)
+    t0 = 1767225600000
+    ids = ["%032x" % rnd.getrandbits(128) for _ in range(k // 3)]
+    return [(rnd.choice(ids) if rnd.random() > 0.02 else "", t0 + rnd.randrange(0, 7 * 86400 * 1000),
+             rnd.choice(["Ok", "Error"]), rnd.randrange(10 ** 9)) for _ in range(k)]
+
+
+def test_a_general_engine_row_check_reads_windows_and_prefix_partitions(monkeypatch):
+    from obench import rowcheck
+    rows = _gen_rows()
+    be = _GenOs(rows)
+    monkeypatch.setattr(rowcheck, "GEN_PART_ROWS", 300)
+    got = rowcheck.read_os({"os": {"engine_mode": "GENERAL"}}, "ix", "spans", backend=be)
+    tr = [r for r in rows if r[0]]
+    assert got["totals"]["rows"] == len(rows) and got["totals"]["trace_ids"] == len({r[0] for r in tr})
+    assert got["totals"]["duration_mod_p"] == sum(r[3] % 1000003 for r in rows)
+    assert got["totals"]["ts_min_ms"] == min(r[1] for r in rows) and got["totals"]["ts_max_ms"] == max(r[1] for r in rows)
+    assert got["totals_read"]["windows"] >= 7 * 24 and got["trace_ids_read"]["depth"] == 2
+    assert not [t for t in be.sent if "substring(" in t]
+    # an OPTIMIZED domain is read as before: the whole-index statements (refused here)
+    with pytest.raises(rowcheck.RowCheckUnreadable):
+        rowcheck.read_os({"os": {"engine_mode": "OPTIMIZED"}}, "ix", "spans", backend=_GenOs(rows))
+
+
+def test_gen_depth_and_window_statements():
+    from obench import rowcheck
+    assert rowcheck.gen_depth(5_000_000) == 1 and rowcheck.gen_depth(93_000_000) == 2
+    assert rowcheck.gen_depth(930_000_000) == 3 and rowcheck.gen_depth(10 ** 12) == rowcheck.MAX_PREFIX
+    q = rowcheck.os_ppl("obench-logs-r1", "logs")["totals"]
+    w = rowcheck.os_window(q, "logs", "2026-01-01 00:00:00", "2026-01-01 01:00:00")
+    assert w.startswith("source=obench-logs-r1 | where `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < "
+                        "'2026-01-01 01:00:00' | eval acc")
+    assert rowcheck.is_gen({"os": {"engine_mode": "GENERAL"}}) and not rowcheck.is_gen({"os": {}})
