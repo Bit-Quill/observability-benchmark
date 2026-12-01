@@ -608,6 +608,9 @@ def poll(eng) -> None:
             eng.event(None, "report_failed", "merged report %s could not start: %s: %s" % (
                 report_name(eng, g), type(e).__name__, e), "alert")
         return
+    # D-450: with no merged report building or due, a three-system report whose builder code changed (D-434) is built
+    # again here too, so a code change reaches a campaign whose jobs have all ended (its engine polls once at start)
+    build_threesys(eng)
 
 
 def start(eng, why: str, g=None) -> dict:

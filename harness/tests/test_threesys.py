@@ -527,6 +527,16 @@ def test_a_code_change_rebuilds_the_three_system_report(tmp_path, three_sys, mon
     assert json.loads((www / "camp-XS-3SYS" / "report-3sys.json").read_text())["builder"] == "f" * 64
 
 
+def test_d450_a_poll_with_nothing_due_rebuilds_on_a_builder_change(tmp_path, three_sys, monkeypatch):
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN"])
+    assert [r["state"] for r in cr.build_threesys(eng)] == ["ready"]
+    monkeypatch.setattr(cr, "due", lambda eng, g: None)                    # every merged report is current
+    monkeypatch.setattr(threesys, "builder_version", lambda: "e" * 64)
+    cr.poll(eng)
+    assert json.loads((www / "camp-XS-3SYS" / "report-3sys.json").read_text())["builder"] == "e" * 64
+    assert eng.state["campaign_threesys"]["XS"]["builder"] == "e" * 64
+
+
 def test_the_publisher_relinks_job_raw_pages_of_three_system_reports_only():
     from obench.mc.publish import Publisher as P
     txt = '<a href="../p1-os39-gen1-XS/raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>'
