@@ -1168,6 +1168,7 @@ class Publisher:
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
                         txt = self.raw_relink(txt, x["dir"])
+                        txt = self.sibling_relink(txt, x["dir"])     # D-432: a -3SYS page's job links
                         txt = txt.replace('href="%s"' % CONCISE_FILE, 'href="%s"' % self.concise_name(x["dir"]))
                     if ext == "html" or src == "evidence.json":     # the evidence files: under the same name
                         txt = re.sub(r'(href="|"file": ")(evidence[A-Za-z0-9._-]*\.json)"',
@@ -1313,6 +1314,17 @@ class Publisher:
         """D-130: links to the raw-response pages beside a merged report point at their published names."""
         return cls.RAW_HREF.sub(lambda m: 'href="merged-%s--%s' % (d, m.group(1)), txt)
 
+    SIBLING_RAW_HREF = re.compile(r'href="\.\./([A-Za-z0-9._-]{1,60})/(raw-[A-Za-z0-9._-]{1,50}\.html)')
+
+    @classmethod
+    def sibling_relink(cls, txt: str, d: str) -> str:
+        """D-432: a three-system report (-3SYS) links the raw-response pages of its two merged reports as
+        ../<merged dir>/raw-<qid>.html (their place beside it); published, they are merged-<dir>--raw-<qid>.html.
+        Any other report is returned unchanged."""
+        if not d.endswith(cls.THREESYS):
+            return txt
+        return cls.SIBLING_RAW_HREF.sub(lambda m: 'href="merged-%s--%s' % (m.group(1), m.group(2)), txt)
+
     def publish_raw_pages(self, camp, x) -> list:
         """The raw-response pages beside a merged report (raw-<qid>.html and its parts, D-130), published as
         reports/<campaign>/merged-<dir>--raw-<qid>.html, redacted like every report. A page whose name would be too
@@ -1393,6 +1405,7 @@ class Publisher:
         except OSError:
             return None
         txt = txt.replace('href="index.html', 'href="merged-%s.html' % x["dir"])
+        txt = self.sibling_relink(txt, x["dir"])                     # D-432: a -3SYS page's job links
         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
         txt = re.sub(r'href="(evidence[A-Za-z0-9._-]*\.json)"',           # D-176: the per-item load error lists
                      lambda m: 'href="merged-%s-%s.json"' % (x["dir"], m.group(1)[:-5]), txt)

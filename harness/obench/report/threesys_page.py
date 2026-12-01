@@ -22,6 +22,7 @@ from html import escape as e
 
 from .combined.fmt import Numbers, fms, fx2, rhu
 from .html import CSS as BASE_CSS
+from . import threesys_detail as D
 from .threesys import JOB, LONG, NAME, OUT_TEXT, SHORT, SYS, qkey
 
 CHECK_MARK = "<!--THREESYS-CHECK-->"
@@ -65,6 +66,8 @@ svg .ln-gen{stroke:var(--gen);fill:none;stroke-width:1.8;stroke-dasharray:5 3}sv
 .sm-grid figcaption{font-size:12px}
 """
 
+CSS += D.CSS
+
 W_DOT, X0, X1 = 330, 22, 308         # the dot plot's width and its first and last positions
 CHAR_W = 6.6                          # upper bound of one 11 px label character's width
 
@@ -100,6 +103,7 @@ class Page:
         self.M = M
         self.nb = Numbers()
         self.N = self.nb.n
+        self.tips = []                 # D-433: every tooltip (data-t, title) the check reads back
 
     # -- numbers -------------------------------------------------------------
     def ms(self, key, v):
@@ -201,20 +205,24 @@ class Page:
 
     # -- latency -------------------------------------------------------------
     def _axis(self, vals):
+        """The log axis: from the 1-2-5 step just below the smallest value to the one just above the largest."""
         vs = [v for v in vals if v]
-        lo = 10 ** math.floor(math.log10(min(vs) * 0.9)) if vs else 1
-        hi = 10 ** math.ceil(math.log10(max(vs) * 1.1)) if vs else 10
+        if not vs:
+            return 1, 10
+        steps = sorted(m * 10 ** k for k in range(-3, 8) for m in (1, 2, 5))
+        lo = max([s for s in steps if s <= min(vs) * 0.95] or [steps[0]])
+        hi = min([s for s in steps if s >= max(vs) * 1.05] or [steps[-1]])
         return lo, hi
 
     def _xp(self, v, lo, hi):
         return X0 + (math.log10(v) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * (X1 - X0)
 
     def _axis_svg(self, lo, hi):
-        t, out = lo, []
+        t, out = 10 ** math.floor(math.log10(lo) + 1e-9), []
         while t <= hi * 1.0001:
             for m in (1, 2, 5):
                 v = t * m
-                if lo <= v <= hi * 1.0001:
+                if lo * 0.9999 <= v <= hi * 1.0001:
                     xx = self._xp(v, lo, hi)
                     lab = ("%g ms" % v) if v < 1000 else "%g s" % (v / 1000)
                     out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="%d" y2="20"/>' % (
@@ -301,8 +309,13 @@ class Page:
 
         def view(v):
             if v == "all":
-                allm = [Q[q]["med"][s] for q in rows_q for s in SYS]
-                lo, hi = self._axis(allm)
+                ext = []
+                for q in rows_q:
+                    for s in SYS:
+                        st = D.qstats((Q[q].get("ms") or {}).get(s))
+                        if st:
+                            ext += [st["p10"], st["p99"]]
+                lo, hi = self._axis(ext or [Q[q]["med"][s] for q in rows_q for s in SYS])
                 head = ("<tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH</th><th>OS-GEN / CH<br><span class=small>"
                         "(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th><th>CH job 2 / job 1<br><span class=small>"
                         "(control)</span></th></tr>" % (
@@ -319,10 +332,12 @@ class Page:
                     elif x["out"]:
                         note = '<br><span class="small">not scored on %s</span>' % ", ".join(
                             SHORT[s] for s in x["out"] if s != "ch2")
-                    cells = ["<td><b>%s</b> %s%s</td>" % (e(q), e(x["title"] or ""), note),
-                             '<td class="dot">%s</td>' % self._dots({s: x["med"][s] for s in SYS}, lo, hi)]
-                    cells += ['<td class="n">%s</td>' % self.ms("%s|q|%s|med|%s" % (pfx, q, s), x["med"][s])
-                              for s in SYS]
+                    meds = {s: x["med"][s] for s in SYS if x["med"][s] is not None and s not in x["out"]}
+                    best = min(meds, key=meds.get) if len(meds) > 1 else None
+                    cells = ['<td class="qn">%s %s%s</td>' % (D.qlink(q), e(x["title"] or ""), note),
+                             '<td class="lanes">%s</td>' % D.lanes(self, pfx, q, lo, hi)]
+                    cells += ['<td class="n">%s%s%s</td>' % ("<b>" if s == best else "", self.ms(
+                        "%s|q|%s|med|%s" % (pfx, q, s), x["med"][s]), "</b>" if s == best else "") for s in SYS]
                     for k in ("opt_ch", "gen_ch", "gen_opt"):
                         c = x["cmp"].get(k)
                         cells.append('<td class="n">%s %s</td>' % (
@@ -333,11 +348,11 @@ class Page:
                                                             if x.get("spread") is not None else "&ndash;"))
                     body.append('<tr%s>%s</tr>' % (' class="out"' if x["unscored"] or (
                         x["out"] and any(s in x["out"] for s in SYS)) else "", "".join(cells)))
-                return ('<p class="small">One row per query, grouped by query level. The markers are the hot '
-                        'medians (TC-SER-01) on one shared log axis: %s. The thin line joins the fastest and the '
-                        'slowest system. A ratio is the first system\'s median over the second\'s; its mark is the '
-                        'verdict (the faster system, or no measurable difference).</p><table>%s%s</table>' % (
-                            ", ".join(sysname(s) for s in SYS), head, "".join(body)))
+                return ('%s<p class="small">One row per query, grouped by query level; lanes from top: %s. The '
+                        'lowest median of the scored systems is in bold. A ratio is the first system\'s median over '
+                        'the second\'s; its mark is the verdict (the faster system, or no measurable difference).'
+                        '</p><div class="tw"><table>%s%s</table></div>' % (
+                            D.lanes_legend(), ", ".join(sysname(s) for s in SYS), head, "".join(body)))
             a, b = PAIR_OF[v]
             bb = "ch2" if v == "gen_ch" else b
             P = M["pairs"][v]
@@ -353,9 +368,9 @@ class Page:
                     continue
                 c = Q[q]["cmp"][v]
                 kk = "%s|p|%s|%s" % (pfx, v, q)
-                body.append("<tr><td><b>%s</b> %s</td><td class='dot'>%s</td><td class=n>%s</td><td class=n>%s</td>"
+                body.append("<tr><td>%s %s</td><td class='dot'>%s</td><td class=n>%s</td><td class=n>%s</td>"
                             "<td class=n>%s</td><td class=n>%s&ndash;%s</td><td>%s</td></tr>" % (
-                                e(q), e(Q[q]["title"] or ""), self._bar(v, c, lim),
+                                D.qlink(q), e(Q[q]["title"] or ""), self._bar(v, c, lim),
                                 self.ms(kk + "|a", Q[q]["med"][a]), self.ms(kk + "|b", Q[q]["med"][bb]),
                                 self.x(kk + "|ratio", c["ratio"]), self.x(kk + "|lo", c["lo"]),
                                 self.x(kk + "|hi", c["hi"]), self.verdict(kk + "|v", c["faster"])))
@@ -388,7 +403,7 @@ class Page:
                     continue
                 kk = "%s|d|%s|%s" % (pfx, q, s)
                 rows.append("<tr><td>%s</td><td>%s</td><td>job %d</td>%s<td class=n>%s</td></tr>" % (
-                    e(q), sysname(s), JOB[s], "".join(
+                    D.qlink(q), sysname(s), JOB[s], "".join(
                         "<td class=n>%s</td>" % (self.ms("%s|%s" % (kk, f), r.get(f)) if r.get(f) is not None
                                                   else "&ndash;") for f in ("p50", "p90", "p99", "max")),
                     self.i(kk + "|n", r.get("n") or 0) + " / " + self.i(kk + "|errors", r.get("errors") or 0)))
@@ -436,7 +451,7 @@ class Page:
                 else:
                     d = e(str(det)) if det else ""
                 rows.append("<tr><td>%s</td><td>%s</td><td>job %d</td><td>%s</td><td>%s</td></tr>" % (
-                    sysname(s), e(q), JOB[s], e(OUT_TEXT[code]), d))
+                    sysname(s), D.qlink(q), JOB[s], e(OUT_TEXT[code]), d))
         n = "".join("<li>%s: %s queries scored</li>" % (sysname(s), self.i("%s|sc|%s" % (pfx, s), len(M["scored"][s])))
                     for s in ("ch", "opt", "gen", "ch2"))
         return ('<p>A system scores a query unless one of the reasons below applies; a pair uses the queries scored '
@@ -620,7 +635,7 @@ class Page:
             if full:
                 body = "<table><tr><th>query</th>%s</tr>%s</table>" % (
                     "".join("<th>%s ms</th>" % sysname(s) for s in ss),
-                    "".join("<tr><td>%s</td>%s</tr>" % (e(q), "".join(
+                    "".join("<tr><td>%s</td>%s</tr>" % (D.qlink(q), "".join(
                         "<td class=n>%s</td>" % self.ms("%s|fr|%s|%s|%s" % (pfx, v, q, s), F[s][q]) for s in ss))
                         for q in qs))
             return ("<p>First execution of each query on a fresh connection (TC-SER-02), geometric mean over the %s "
@@ -655,7 +670,7 @@ class Page:
                         '<line class="ax" x1="30" x2="230" y1="112" y2="112"/><text x="2" y="12">%s ms</text>'
                         '<text x="2" y="110">%s</text>%s</svg><figcaption><b>%s</b> %s</figcaption></figure>' % (
                             e("%s time-range scaling" % q), e(fms(hi / 1.15)), e(fms(lo * 1.15)), "".join(paths),
-                            e(q), e(M["queries"].get(q, {}).get("title") or "")))
+                            D.qlink(q), e(M["queries"].get(q, {}).get("title") or "")))
         tbl = ""
         if full:
             rows = []
@@ -663,7 +678,7 @@ class Page:
                 for s in SYS:
                     for p in Wd[s].get(q) or []:
                         rows.append("<tr><td>%s</td><td>%s</td><td class=n>%s</td><td class=n>%s</td></tr>" % (
-                            e(q), sysname(s), e(str(p[0])), self.ms("%s|win|%s|%s|%s" % (pfx, q, s, p[0]), p[1])))
+                            D.qlink(q), sysname(s), e(str(p[0])), self.ms("%s|win|%s|%s|%s" % (pfx, q, s, p[0]), p[1])))
             tbl = "<table><tr><th>query</th><th>system</th><th>step</th><th>median ms</th></tr>%s</table>" % (
                 "".join(rows))
         return ('<p class="small">TC-WIN-01: each query\'s median at the plan\'s widening time ranges (steps 0 to the '
@@ -777,7 +792,7 @@ class Page:
                 for f in recs:
                     rows.append("<tr><td>job %d</td><td>%s</td><td>%s</td><td>%s</td><td class=n>%s / %s</td>"
                                 "<td>%s</td><td>%s</td></tr>" % (
-                                    j, e(q), sysname({"os": "opt" if j == 1 else "gen", "ch": "ch" if j == 1 else
+                                    j, D.qlink(q), sysname({"os": "opt" if j == 1 else "gen", "ch": "ch" if j == 1 else
                                                       "ch2"}.get(f.get("system"), "ch"))
                                     if f.get("system") in ("os", "ch") else e(str(f.get("system"))),
                                     e(str(f.get("test"))), e(str(f.get("failed"))), e(str(f.get("total"))),
@@ -843,11 +858,11 @@ def render(M) -> tuple:
         nav = ["summary", "latency", "sets", "first", "storage", "load", "window", "answers", "settings", "systems"]
         if full:
             nav += ["failures"]
-        nav += ["method"]
+        nav += ["method", "appendix"]
         names = {"summary": "Summary", "latency": "Latency per query", "sets": "Which queries count",
                  "first": "First run", "storage": "Storage", "load": "Load", "window": "Time-range scaling",
                  "answers": "Answer checks", "settings": "Cluster settings", "systems": "Systems and hardware",
-                 "failures": "Failed executions", "method": "Method"}
+                 "failures": "Failed executions", "method": "Method", "appendix": "Appendix: versions and configuration"}
         body = [_head(M, title + (" (full view)" if full else ""), "index.html" if not full else "concise.html",
                       "Full view" if not full else "Concise view"),
                 '<nav class="small">%s</nav>' % " &middot; ".join('<a href="#%s">%s</a>' % (n, names[n]) for n in nav),
@@ -870,9 +885,13 @@ def render(M) -> tuple:
                  "%s) stays the per-job record.</p>" % (
                      e("not run at this tier" if "TC-CON-01" in M["notrun"][1] else "see the two-system reports"),
                      e(M["groups"]["opt"]), e(M["groups"]["gen"])),
-                 "</div></body></html>\n"]
+                 '<h2 id="appendix">Appendix: exact versions and configuration</h2>', D.appendix(P, pfx)]
+        qs = [q for q in M["order"]]
+        body += [D.detail(P, pfx, q, qs[i - 1] if i else None, qs[i + 1] if i + 1 < len(qs) else None)
+                 for i, q in enumerate(qs)]                                # D-432: one detail view per query
+        body.append("</div></body></html>\n")
         pages[view] = "".join(body)
-        kv += P.nb.kv
+        kv += P.nb.kv + [dict(t, tip=True) for t in P.tips]
     return pages, kv
 
 

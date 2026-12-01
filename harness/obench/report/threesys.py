@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import zlib
 
 import numpy as np
@@ -279,6 +280,157 @@ def _sections(d1, d2, run1, run2) -> dict:
     return out
 
 
+# ------------------------------------------------------------------ D-431, D-432, D-434
+
+ROWS_SHOWN = 10        # differing rows shown per literal set in a query's detail view
+BUILDER_FILES = ("threesys.py", "threesys_page.py", "threesys_detail.py", "threesyscheck.py")
+
+
+def builder_version() -> str:
+    """D-434: the sha256 of the three-system builder's own source files (in this order): a report built by other
+    code is built again."""
+    h = hashlib.sha256()
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in BUILDER_FILES:
+        p = os.path.join(here, f)
+        h.update(f.encode() + b"\0")
+        if os.path.isfile(p):
+            with open(p, "rb") as fh:
+                h.update(fh.read())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def evidence_files(R: dict) -> list:
+    """The answer evidence files of a merged report directory (evidence.json lists them, D-121)."""
+    idx = os.path.join(R["dir"], "evidence.json")
+    if not os.path.isfile(idx):
+        return []
+    return [os.path.join(R["dir"], f["file"]) for f in _rj(idx).get("files") or []
+            if f.get("file") and os.path.isfile(os.path.join(R["dir"], f["file"]))]
+
+
+def evidence(R: dict) -> dict:
+    """{query: [literal set]} of a job's answer checks (TC-VAL-01, TC-VAL-02): the texts sent, the literals, the
+    outcome and reason, each side's status, HTTP status, rows and bytes, and the first ROWS_SHOWN differing rows with
+    their per-column marks. Empty when the directory holds no evidence."""
+    out = {}
+    for p in evidence_files(R):
+        for x in _rj(p).get("sets") or []:
+            rec = x.get("record") or {}
+            rows = [r for r in rec.get("rows_shown") or [] if set(str(r.get("cls") or "")) - {"=", "*"}]
+            out.setdefault(x.get("qid"), []).append({
+                "test": x.get("test"), "set": x.get("literal_set"), "literals": x.get("literals") or {},
+                "outcome": x.get("outcome"), "reason": x.get("reason") or "",
+                "g13": (x.get("g13") or {}).get("reason") or "",
+                "texts": {k: (x.get("texts") or {}).get(k) for k in ("os", "ch")},
+                "side": {k: {f: (x.get(k) or {}).get(f) for f in ("status", "http_status", "n_rows", "n_bytes",
+                                                                 "error")} for k in ("os", "ch")},
+                "columns": rec.get("columns") or [], "differing_rows": rec.get("differing_rows"),
+                "rows": rows[:ROWS_SHOWN], "raw_page": x.get("raw_page")})
+    for q in out:
+        out[q].sort(key=lambda y: (str(y["test"]), int(y["set"] or 0)))
+    return out
+
+
+def raw_pages(R: dict) -> dict:
+    """{query: raw response page file} beside a merged report (D-130)."""
+    out = {}
+    for f in sorted(os.listdir(R["dir"])):
+        m = re.match(r"^raw-([A-Za-z0-9]+)\.html$", f)
+        if m:
+            out[m.group(1)] = f
+    return out
+
+
+SECRET = re.compile(r"(?i)(password|passwd|secret|token|credential|access_key|private_key|session_key)")
+
+
+def withhold(x):
+    """A copy of a record with every value under a key that may carry a secret replaced by 'withheld'."""
+    if isinstance(x, dict):
+        return {k: ("withheld" if SECRET.search(str(k)) else withhold(v)) for k, v in x.items()}
+    if isinstance(x, list):
+        return [withhold(v) for v in x]
+    return x
+
+
+def schema_root() -> str:
+    """The code tree's schemas/ folder (the repository root beside harness/)."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "schemas")
+
+
+def schema_files(docs: dict) -> list:
+    """D-431: every schema file a job recorded (systems.schemas.run_schema_files, its sha256 at the run), each
+    compared with the code tree's file of the same path: [{path, sha256, jobs, status, text}]. status: 'match'
+    (text is the file), 'differs' (the code tree's sha256 is given, the text is not shown), 'missing'."""
+    rec = {}
+    for j, d in docs.items():
+        files = ((((d.get("systems") or {}).get("schemas") or {}).get("run_schema_files") or {}).get("files")) or {}
+        for p, h in files.items():
+            rec.setdefault((p, h), []).append(j)
+    root = schema_root()
+    out = []
+    for (p, h), jobs in sorted(rec.items()):
+        f = os.path.normpath(os.path.join(root, p))
+        ent = {"path": p, "sha256": h, "jobs": jobs, "status": "missing", "text": None, "tree_sha256": None}
+        if os.path.isfile(f) and os.path.commonpath([os.path.abspath(f), os.path.abspath(root)]) == \
+                os.path.abspath(root):
+            with open(f, "rb") as fh:
+                raw = fh.read()
+            ent["tree_sha256"] = hashlib.sha256(raw).hexdigest()
+            if ent["tree_sha256"] == h:
+                ent["status"], ent["text"] = "match", raw.decode("utf-8", "replace")
+            else:
+                ent["status"] = "differs"
+        out.append(ent)
+    return out
+
+
+def appendix(R1: dict, R2: dict) -> dict:
+    """D-431: the versions and the configuration of each system as each job's merged report recorded them."""
+    docs = {1: R1["doc"], 2: R2["doc"]}
+    out = {"jobs": {}, "schema_files": schema_files(docs)}
+    for j, d in docs.items():
+        r0 = _run(d)
+        run = r0["run_id"]
+        sysd = d.get("systems") or {}
+        tier = sorted((sysd.get("datasets") or {}))
+        ds = ((sysd.get("datasets") or {}).get(tier[0]) if tier else None) or {}
+        live = ((sysd.get("os_live") or {}).get(run)) or {}
+        chl = (((sysd.get("schemas") or {}).get("ch_live") or {}).get(run)) or {}
+        setup = ((d.get("setup") or [{}])[0].get("values") or {})
+        out["jobs"][j] = withhold({
+            "run": run, "code_hash": (r0.get("record") or {}).get("code_hash"),
+            "spec_hash": (r0.get("record") or {}).get("spec_hash"), "plan": r0.get("plan"),
+            "service_software": r0.get("service_software"),
+            "versions": (sysd.get("versions") or {}).get(run) or {},
+            "identity": (sysd.get("os_identity") or {}).get(run) or {},
+            "hardware": (sysd.get("hardware") or {}).get(run) or {},
+            "ec2_hosts": [{k: h.get(k) for k in ("role", "instance_type", "az", "az_id")}     # ids: the full
+                          for h in (sysd.get("ec2_hosts") or {}).get(run) or []],          # two-system report
+            "dataset": {k: ds.get(k) for k in ("manifest_sha256", "generator", "generator_version", "seed",
+                                               "workload", "tier", "rows", "window")},
+            "domain": live.get("domain") or {}, "captured_at": live.get("captured_at"),
+            "indices": {i: {k: v.get(k) for k in ("settings", "mapping", "primaries", "replicas", "docs",
+                                                  "store_bytes")} for i, v in (live.get("indices") or {}).items()},
+            "os_setup": {k: setup.get("os", {}).get(k) for k in ("sort", "afm", "afm_cluster")},
+            "logs_layout": (sysd.get("os_logs_layout") or {}).get(run) or {},
+            "caches": (sysd.get("caches") or {}).get(run) or {},
+            "ch_tables": (setup.get("ch") or {}).get("tables") or {},
+            "ch_cluster": (setup.get("ch") or {}).get("cluster") or {},
+            "ch_nodes": [{k: n.get(k) for k in ("node", "version", "timezone", "ddl_sha256",
+                                                "server_settings_changed", "merge_tree_settings_changed",
+                                                "settings_changed")} for n in chl.get("nodes") or []],
+            "ch_query_settings": {t: (v or {}).get("settings") for t, v in (setup.get("perquery") or {}).items()},
+            "loader": {s: (v or {}).get("loader") for s, v in (r0.get("ingest") or {}).items()},
+            "serial_params": (d.get("tests") or {}).get("serial_params") or {},
+            "protocol": {k: (setup.get("protocol") or {}).get(k) for k in ("serial_params", "literal_sets",
+                                                                           "concurrent")},
+            "connections": (d.get("tests") or {}).get("connections") or {}})
+    return out
+
+
 def build_model(R1: dict, R2: dict) -> dict:
     """Every figure of the three-system report, from the two loaded documents (load())."""
     d1, d2 = R1["doc"], R2["doc"]
@@ -360,6 +512,7 @@ def build_model(R1: dict, R2: dict) -> dict:
         Q[q] = {"q": q, "title": titles.get(q), "cats": list(cats.get(q) or []), "unscored": q in unsc,
                 "med": {s: X[s]["med"].get(q) for s in SYS4},
                 "rounds": {s: X[s]["rounds"].get(q) for s in SYS4},
+                "ms": {s: X[s]["ms"].get(q) for s in SYS4},                # D-432: every timed execution
                 "out": {s: left[s][q][0] for s in SYS4 if q in left[s]},
                 "cmp": {k: per[k][q] for k in per if q in per[k]}}
         if q in scored["ch"] and q in scored["ch2"]:
@@ -387,6 +540,10 @@ def build_model(R1: dict, R2: dict) -> dict:
          "unscored": sorted(unsc, key=qkey),
          "serial_params": ((d1.get("tests") or {}).get("serial_params"))}
     M.update(_sections(d1, d2, run1, run2))
+    M["evidence"] = {1: evidence(R1), 2: evidence(R2)}                    # D-432
+    M["raw_pages"] = {1: raw_pages(R1), 2: raw_pages(R2)}
+    M["appendix"] = appendix(R1, R2)                                       # D-431
+    M["builder"] = builder_version()                                       # D-434
     json.dumps(M)
     return M
 

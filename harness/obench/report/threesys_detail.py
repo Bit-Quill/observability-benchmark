@@ -1,0 +1,503 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-431 to D-433: the parts of the three-system pages added in round 3, used by threesys_page.
+
+- D-433 `lanes`: the per-query mini chart of the latency table: one lane per system on one shared log axis, the
+  p10-p90 range of its timed executions as a bar, the p99 as a tick and the p50 as the system's marker, with a
+  tooltip (an SVG title) on every lane giving system, p10, p50, p90, p99 and n.
+- D-432 `detail`: a detail view per query, opened by its link (#q-<query>) with no script: a CSS :target overlay
+  holding the distribution of every timed execution of each system (a strip of every execution over its p25-p75
+  box, p10-p90 whisker and median line, on a log axis), the statistics per system, the failed executions, the three
+  pairs, the first run, the time-range points, the exact texts each system was sent and every answer-check literal
+  set with its outcome and the differing rows, and links to each job's raw responses.
+- D-431 `appendix`: the versions and configuration of each system.
+
+Every number is written with data-k / data-v (Numbers), every tooltip with data-t and its title, so
+obench.report.threesyscheck recomputes both. Percentiles are numpy's linear interpolation over the execution list
+the merged report keeps (TC-SER-01 round 1, 0.01 ms).
+"""
+from __future__ import annotations
+
+import json
+import math
+from html import escape as e
+
+from .combined.fmt import fms, rhu
+from .threesys import JOB, LONG, NAME, OUT_TEXT, SHORT
+
+STATS = ("n", "min", "p50", "p90", "p95", "p99", "max", "mean", "sd", "cv")
+LANES = ("ch", "opt", "gen")
+LANE_Y = {"ch": 8, "opt": 21, "gen": 34}
+DIST = ("ch", "opt", "gen", "ch2")
+W_D, X0_D, X1_D = 680, 120, 664              # the detail chart's width and its first and last positions
+
+CSS = """
+td.lanes{padding:2px 4px;width:330px;min-width:330px}td.lanes svg{display:block;max-width:none}
+td.qn{min-width:200px}
+svg .rb-ch{stroke:var(--chc)}svg .rb-opt{stroke:var(--opt)}svg .rb-gen{stroke:var(--gen)}
+svg .rb{stroke-width:5;stroke-linecap:round;opacity:.38}svg .tk{stroke-width:1.6}
+svg .tk-ch{stroke:var(--chc)}svg .tk-opt{stroke:var(--opt)}svg .tk-gen{stroke:var(--gen)}
+svg g.ln:hover .rb{opacity:.7}svg .nt{font-size:9.5px;fill:var(--muted)}
+.tw{overflow-x:auto}a.q{font-weight:700;color:inherit;text-decoration:underline dotted}
+.lg svg{vertical-align:middle}
+.qd{display:none}.qd:target{display:block;position:fixed;inset:0;z-index:300;background:rgba(15,20,26,.55);
+overflow:auto;padding:2vh 2vw}.qdb{background:var(--bg);color:var(--fg);max-width:1160px;margin:0 auto;
+padding:14px 24px 30px;border-radius:10px;border:1px solid var(--border)}
+.qdn{display:flex;gap:16px;justify-content:space-between;font-size:13px}.qdn a{font-weight:600}
+.qd h2{border-top:0;margin-top:6px}.qd h3{margin-top:18px}
+.qd pre{max-height:260px;overflow:auto}
+svg .bx-ch{fill:var(--chc)}svg .bx-opt{fill:var(--opt)}svg .bx-gen{fill:var(--gen)}svg .bx{opacity:.16}
+svg .pt{opacity:.75}svg .md{stroke-width:2.6}
+details.ap{margin:6px 0}details.ap summary{cursor:pointer;font-weight:600}
+.apg{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.apg>div{min-width:0}.apg table{table-layout:fixed;width:100%}.apg th{width:32%}
+.apg td,.apg th,.apg code{overflow-wrap:anywhere;word-break:break-word}
+"""
+
+
+def qstats(xs) -> dict | None:
+    """The statistics of one execution list, computed exactly on the recorded decimal values (then as floats, so the
+    rounding of a value on a half step is defined): linear-interpolation percentiles (numpy's default), sd with
+    ddof 0, cv = sd / mean."""
+    if not xs:
+        return None
+    from decimal import Decimal, getcontext
+    getcontext().prec = 40
+    a = sorted(Decimal(repr(float(x))) for x in xs)
+    n = len(a)
+    mean = sum(a) / n
+    sd = (sum((x - mean) ** 2 for x in a) / n).sqrt()
+
+    def pc(p):
+        pos = Decimal(n - 1) * Decimal(p) / 100
+        i = int(pos)
+        return a[i] if i + 1 >= n else a[i] + (a[i + 1] - a[i]) * (pos - i)
+    out = {"n": n, "min": float(a[0]), "max": float(a[-1]), "mean": float(mean), "sd": float(sd)}
+    for p in (10, 25, 50, 75, 90, 95, 99):
+        out["p%d" % p] = float(pc(p))
+    out["cv"] = float(sd / mean) if mean else None
+    return out
+
+
+def tip_lane(s, st) -> str:
+    return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p99 %s ms, n %d" % (
+        NAME[s], fms(st["p10"]), fms(st["p50"]), fms(st["p90"]), fms(st["p99"]), st["n"])
+
+
+def tip_point(s, k, n, v) -> str:
+    return "%s, execution %d of %d: %s ms" % (NAME[s], k + 1, n, fms(v))
+
+
+def qlink(q, text=None) -> str:
+    return '<a class="q" href="#q-%s" title="details of %s">%s</a>' % (e(q), e(q), e(text or q))
+
+
+def shape(s, xx, y, r=4.6, cls=None, extra=""):
+    c = cls or "m-" + ("ch" if s == "ch2" else s)
+    if s in ("ch", "ch2"):
+        return '<rect class="%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f"%s/>' % (
+            c, xx - r * .87, y - r * .87, r * 1.74, r * 1.74, extra)
+    if s == "opt":
+        return '<circle class="%s" cx="%.1f" cy="%.1f" r="%.1f"%s/>' % (c, xx, y, r, extra)
+    return '<path class="%s" d="M%.1f %.1f L%.1f %.1f L%.1f %.1f Z"%s/>' % (
+        c, xx, y - r * 1.13, xx + r * 1.09, y + r * .87, xx - r * 1.09, y + r * .87, extra)
+
+
+def tipped(P, key, text, inner) -> str:
+    """An SVG group with a tooltip (its first child is the title) that the check reads back (data-t)."""
+    P.tips.append({"k": key, "text": text})
+    return '<g class="ln" data-t="%s"><title>%s</title>%s</g>' % (e(key), e(text), inner)
+
+
+def lanes(P, pfx, q, lo, hi) -> str:
+    """D-433: the row chart of one query in the all-three latency table."""
+    Q = P.M["queries"][q]
+    out = []
+    for t in (10 ** k for k in range(int(math.ceil(math.log10(lo) - 1e-9)), int(math.floor(math.log10(hi) + 1e-9)) + 1)):
+        xx = P._xp(t, lo, hi)
+        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="0" y2="42"/>' % (xx, xx))
+    for s in LANES:
+        y = LANE_Y[s]
+        st = qstats((Q.get("ms") or {}).get(s))
+        if not st:
+            why = "failed" if s in (Q.get("out") or {}) and Q["out"][s] == "failed" else "not timed"
+            out.append('<text class="nt" x="%.1f" y="%d">%s: %s</text>' % (P._xp(lo, lo, hi) + 2, y + 3,
+                                                                          e(SHORT[s]), why))
+            continue
+        x10, x50, x90, x99 = (P._xp(st[k], lo, hi) for k in ("p10", "p50", "p90", "p99"))
+        inner = ('<line class="rb rb-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x10, max(x90, x10 + .5), y, y)
+                 + '<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x99, x99, y - 5, y + 5)
+                 + shape(s, x50, y, 4.4))
+        out.append(tipped(P, "%s|mk|%s|%s" % (pfx, q, s), tip_lane(s, st), inner))
+    return '<svg viewBox="0 0 330 42" width="330" height="42" role="img" aria-label="%s">%s</svg>' % (
+        e("%s: the timed executions of each system" % q), "".join(out))
+
+
+def lanes_legend() -> str:
+    """The legend of the row chart, drawn with the chart's own marks."""
+    s = ('<svg viewBox="0 0 250 18" width="250" height="18" aria-hidden="true"><line class="rb rb-opt" x1="20" '
+         'x2="150" y1="9" y2="9"/><line class="tk tk-opt" x1="200" x2="200" y1="4" y2="14"/>%s</svg>'
+         % shape("opt", 70, 9, 4.4))
+    return ('<p class="small lg">%s Each row has one lane per system on one shared log axis: the marker is the p50 of '
+            'its timed executions, the pale bar runs from p10 to p90 and the tick is the p99 (from the execution '
+            'list the merged report keeps). Point at a lane for its exact values; click a query for every '
+            'execution and the details.</p>' % s)
+
+
+# ------------------------------------------------------------------ the detail view
+
+def _axis_d(lo, hi):
+    def xp(v):
+        return X0_D + (math.log10(v) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * (X1_D - X0_D)
+    return xp
+
+
+def _range(vals):
+    vs = [v for v in vals if v and v > 0]
+    a, b = min(vs), max(vs)
+    if b / a < 3:                                 # a narrow spread keeps a readable span around it
+        m = math.sqrt(a * b)
+        a, b = m / 1.8, m * 1.8
+    return a / 1.15, b * 1.15
+
+
+def _ticks(lo, hi):
+    out = []
+    k = math.floor(math.log10(lo))
+    while 10 ** k <= hi:
+        for m in (1, 2, 5):
+            v = m * 10 ** k
+            if lo <= v <= hi:
+                out.append(v)
+        k += 1
+    return out
+
+
+def dist_svg(P, pfx, q) -> str:
+    Q = P.M["queries"][q]
+    ms = Q.get("ms") or {}
+    allv = [v for s in DIST for v in ms.get(s) or []]
+    if not allv:
+        return "<p>No timed execution of this query succeeded on any system.</p>"
+    lo, hi = _range(allv)
+    xp = _axis_d(lo, hi)
+    H, top = 44, 26
+    out = []
+    for v in _ticks(lo, hi):
+        lab = ("%g ms" % v) if v < 1000 else "%g s" % (v / 1000)
+        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="18" y2="%d"/><text x="%.1f" y="12" '
+                   'text-anchor="middle">%s</text>' % (xp(v), xp(v), top + H * len(DIST), xp(v), e(lab)))
+    for i, s in enumerate(DIST):
+        y = top + H * i + H / 2
+        out.append('<text class="ql" x="4" y="%.1f"><tspan class="m-%s">%s</tspan> %s</text>' % (
+            y + 4, "ch" if s == "ch2" else s, "\u25a0\u25cf\u25b2\u25a1"[i], e(SHORT[s])))
+        xs = ms.get(s) or []
+        st = qstats(xs)
+        if not st:
+            why = OUT_TEXT.get((Q.get("out") or {}).get(s, ""), "no timed execution")
+            out.append('<text class="nt" x="%d" y="%.1f">%s</text>' % (X0_D, y + 4, e(why)))
+            continue
+        c = "ch" if s == "ch2" else s
+        out.append('<rect class="bx bx-%s" x="%.1f" y="%.1f" width="%.1f" height="18"/>' % (
+            c, xp(st["p25"]), y - 9, max(xp(st["p75"]) - xp(st["p25"]), 1)))
+        out.append('<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>' % (
+            c, xp(st["p10"]), xp(st["p90"]), y, y))
+        out.append('<line class="md tk-%s" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>' % (
+            c, xp(st["p50"]), xp(st["p50"]), y - 12, y + 12))
+        for k, v in enumerate(xs):
+            jy = y + ((k * 7) % 11 - 5) * 1.5
+            out.append(tipped(P, "%s|dp|%s|%s|%d" % (pfx, q, s, k), tip_point(s, k, len(xs), v),
+                              shape(s, xp(v), jy, 3.0, "pt m-" + c)))
+    return ('<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">%s</svg>' % (
+        W_D, top + H * len(DIST) + 6, W_D, top + H * len(DIST) + 6,
+        e("%s: every timed execution of each system" % q), "".join(out)) +
+        '<p class="small">Every timed execution (TC-SER-01) as a mark, spread up and down so equal times stay '
+        'visible; the shaded box is p25-p75, the line p10-p90 and the tall stroke the median, on a log axis. '
+        'ClickHouse of job 2 is the control. Point at a mark for its time.</p>')
+
+
+def _stat_cell(P, key, st, f):
+    v = st.get(f)
+    if v is None:
+        return "&ndash;"
+    if f == "n":
+        return P.i(key, v)
+    if f == "cv":
+        return P.pct(key, v)
+    return P.ms(key, v)
+
+
+def detail(P, pfx, q, prev, nxt) -> str:
+    M = P.M
+    Q = M["queries"][q]
+    from .threesys_page import sysname, chip   # noqa: F401  (the page's names and chips)
+    k = "%s|d|%s" % (pfx, q)
+    out = ['<section class="qd" id="q-%s" role="dialog" aria-labelledby="qh-%s-%s"><div class="qdb">' % (
+        e(q), pfx, e(q)),
+        '<p class="qdn"><a href="#latency">&times; Close (back to the latency table)</a><span>%s%s</span></p>' % (
+            ('<a href="#q-%s">&lsaquo; %s</a> ' % (e(prev), e(prev))) if prev else "",
+            ('<a href="#q-%s">%s &rsaquo;</a>' % (e(nxt), e(nxt))) if nxt else ""),
+        '<h2 id="qh-%s-%s">%s %s</h2>' % (pfx, e(q), e(q), e(Q.get("title") or ""))]
+    notes = []
+    if Q.get("unscored"):
+        notes.append("an unscored catalog query: shown, never in a score")
+    for s in ("ch", "opt", "gen", "ch2"):
+        lo = (M["left"].get(s) or {}).get(q)
+        if lo:
+            notes.append("not scored on %s (job %d): %s%s" % (SHORT[s], JOB[s], OUT_TEXT[lo[0]],
+                                                              (" &ndash; " + e(str(lo[1]))) if lo[0] in (
+                                                                  "answers", "other") and lo[1] else ""))
+    if notes:
+        out.append('<p class="warnbox">%s.</p>' % "; ".join(notes))
+    out.append("<h3>Timed executions</h3>" + dist_svg(P, pfx, q))
+    rows = []
+    first = M.get("first") or {}
+    for s in ("ch", "opt", "gen", "ch2"):
+        st = qstats((Q.get("ms") or {}).get(s)) or {}
+        rr = (Q.get("rounds") or {}).get(s) or {}
+        fr = (first.get(s) or {}).get(q)
+        rows.append("<tr><td>%s</td><td>job %d</td>%s<td class=n>%s</td><td class=n>%s</td><td class=n>%s</td>"
+                    "</tr>" % (sysname(s), JOB[s], "".join("<td class=n>%s</td>" % _stat_cell(
+                        P, "%s|st|%s|%s" % (k, s, f), st, f) for f in STATS),
+                        P.i("%s|st|%s|errors" % (k, s), rr.get("errors") or 0) if rr else "&ndash;",
+                        P.ms("%s|st|%s|first" % (k, s), fr) if fr is not None else "&ndash;",
+                        P.pct("%s|st|%s|aa" % (k, s), M["aa"].get(s)) if M["aa"].get(s) is not None else "&ndash;"))
+    out.append('<div class="tw"><table><tr><th>system</th><th>from</th><th>n</th><th>min ms</th><th>p50 ms</th>'
+               '<th>p90 ms</th><th>p95 ms</th><th>p99 ms</th><th>max ms</th><th>mean ms</th><th>sd ms</th>'
+               '<th>CV</th><th>failed</th><th>first run ms (TC-SER-02)</th><th>A/A drift p90 (job)</th></tr>%s'
+               '</table></div><p class="small">Statistics of the execution list the merged report keeps '
+               '(TC-SER-01 round 1); the medians the pairs compare are the merged reports\' own. sd is the '
+               'population standard deviation, CV = sd / mean; the A/A drift p90 is the job\'s TC-AA-01 figure for '
+               'that system.</p>' % "".join(rows))
+    fails = []
+    for j in (1, 2):
+        for f in (M["serial_failures"][j].get(q) or []):
+            s = {("os", 1): "opt", ("os", 2): "gen", ("ch", 1): "ch", ("ch", 2): "ch2"}.get((f.get("system"), j))
+            fails.append("<tr><td>%s</td><td>%s</td><td class=n>%s / %s</td><td>%s</td><td>%s</td><td>%s</td>"
+                         "</tr>" % (sysname(s) if s else e(str(f.get("system"))), e(str(f.get("test"))),
+                                    e(str(f.get("failed"))), e(str(f.get("total"))),
+                                    e(", ".join("%s %s" % kv for kv in (f.get("kinds") or {}).items())),
+                                    e(", ".join(str(h) for h in f.get("http") or []) or "none recorded"),
+                                    e("; ".join(f.get("reasons") or []))))
+    if fails:
+        out.append("<h3>Failed executions</h3><table><tr><th>system</th><th>test</th><th>failed / total</th>"
+                   "<th>kinds</th><th>HTTP status</th><th>as the client recorded it</th></tr>%s</table>" % "".join(
+                       fails))
+    pr = []
+    for pk, (a, b) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch2")), ("gen_opt", ("gen", "opt"))):
+        c = Q["cmp"].get(pk)
+        if not c:
+            pr.append("<tr><td>%s / %s</td><td colspan=4 class=small>not paired: the query is not scored on both"
+                      "</td></tr>" % (sysname(a), sysname(b)))
+            continue
+        pr.append("<tr><td>%s / %s</td><td class=n>%s</td><td class=n>%s&ndash;%s</td><td class=n>&plusmn;%s</td>"
+                  "<td>%s</td></tr>" % (sysname(a), sysname(b), P.x("%s|cp|%s|ratio" % (k, pk), c["ratio"]),
+                                        P.x("%s|cp|%s|lo" % (k, pk), c["lo"]), P.x("%s|cp|%s|hi" % (k, pk), c["hi"]),
+                                        P.pct("%s|cp|%s|thr" % (k, pk), c["thr"]),
+                                        P.verdict("%s|cp|%s|v" % (k, pk), c["faster"])))
+    out.append("<h3>Pairs</h3><table><tr><th>pair</th><th>ratio of medians</th><th>95%% interval</th>"
+               "<th>noise limit</th><th>verdict</th></tr>%s</table>" % "".join(pr))
+    W = M.get("window") or {}
+    if any((W.get(s) or {}).get(q) for s in LANES):
+        steps = sorted({p[0] for s in LANES for p in (W.get(s) or {}).get(q) or []})
+        wr = "".join("<tr><td>%s</td>%s</tr>" % (e(str(t)), "".join(
+            "<td class=n>%s</td>" % (P.ms("%s|w|%s|%s" % (k, s, t), dict(map(tuple, (W.get(s) or {}).get(q) or []))
+                                          .get(t)) if t in dict(map(tuple, (W.get(s) or {}).get(q) or [])) else
+                                     "&ndash;") for s in LANES)) for t in steps)
+        out.append("<h3>Time-range scaling (TC-WIN-01)</h3><table><tr><th>step (0 = the plan's narrowest range)</th>"
+                   "%s</tr>%s</table>" % ("".join("<th>%s ms</th>" % sysname(s) for s in LANES), wr))
+    else:
+        out.append("<h3>Time-range scaling (TC-WIN-01)</h3><p class=small>The query is not in TC-WIN-01, or the "
+                   "test did not run at this tier.</p>")
+    con = [t for t in ("TC-CON-01", "TC-MIX-01") if t in (M.get("notrun") or {}).get(1, [])]
+    out.append("<h3>Concurrency and throughput</h3><p class=small>%s</p>" % (
+        "Not run at this tier (%s are not in either job's plan)." % e(", ".join(con)) if con else
+        "See each job's two-system report for the concurrency tests."))
+    out.append(answers(P, k, q))
+    out.append("</div></section>")
+    return "".join(out)
+
+
+def _lits(lit: dict) -> str:
+    return ", ".join("%s=%s" % (a, b) for a, b in sorted(lit.items()) if a not in ("clickhouse_database",
+                                                                                   "clickstack_database", "load"))
+
+
+def answers(P, k, q) -> str:
+    """The exact texts and every answer-check literal set of both jobs."""
+    from .threesys_page import sysname
+    M = P.M
+    out = ["<h3>Exact texts sent and the answers</h3>"]
+    seen_ch = None
+    for j, s in ((1, "opt"), (2, "gen")):
+        ev = (M["evidence"].get(j) or {}).get(q) or []
+        raw = (M["raw_pages"].get(j) or {}).get(q)
+        grp = M["groups"]["opt" if j == 1 else "gen"]
+        link = (' <a href="../%s/%s">raw response bodies of job %d</a> (beside report %s)' % (
+            e(grp), e(raw), j, e(grp))) if raw else ""
+        if not ev:
+            out.append("<p>Job %d (%s): no answer-check record of this query in the merged report.%s</p>" % (
+                j, sysname(s), link))
+            continue
+        t0 = ev[0]
+        out.append("<p><b>Job %d</b>: the texts of %s literal set %s (%s)%s.</p>" % (
+            j, e(str(t0["test"])), e(str(t0["set"])), e(_lits(t0["literals"])), link))
+        out.append("<p class=small>%s (PPL)</p><pre>%s</pre>" % (sysname(s), e(t0["texts"].get("os") or
+                                                                               "not recorded")))
+        if t0["texts"].get("ch") != seen_ch:
+            out.append("<p class=small>%s (SQL)%s</p><pre>%s</pre>" % (
+                sysname("ch" if j == 1 else "ch2"), " differs from job 1's" if seen_ch else "",
+                e(t0["texts"].get("ch") or "not recorded")))
+            seen_ch = t0["texts"].get("ch")
+        rows = []
+        for i, x in enumerate(ev):
+            kk = "%s|an|%d|%d" % (k, j, i)
+            cell = []
+            for side in ("os", "ch"):
+                sd = x["side"][side]
+                cell.append("<td>%s, HTTP %s</td><td class=n>%s</td><td class=n>%s</td>" % (
+                    e(str(sd.get("status"))), e(str(sd.get("http_status"))),
+                    P.i(kk + "|%s|rows" % side, sd["n_rows"]) if sd.get("n_rows") is not None else "&ndash;",
+                    P.i(kk + "|%s|bytes" % side, sd["n_bytes"]) if sd.get("n_bytes") is not None else "&ndash;"))
+            why = "; ".join(w for w in (x["reason"], x["g13"]) if w)
+            rows.append("<tr%s><td>%s</td><td class=n>%s</td><td class=small>%s</td><td><b>%s</b>%s</td>%s</tr>" % (
+                ' class="grp"' if x["outcome"] not in ("match", "approx") else "", e(str(x["test"])),
+                e(str(x["set"])), e(_lits(x["literals"])), e(str(x["outcome"])),
+                (" <span class=small>%s</span>" % e(why)) if why else "", "".join(cell)))
+            if x["rows"] and x["outcome"] not in ("match", "approx"):
+                dr = "".join("<tr><td>%s</td><td><code>%s</code></td><td><code>%s</code></td><td><code>%s</code></td>"
+                             "</tr>" % (e(str(r.get("at"))), e(str(r.get("cls"))), e(json.dumps(r.get("os"))[:240]),
+                                        e(json.dumps(r.get("ch"))[:240])) for r in x["rows"])
+                rows.append("<tr><td colspan=9><details class=ap><summary>The differing rows of set %s (%s of %s "
+                            "shown; columns %s)</summary><table><tr><th>row</th><th>per column: = same, ~ within "
+                            "tolerance, ! different, . no counterpart</th><th>%s</th><th>ClickHouse</th></tr>%s"
+                            "</table></details></td></tr>" % (
+                                e(str(x["set"])), P.i(kk + "|shown", len(x["rows"])),
+                                P.i(kk + "|differ", x["differing_rows"]) if x.get("differing_rows") is not None
+                                else "not recorded", e(", ".join(x["columns"])), e(SHORT[s]), dr))
+        out.append('<div class="tw"><table><tr><th>test</th><th>set</th><th>literals</th><th>outcome</th>'
+                   '<th>%s</th><th>rows</th><th>bytes</th><th>ClickHouse</th><th>rows</th><th>bytes</th></tr>%s'
+                   '</table></div>' % (e(SHORT[s]), "".join(rows)))
+    return "".join(out)
+
+
+# ------------------------------------------------------------------ the appendix
+
+def _dl(rows) -> str:
+    return "<table>%s</table>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(a), b) for a, b in rows)
+
+
+def _j(x) -> str:
+    return e(json.dumps(x, indent=1, sort_keys=True, default=str))
+
+
+def _blk(title, x) -> str:
+    return '<details class="ap"><summary>%s</summary><pre>%s</pre></details>' % (e(title), _j(x))
+
+
+def appendix(P, pfx) -> str:
+    """D-431: one column per system: versions, hardware and topology, configuration, schema, loader and client."""
+    from .threesys_page import sysname
+    M = P.M
+    A = M["appendix"]["jobs"]
+    J = {1: A.get(1) or A.get("1") or {}, 2: A.get(2) or A.get("2") or {}}
+    cols = []
+    for s, j in (("opt", 1), ("gen", 2), ("ch", 1)):
+        a = J[j]
+        v, idn, hw = a.get("versions") or {}, a.get("identity") or {}, a.get("hardware") or {}
+        ds = a.get("dataset") or {}
+        common = [("job, run", e("job %d, %s" % (j, a.get("run")))), ("obench code tree", "<code>%s</code>" % e(
+            str(a.get("code_hash")))), ("campaign spec", "<code>%s</code>" % e(str(a.get("spec_hash")))),
+            ("plan", e(json.dumps(a.get("plan")))),
+            ("dataset", e("manifest %s, %s %s, seed %s" % (ds.get("manifest_sha256"), ds.get("generator"),
+                                                           ds.get("generator_version"), ds.get("seed"))))]
+        if s in ("opt", "gen"):
+            dc = hw.get("os", {}).get("domain_config") or {}
+            dom = a.get("domain") or {}
+            rows = [("OpenSearch", e("%s (GET /), %s" % (v.get("os_version_number"), v.get("os_engine_version")))),
+                    ("engine mode", e(str(dc.get("engine_mode") or (hw.get("os") or {}).get("engine_mode")))),
+                    ("service software", e(str(v.get("os_service_software") or a.get("service_software")))),
+                    ("build", e("date %s, hash %s" % (v.get("os_build_date"), v.get("os_build_hash")))),
+                    ("Lucene", e(str(v.get("os_lucene_version")))),
+                    ("domain", e("%s, %s" % (idn.get("domain_name") or dom.get("domain_name"),
+                                             idn.get("arn") or dc.get("arn")))),
+                    ("endpoint", e(str(idn.get("endpoint") or (hw.get("os") or {}).get("endpoint")))),
+                    ("data nodes", e("%s x %s" % ((dc.get("data_nodes") or {}).get("count"),
+                                                  (dc.get("data_nodes") or {}).get("instance_type")))),
+                    ("cluster managers", e("%s x %s" % ((dc.get("masters") or {}).get("count"),
+                                                        (dc.get("masters") or {}).get("instance_type")))),
+                    ("storage per data node", e("%s %s GB, %s IOPS, %s MiB/s" % (
+                        (dc.get("ebs") or {}).get("type"), (dc.get("ebs") or {}).get("gb"),
+                        (dc.get("ebs") or {}).get("iops"), (dc.get("ebs") or {}).get("throughput")))),
+                    ("replicas", e(str((hw.get("os") or {}).get("replicas")))),
+                    ("region / AZ id", e("%s / %s" % (idn.get("region") or hw.get("region"),
+                                                      idn.get("az_id") or hw.get("az_id")))),
+                    ("loader", e(json.dumps((a.get("loader") or {}).get("os")))),
+                    ("logs layout", e(str((a.get("logs_layout") or {}).get("label"))))]
+            body = _dl(common + rows)
+            ix = a.get("indices") or {}
+            for i, x in sorted(ix.items()):
+                st = x.get("settings") or {}
+                body += _dl([("index %s" % i, e("%s primaries, %s replicas, codec %s, %s documents" % (
+                    x.get("primaries") or st.get("number_of_shards"), x.get("replicas") or st.get(
+                        "number_of_replicas"), st.get("codec") or "default", x.get("docs")))),
+                    ("sort", e(json.dumps(((a.get("os_setup") or {}).get("sort") or {}).get(i)))),
+                    ("Parquet / composite", e("set: %s" % json.dumps({kk: st.get(kk) for kk in (
+                        "pluggable", "composite") if st.get(kk)}) if any(st.get(kk) for kk in (
+                            "pluggable", "composite", "parquet")) else "not set on this index")),
+                    ("caches", e("requests %s, queries %s" % ((st.get("requests") or {}).get("cache"),
+                                                              (st.get("queries") or {}).get("cache"))))])
+                body += _blk("settings of %s, as the run read them (%s)" % (i, a.get("captured_at")), st)
+                body += _blk("mapping of %s, as the run read it" % i, x.get("mapping"))
+            body += _blk("domain configuration (describe-domain)", a.get("domain") or dc)
+            body += _blk("auto force merge and index sort, as the run read them", a.get("os_setup"))
+        else:
+            ch = hw.get("ch") or {}
+            hs = ch.get("hosts") or []
+            dv = ch.get("data") or {}
+            rows = [("ClickHouse", e("%s, git %s" % (", ".join(v.get("ch_versions") or []),
+                                                     ", ".join(v.get("ch_git_hashes") or [])))),
+                    ("nodes", e("%s x %s" % (len(hs) or v.get("ch_nodes"), ", ".join(sorted({
+                        str(h.get("instance_type")) for h in hs if isinstance(h, dict)}))))),
+                    ("storage per node", e("%s %s GB, %s IOPS, %s MiB/s" % (dv.get("type") or "volume type not recorded,",
+                                                                            dv.get("gb"), dv.get("iops"),
+                                                                            dv.get("throughput")))),
+                    ("cluster", e(json.dumps(a.get("ch_cluster")))),
+                    ("region / AZ id", e("%s / %s" % (hw.get("region"), hw.get("az_id")))),
+                    ("loader", e(json.dumps((a.get("loader") or {}).get("ch")))),
+                    ("query settings (query log)", e("; ".join("%s: %s" % (t, ", ".join(sorted(x or {})))
+                                                              for t, x in sorted((a.get("ch_query_settings")
+                                                                                  or {}).items()))))]
+            body = _dl(common + rows)
+            for t, x in sorted((a.get("ch_tables") or {}).items()):
+                body += _dl([("table %s" % t, e("%s; ORDER BY %s; PARTITION BY %s; sharding key %s" % (
+                    x.get("engine"), x.get("sorting_key") or "-", x.get("partition_key") or "-",
+                    x.get("sharding_key") or "-"))), ("codecs", e(", ".join(x.get("codecs") or []))),
+                    ("secondary indexes", e(", ".join(x.get("indices") or []) or "none"))])
+            body += _blk("SHOW CREATE TABLE sha256 per table and the changed server settings, per node",
+                         a.get("ch_nodes"))
+            body += _blk("caches and cache settings before the timed tests", a.get("caches"))
+        body += _blk("EC2 hosts of the stack: role, type and zone (instance ids are in the job's full report)",
+                     a.get("ec2_hosts"))
+        body += _dl([("query client", e("serial %s; connection pool %s per host" % (
+            json.dumps(a.get("serial_params")), (a.get("connections") or {}).get("pool_per_host"))))])
+        cols.append("<div><h3>%s</h3>%s</div>" % (sysname(s, True), body))
+    sf = M["appendix"]["schema_files"]
+    rows = []
+    for i, f in enumerate(sf):
+        st = {"match": "the code tree's file has the run's sha256",
+              "differs": "the code tree's file differs (sha256 %s); not shown" % f.get("tree_sha256"),
+              "missing": "not in the code tree; not shown"}[f["status"]]
+        rows.append("<tr><td><code>%s</code></td><td>%s</td><td><code>%s</code></td><td>%s</td></tr>" % (
+            e(f["path"]), e(", ".join("job %s" % j for j in f["jobs"])), e(f["sha256"]),
+            e(st) + ('<details class="ap"><summary>the file</summary><pre>%s</pre></details>' % e(f["text"])
+                     if f["status"] == "match" else "")))
+    ok = sum(1 for f in sf if f["status"] == "match")
+    return ('<p>Exact versions and configuration of each system as each job\'s merged report recorded them: what the '
+            'run read from the systems (versions, describe-domain, index settings and mappings, ClickHouse tables, '
+            'settings and query log) and what it ran with. Values under a name that may carry a secret are withheld. '
+            'The OpenSearch cluster settings are in <a href="#settings">their own section</a>.</p>'
+            '<div class="apg">%s</div><h3>Schema files</h3><p>Every schema file each job recorded with its sha256 '
+            '(systems.schemas.run_schema_files). A file is shown only when the code tree this report was built from '
+            'holds it with the same sha256: %s of %s files.</p><div class="tw"><table><tr><th>file</th><th>recorded '
+            'by</th><th>sha256 at the run</th><th>code tree</th></tr>%s</table></div>' % (
+                "".join(cols), P.i(pfx + "|ap|sf|match", ok), P.i(pfx + "|ap|sf|n", len(sf)), "".join(rows)))

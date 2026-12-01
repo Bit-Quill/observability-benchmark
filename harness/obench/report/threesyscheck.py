@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import os
 import re
 import zlib
 from decimal import Decimal, ROUND_HALF_UP
@@ -59,8 +60,10 @@ def _qk(q):
 class Truth:
     """Every figure, recomputed from the two documents."""
 
-    def __init__(self, d1, d2):
+    def __init__(self, d1, d2, dirs=None):
         self.d = {1: d1, 2: d2}
+        self.dirs = dirs or {}
+        self._ev = {}
         self.run = {1: d1["runs"][0], 2: d2["runs"][0]}
         self.rid = {j: self.run[j]["run_id"] for j in (1, 2)}
         self.where = {"ch": (1, "ch"), "opt": (1, "os"), "gen": (2, "os"), "ch2": (2, "ch")}
@@ -279,6 +282,12 @@ class Truth:
             pts = self.pt(j, "TC-WIN-01")["points"][q][k]["1"]
             x = [p[1] for p in pts if str(p[0]) == step][0]
             return x, t_ms(x)
+        if p0 == "d" and parts[2] in ("st", "cp", "w", "an"):
+            return self.detail(parts[1], parts[2:])
+        if p0 == "ap" and parts[1] == "sf":
+            files = self.schema_status()
+            n = sum(1 for x in files if x) if parts[2] == "match" else len(files)
+            return n, t_int(n)
         if p0 == "d":
             q, s, f = parts[1], parts[2], parts[3]
             j, k = self.where[s]
@@ -314,6 +323,148 @@ class Truth:
         if p0 == "aa":
             x = self.aa[parts[1]]
             return x, "%s%%" % _r(x * 100, 1)
+        raise KeyError(parts)
+
+    # ------------------------------------------------------------------ D-431 to D-433 (round 3)
+    def execs(self, s, q):
+        j, k = self.where[s]
+        v = ((self.pt(j, "TC-SER-01").get(q) or {}).get(k) or {}).get("rounds", {}).get("1", {}).get("ms")
+        return list(v) if v else []
+
+    @staticmethod
+    def pctl(xs, p):
+        """Linear-interpolation percentile, exact on the recorded decimals, returned as a float."""
+        a = sorted(Decimal(repr(float(x))) for x in xs)
+        pos = Decimal(len(a) - 1) * Decimal(p) / 100
+        i = int(pos)
+        return float(a[i] if i + 1 >= len(a) else a[i] + (a[i + 1] - a[i]) * (pos - i))
+
+    def stat(self, s, q, f):
+        import decimal
+        decimal.getcontext().prec = 40
+        xs = self.execs(s, q)
+        if not xs:
+            raise ValueError("no executions of %s on %s" % (q, s))
+        n = len(xs)
+        dx = [Decimal(repr(float(x))) for x in xs]
+        dmean = sum(dx) / n
+        dsd = (sum((x - dmean) ** 2 for x in dx) / n).sqrt()
+        mean, sd = float(dmean), float(dsd)
+        if f == "n":
+            return n, t_int(n)
+        if f in ("min", "max"):
+            v = min(xs) if f == "min" else max(xs)
+        elif f == "mean":
+            v = mean
+        elif f == "sd":
+            v = sd
+        elif f == "cv":
+            v = float(dsd / dmean)
+            return v, "%s%%" % _r(v * 100, 1)
+        else:
+            v = self.pctl(xs, int(f[1:]))
+        return v, t_ms(v)
+
+    def evidence(self, j):
+        if j not in self._ev:
+            out = {}
+            d = self.dirs.get(j)
+            idx = os.path.join(d, "evidence.json") if d else None
+            if idx and os.path.isfile(idx):
+                for f in _jl(idx).get("files") or []:
+                    p = os.path.join(d, f.get("file") or "")
+                    if f.get("file") and os.path.isfile(p):
+                        for x in _jl(p).get("sets") or []:
+                            out.setdefault(x.get("qid"), []).append(x)
+            for q in out:
+                out[q].sort(key=lambda y: (str(y.get("test")), int(y.get("literal_set") or 0)))
+            self._ev[j] = out
+        return self._ev[j]
+
+    def detail(self, q, rest):
+        kind = rest[0]
+        if kind == "st":
+            s, f = rest[1], rest[2]
+            j, k = self.where[s]
+            if f == "errors":
+                v = self.pt(j, "TC-SER-01")[q][k]["rounds"]["1"].get("errors") or 0
+                return v, t_int(v)
+            if f == "first":
+                v = self.pt(j, "TC-SER-02")[q][k]["rounds"]["1"]
+                return v, t_ms(v)
+            if f == "aa":
+                v = self.aa[s]
+                return v, "%s%%" % _r(v * 100, 1)
+            return self.stat(s, q, f)
+        if kind == "cp":
+            pk, what = rest[1], rest[2]
+            c = self.cmp[pk][q]
+            if what == "v":
+                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+            if what == "thr":
+                if pk == "gen_opt":
+                    v = self.thr[pk]
+                else:
+                    j = 1 if pk == "opt_ch" else 2
+                    v = self.d[j]["summary"]["runs"][self.rid[j]]["queries"][q]["threshold"]
+                return v, "%s%%" % _r(v * 100, 1)
+            v = {"ratio": c[0], "lo": c[1], "hi": c[2]}[what]
+            return v, t_x(v)
+        if kind == "w":
+            s, step = rest[1], rest[2]
+            j, k = self.where[s]
+            pts = self.pt(j, "TC-WIN-01")["points"][q][k]["1"]
+            v = [p[1] for p in pts if str(p[0]) == step][0]
+            return v, t_ms(v)
+        if kind == "an":
+            j, i = int(rest[1]), int(rest[2])
+            x = self.evidence(j)[q][i]
+            if rest[3] == "shown":
+                n = len([r for r in (x.get("record") or {}).get("rows_shown") or []
+                         if set(str(r.get("cls") or "")) - {"=", "*"}][:10])
+                return n, t_int(n)
+            if rest[3] == "differ":
+                v = (x.get("record") or {}).get("differing_rows")
+                return v, t_int(v)
+            v = (x.get(rest[3]) or {})["n_rows" if rest[4] == "rows" else "n_bytes"]
+            return v, t_int(v)
+        raise KeyError(rest)
+
+    def schema_status(self):
+        """For every (path, sha256) a job recorded: whether the code tree holds that file with that sha256."""
+        import hashlib
+        root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                            "schemas"))
+        seen, out = set(), []
+        for j in (1, 2):
+            files = (((self.d[j].get("systems") or {}).get("schemas") or {}).get("run_schema_files") or {}).get(
+                "files") or {}
+            for p, h in files.items():
+                if (p, h) in seen:
+                    continue
+                seen.add((p, h))
+                f = os.path.abspath(os.path.join(root, p))
+                ok = f.startswith(root + os.sep) and os.path.isfile(f)
+                if ok:
+                    with open(f, "rb") as fh:
+                        ok = hashlib.sha256(fh.read()).hexdigest() == h
+                out.append(ok)
+        return out
+
+    def tip(self, parts):
+        """The text of a tooltip (data-t key), recomputed."""
+        kind, q, s = parts[0], parts[1], parts[2]
+        name = {"ch": "ClickHouse", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "ClickHouse (job 2)"}[s]
+        xs = self.execs(s, q)
+        if not xs:
+            raise ValueError("no executions of %s on %s" % (q, s))
+        if kind == "mk":
+            p = {k: self.pctl(xs, k) for k in (10, 50, 90, 99)}
+            return "%s: p10 %s ms, p50 %s ms, p90 %s ms, p99 %s ms, n %d" % (
+                name, t_ms(p[10]), t_ms(p[50]), t_ms(p[90]), t_ms(p[99]), len(xs))
+        if kind == "dp":
+            k = int(parts[3])
+            return "%s, execution %d of %d: %s ms" % (name, k + 1, len(xs), t_ms(xs[k]))
         raise KeyError(parts)
 
     def load_error_keys(self, pfx):
@@ -352,9 +503,13 @@ def _close(a, b):
     return abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(b)))
 
 
+TIP = re.compile(r'data-t="([^"]*)"><title>([^<]*)</title>')
+
+
 def check(pages: dict, f1: str, f2: str) -> dict:
-    """Compare every number span of the pages ({name: html}) with the figures recomputed from the two files."""
-    T = Truth(_jl(f1), _jl(f2))
+    """Compare every number span and every tooltip of the pages ({name: html}) with the figures recomputed from the
+    two files and the files beside them (the answer evidence)."""
+    T = Truth(_jl(f1), _jl(f2), {1: os.path.dirname(os.path.abspath(f1)), 2: os.path.dirname(os.path.abspath(f2))})
     n, diffs, unknown = 0, [], []
     for name, page in pages.items():
         for k, v, text in SPAN.findall(page):
@@ -376,6 +531,17 @@ def check(pages: dict, f1: str, f2: str) -> dict:
                     diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": lab})
             elif shown != wtext:
                 diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": wtext})
+    for name, page in pages.items():                   # D-433: every tooltip
+        for k, text in TIP.findall(page):
+            parts = html.unescape(k).split("|")
+            try:
+                want = T.tip(parts[1:])
+            except (KeyError, IndexError, TypeError, ValueError) as ex:
+                unknown.append((name, k, repr(ex)))
+                continue
+            n += 1
+            if html.unescape(text) != want:
+                diffs.append({"page": name, "key": k, "page_text": html.unescape(text), "recomputed_text": want})
     diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
     # every load error of every attempt of both jobs must be on both pages (D-176, D-427)
     for name, page in pages.items():
