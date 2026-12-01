@@ -107,6 +107,10 @@ def three_sys(built, tmp_path_factory):  # noqa: F811
         p.mkdir()
         (p / "campaign-report.json").write_text(json.dumps(doc))
         if g == "XS-GEN":                 # D-432: answer evidence and a raw response page beside the report
+            doc["runs"][0]["serial_failures"] = {"Q4": [{                    # D-436: as a merged report records it
+                "system": "os", "test": "TC-SER-01", "round": 1, "failed": 2, "total": 14, "kinds": {"timeout": 2},
+                "http": [], "reasons": ["no answer within 60 s (client read timeout)"]}]}
+            (p / "campaign-report.json").write_text(json.dumps(doc))
             (p / "evidence.json").write_text(json.dumps({"files": [{"file": "evidence-r1.json"}]}))
             (p / "evidence-r1.json").write_text(json.dumps({"sets": EVIDENCE_SETS}))
             (p / "raw-Q2.html").write_text("<html><body>raw Q2</body></html>")
@@ -529,3 +533,41 @@ def test_the_publisher_relinks_job_raw_pages_of_three_system_reports_only():
     assert P.sibling_relink(txt, "p1-os39-gen1-XS-3SYS") == (
         '<a href="merged-p1-os39-gen1-XS--raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>')
     assert P.sibling_relink(txt, "p1-os39-gen1-XS") == txt
+
+
+# ------------------------------------------------------------------ round 4: D-435, D-436
+
+def test_the_row_chart_has_room_a_key_and_the_scale_on_every_level_row(three_sys):
+    page = _pages(three_sys)["concise"]
+    lat = page[page.index('<h2 id="latency">'):page.index('<h2 id="sets">')]
+    assert '<table class="lat">' in lat and '<col style="width:396px">' in lat
+    assert lat.count('<svg viewBox="0 0 392 44" width="392" height="44"') == len(_M(three_sys)["order"])
+    assert lat.count('class="trk"') >= 3 * len(_M(three_sys)["order"])
+    key = lat[:lat.index("</div>")]
+    for part in (">p10<", ">p50<", ">p90<", ">p99<", "failed or timed out"):
+        assert part in key
+    grp = re.findall(r'<tr class="grp"><td>[^<]*</td><td class="lanes"><svg[^>]*>(.*?)</svg>', lat)
+    assert grp and all("ms</text>" in g for g in grp)                   # the axis again on each level row
+
+
+def test_failed_executions_are_drawn_at_the_timeout(three_sys):
+    pages = _pages(three_sys)
+    want = "OS-GEN: 2 of 14 timed executions failed (timeout 2); no answer within 60 s (client read timeout)"
+    for pfx, page in (("c", pages["concise"]), ("f", pages["full"])):
+        tips = dict(threesyscheck.TIP.findall(page))
+        assert tips["%s|fl|Q4|gen" % pfx] == want and tips["%s|fz|Q4|gen" % pfx] == want
+        assert "2 timeouts (60 s)" in page and 'class="cz cz-gen"' in page
+    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
+    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
+    cut = re.sub(r'<g class="ln" data-t="c\|fl\|Q4\|gen">.*?</g>', "", pages["concise"], flags=re.S)
+    assert cut != pages["concise"]
+    assert [d["key"] for d in threesyscheck.check(dict(pages, concise=cut), f1, f2)["diffs"]] == ["c|fl|Q4|gen"]
+
+
+def test_the_detail_view_has_an_ecdf_panel(three_sys):
+    page = _pages(three_sys)["concise"]
+    sec = page[page.index('id="q-Q4"'):page.index('id="q-Q5"')]
+    assert "cumulative distribution" in sec
+    for s in ("ch", "opt", "gen"):
+        assert 'class="ec tk-%s"' % s in sec
+    assert 'class="ec tk-ch ec-ch2"' in sec and "OS-GEN has failed executions" in sec

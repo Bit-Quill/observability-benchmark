@@ -60,7 +60,7 @@ svg .m-ch{fill:var(--chc)}svg .m-opt{fill:var(--opt)}svg .m-gen{fill:var(--gen)}
 svg .b-ch{fill:var(--chc)}svg .b-opt{fill:var(--opt)}svg .b-gen{fill:var(--gen)}svg .b-nd{fill:var(--nd)}
 svg .ln-ch{stroke:var(--chc);fill:none;stroke-width:1.8}svg .ln-opt{stroke:var(--opt);fill:none;stroke-width:1.8}
 svg .ln-gen{stroke:var(--gen);fill:none;stroke-width:1.8;stroke-dasharray:5 3}svg .ax{stroke:var(--border)}
-.wrap{max-width:1180px;margin:0 auto;padding:0 24px 60px}.wrap h2{margin-top:28px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px 60px}.wrap h2{margin-top:28px}
 .small{font-size:12px;color:var(--muted)}.warnbox{border-left:3px solid var(--bad);padding-left:10px}
 .sm-grid{display:flex;flex-wrap:wrap;gap:10px}.sm-grid figure{margin:0;flex:0 0 250px}
 .sm-grid figcaption{font-size:12px}
@@ -316,14 +316,21 @@ class Page:
                         if st:
                             ext += [st["p10"], st["p99"]]
                 lo, hi = self._axis(ext or [Q[q]["med"][s] for q in rows_q for s in SYS])
-                head = ("<tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH</th><th>OS-GEN / CH<br><span class=small>"
-                        "(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th><th>CH job 2 / job 1<br><span class=small>"
-                        "(control)</span></th></tr>" % (
-                            self._axis_svg(lo, hi), "".join("<th>%s ms</th>" % sysname(s) for s in SYS)))
+                if any((D.hot_failures(M, q, s) or {}).get("kinds", {}).get("timeout") for q in rows_q for s in SYS):
+                    lo, hi = self._axis([lo * 1.06, hi / 1.06, D.timeout_ms(M)])     # D-436: the timeout on the axis
+                ax = D.lane_axis(lo, hi)
+                cols = ('<colgroup><col style="width:220px"><col style="width:396px">%s<col style="width:92px">'
+                        '<col style="width:92px"><col style="width:96px"><col style="width:66px"></colgroup>' % (
+                            '<col style="width:74px">' * 3))
+                head = ("<thead><tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH</th><th>OS-GEN / CH<br><span "
+                        "class=small>(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th><th>CH job 2 / job 1<br><span "
+                        "class=small>(control)</span></th></tr></thead>" % (
+                            ax, "".join("<th>%s ms</th>" % sysname(s) for s in SYS)))
                 body = []
                 for kind, q, lab in self._groups(rows_q):
-                    if kind == "grp":
-                        body.append('<tr class="grp"><td colspan="9">%s</td></tr>' % e(lab))
+                    if kind == "grp":                 # D-435: the scale again on every level row
+                        body.append('<tr class="grp"><td>%s</td><td class="lanes">%s</td><td colspan="7"></td></tr>'
+                                    % (e(lab), ax))
                         continue
                     x = Q[q]
                     note = ""
@@ -340,7 +347,7 @@ class Page:
                         "%s|q|%s|med|%s" % (pfx, q, s), x["med"][s]), "</b>" if s == best else "") for s in SYS]
                     for k in ("opt_ch", "gen_ch", "gen_opt"):
                         c = x["cmp"].get(k)
-                        cells.append('<td class="n">%s %s</td>' % (
+                        cells.append('<td class="n">%s<br>%s</td>' % (
                             self.x("%s|q|%s|%s|ratio" % (pfx, q, k), c["ratio"]),
                             self.verdict("%s|q|%s|%s|v" % (pfx, q, k), c["faster"])) if c else
                             '<td class="small">not paired</td>')
@@ -351,8 +358,8 @@ class Page:
                 return ('%s<p class="small">One row per query, grouped by query level; lanes from top: %s. The '
                         'lowest median of the scored systems is in bold. A ratio is the first system\'s median over '
                         'the second\'s; its mark is the verdict (the faster system, or no measurable difference).'
-                        '</p><div class="tw"><table>%s%s</table></div>' % (
-                            D.lanes_legend(), ", ".join(sysname(s) for s in SYS), head, "".join(body)))
+                        '</p><div class="tw"><table class="lat">%s%s<tbody>%s</tbody></table></div>' % (
+                            D.lanes_legend(), ", ".join(sysname(s) for s in SYS), cols, head, "".join(body)))
             a, b = PAIR_OF[v]
             bb = "ch2" if v == "gen_ch" else b
             P = M["pairs"][v]

@@ -31,11 +31,18 @@ DIST = ("ch", "opt", "gen", "ch2")
 W_D, X0_D, X1_D = 680, 120, 664              # the detail chart's width and its first and last positions
 
 CSS = """
-td.lanes{padding:2px 4px;width:330px;min-width:330px}td.lanes svg{display:block;max-width:none}
-td.qn{min-width:200px}
+td.lanes{padding:1px 2px;width:392px;min-width:392px}td.lanes svg{display:block;max-width:none}
+td.qn{width:220px;max-width:220px}table.lat{table-layout:fixed;min-width:1150px;width:100%}
+table.lat td,table.lat th{padding:4px 5px}table.lat td.n{white-space:normal}
+tr.grp td.lanes{padding-top:2px;padding-bottom:0}
 svg .rb-ch{stroke:var(--chc)}svg .rb-opt{stroke:var(--opt)}svg .rb-gen{stroke:var(--gen)}
-svg .rb{stroke-width:5;stroke-linecap:round;opacity:.38}svg .tk{stroke-width:1.6}
+svg .rb{stroke-width:6;stroke-linecap:butt;opacity:.42}svg .tk{stroke-width:1.5}
 svg .tk-ch{stroke:var(--chc)}svg .tk-opt{stroke:var(--opt)}svg .tk-gen{stroke:var(--gen)}
+svg .trk{fill:var(--grid);opacity:.45}svg .axl{font-size:10px;fill:var(--muted)}
+svg .cz{fill:var(--bg);stroke-width:1.6}svg .cz-ch{stroke:var(--chc)}svg .cz-opt{stroke:var(--opt)}
+svg .cz-gen{stroke:var(--gen)}svg .ca{fill:none;stroke-width:1.4}svg .ca-ch{stroke:var(--chc)}
+svg .ca-opt{stroke:var(--opt)}svg .ca-gen{stroke:var(--gen)}
+svg .ec{fill:none;stroke-width:1.8}svg .ec-ch2{stroke-dasharray:2 3}
 svg g.ln:hover .rb{opacity:.7}svg .nt{font-size:9.5px;fill:var(--muted)}
 .tw{overflow-x:auto}a.q{font-weight:700;color:inherit;text-decoration:underline dotted}
 .lg svg{vertical-align:middle}
@@ -108,39 +115,140 @@ def tipped(P, key, text, inner) -> str:
     return '<g class="ln" data-t="%s"><title>%s</title>%s</g>' % (e(key), e(text), inner)
 
 
-def lanes(P, pfx, q, lo, hi) -> str:
-    """D-433: the row chart of one query in the all-three latency table."""
-    Q = P.M["queries"][q]
+W_L, LX0, LX1 = 392, 14, 376                  # D-435: the row chart's width and its first and last positions
+LANE_C = {"ch": 8, "opt": 22, "gen": 36}       # lane centres: 10 px lanes, 4 px apart
+H_L = 44
+LABEL_W = 6.0                                  # upper bound of one 10 px axis label character's width
+DOCSYS = {"ch": "ch", "opt": "os", "gen": "os", "ch2": "ch"}
+
+
+def lxp(v, lo, hi):
+    return LX0 + (math.log10(v) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * (LX1 - LX0)
+
+
+def decades(lo, hi):
+    return [10.0 ** k for k in range(int(math.ceil(math.log10(lo) - 1e-9)), int(math.floor(math.log10(hi) + 1e-9)) + 1)]
+
+
+def tlabel(v) -> str:
+    return ("%g ms" % v) if v < 1000 else "%g s" % (v / 1000)
+
+
+def lane_axis(lo, hi) -> str:
+    """The row chart's axis (decade labels, kept whole inside the chart): in the header and on every level row."""
     out = []
-    for t in (10 ** k for k in range(int(math.ceil(math.log10(lo) - 1e-9)), int(math.floor(math.log10(hi) + 1e-9)) + 1)):
-        xx = P._xp(t, lo, hi)
-        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="0" y2="42"/>' % (xx, xx))
+    for v in decades(lo, hi):
+        xx = lxp(v, lo, hi)
+        lab = tlabel(v)
+        half = len(lab) * LABEL_W / 2
+        cx = min(max(xx, half + 1), W_L - half - 1)
+        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="13" y2="20"/><text class="axl" x="%.1f" y="10" '
+                   'text-anchor="middle">%s</text>' % (xx, xx, cx, e(lab)))
+    return '<svg viewBox="0 0 %d 20" width="%d" height="20" aria-hidden="true">%s</svg>' % (W_L, W_L, "".join(out))
+
+
+def hot_failures(M, q, s) -> dict | None:
+    """D-436: the failed scored executions (TC-SER-01) of query q on system s, from its job's serial failures:
+    {failed, total, kinds, reasons, http}; None when none failed."""
+    recs = [f for f in ((M.get("serial_failures") or {}).get(JOB[s]) or {}).get(q) or []
+            if f.get("system") == DOCSYS[s] and f.get("test") == "TC-SER-01"]
+    if not recs:
+        return None
+    kinds = {}
+    for f in recs:
+        for k, v in (f.get("kinds") or {}).items():
+            kinds[k] = kinds.get(k, 0) + int(v or 0)
+    return {"failed": sum(int(f.get("failed") or 0) for f in recs), "total": sum(int(f.get("total") or 0) for f in recs),
+            "kinds": kinds, "reasons": [r for f in recs for r in f.get("reasons") or []],
+            "http": [h for f in recs for h in f.get("http") or []]}
+
+
+def tip_fail(s, f) -> str:
+    return "%s: %d of %d timed executions failed (%s)%s" % (
+        NAME[s], f["failed"], f["total"], ", ".join("%s %d" % kv for kv in sorted(f["kinds"].items())),
+        ("; " + "; ".join(f["reasons"])) if f["reasons"] else "")
+
+
+def fail_label(f, timeout_s) -> str:
+    t = f["kinds"].get("timeout", 0)
+    parts = []
+    if t:
+        parts.append("%d timeout%s (%g s)" % (t, "" if t == 1 else "s", timeout_s))
+    other = f["failed"] - t
+    if other > 0:
+        parts.append("%d failed: %s" % (other, ", ".join(k.replace("_", " ") for k in sorted(f["kinds"])
+                                                         if k != "timeout")))
+    return ", ".join(parts)
+
+
+def censored(s, xx, y, r=4.4) -> str:
+    """A failed or timed-out execution: the system's marker hollow, with an arrow to the right (the time is at least
+    this)."""
+    c = "ch" if s == "ch2" else s
+    return (shape(s, xx, y, r, "cz cz-%s" % c) + '<path class="ca ca-%s" d="M%.1f %.1f H%.1f M%.1f %.1f L%.1f %.1f '
+            'L%.1f %.1f"/>' % (c, xx + r + 1, y, xx + r + 9, xx + r + 6, y - 3, xx + r + 9, y, xx + r + 6, y + 3))
+
+
+def timeout_ms(M) -> float:
+    return float(((M.get("serial_params") or {}).get("timeout_s")) or 60) * 1000
+
+
+def lanes(P, pfx, q, lo, hi) -> str:
+    """D-433, D-435, D-436: the row chart of one query in the all-three latency table: three 10 px lanes, a track
+    each, the p10-p90 range as a bar, the p99 as a tick and the p50 as the marker; a failed or timed-out execution as
+    a hollow marker with an arrow at the client timeout. A tooltip on every lane."""
+    M = P.M
+    Q = M["queries"][q]
+    to = timeout_ms(M)
+    out = ['<rect class="trk" x="0" y="%d" width="%d" height="10"/>' % (LANE_C[s] - 5, W_L) for s in LANES]
+    for t in decades(lo, hi):
+        xx = lxp(t, lo, hi)
+        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="0" y2="%d"/>' % (xx, xx, H_L))
     for s in LANES:
-        y = LANE_Y[s]
+        y = LANE_C[s]
         st = qstats((Q.get("ms") or {}).get(s))
-        if not st:
-            why = "failed" if s in (Q.get("out") or {}) and Q["out"][s] == "failed" else "not timed"
-            out.append('<text class="nt" x="%.1f" y="%d">%s: %s</text>' % (P._xp(lo, lo, hi) + 2, y + 3,
-                                                                          e(SHORT[s]), why))
-            continue
-        x10, x50, x90, x99 = (P._xp(st[k], lo, hi) for k in ("p10", "p50", "p90", "p99"))
-        inner = ('<line class="rb rb-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x10, max(x90, x10 + .5), y, y)
-                 + '<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x99, x99, y - 5, y + 5)
-                 + shape(s, x50, y, 4.4))
-        out.append(tipped(P, "%s|mk|%s|%s" % (pfx, q, s), tip_lane(s, st), inner))
-    return '<svg viewBox="0 0 330 42" width="330" height="42" role="img" aria-label="%s">%s</svg>' % (
-        e("%s: the timed executions of each system" % q), "".join(out))
+        fl = hot_failures(M, q, s)
+        if st:
+            x10, x50, x90, x99 = (lxp(st[k], lo, hi) for k in ("p10", "p50", "p90", "p99"))
+            inner = ('<line class="rb rb-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x10, max(x90, x10 + 1), y, y)
+                     + '<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x99, x99, y - 4, y + 4)
+                     + shape(s, x50, y, 4.4))
+            out.append(tipped(P, "%s|mk|%s|%s" % (pfx, q, s), tip_lane(s, st), inner))
+        if fl:
+            lab = fail_label(fl, to / 1000)
+            if fl["kinds"].get("timeout") and lo <= to <= hi:
+                xx = lxp(to, lo, hi)
+                inner = censored(s, xx, y) + '<text class="nt" x="%.1f" y="%d" text-anchor="end">%s</text>' % (
+                    xx - 7, y + 3, e(lab))
+            else:
+                inner = '<text class="nt" x="%d" y="%d" text-anchor="end">%s</text>' % (W_L - 2, y + 3, e(lab))
+            out.append(tipped(P, "%s|fl|%s|%s" % (pfx, q, s), tip_fail(s, fl), inner))
+        elif not st:
+            out.append('<text class="nt" x="%d" y="%d">%s: not timed</text>' % (LX0 + 2, y + 3, e(SHORT[s])))
+    return '<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">%s</svg>' % (
+        W_L, H_L, W_L, H_L, e("%s: the timed executions of each system" % q), "".join(out))
 
 
 def lanes_legend() -> str:
-    """The legend of the row chart, drawn with the chart's own marks."""
-    s = ('<svg viewBox="0 0 250 18" width="250" height="18" aria-hidden="true"><line class="rb rb-opt" x1="20" '
-         'x2="150" y1="9" y2="9"/><line class="tk tk-opt" x1="200" x2="200" y1="4" y2="14"/>%s</svg>'
-         % shape("opt", 70, 9, 4.4))
-    return ('<p class="small lg">%s Each row has one lane per system on one shared log axis: the marker is the p50 of '
-            'its timed executions, the pale bar runs from p10 to p90 and the tick is the p99 (from the execution '
-            'list the merged report keeps). Point at a lane for its exact values; click a query for every '
-            'execution and the details.</p>' % s)
+    """D-435: a key drawn with the chart's own marks, each part named."""
+    y = 26
+    s = ('<svg viewBox="0 0 470 36" width="470" height="36" aria-hidden="true">'
+         '<rect class="trk" x="0" y="%d" width="300" height="10"/>'
+         '<line class="rb rb-opt" x1="40" x2="190" y1="%d" y2="%d"/>'
+         '<line class="tk tk-opt" x1="250" x2="250" y1="%d" y2="%d"/>%s'
+         '<text class="axl" x="40" y="10" text-anchor="middle">p10</text>'
+         '<text class="axl" x="110" y="10" text-anchor="middle">p50</text>'
+         '<text class="axl" x="190" y="10" text-anchor="middle">p90</text>'
+         '<text class="axl" x="250" y="10" text-anchor="middle">p99</text>'
+         '<line class="grid" x1="40" x2="40" y1="13" y2="%d"/><line class="grid" x1="190" x2="190" y1="13" y2="%d"/>'
+         '%s<text class="axl" x="345" y="%d">failed or timed out</text></svg>' % (
+             y - 5, y, y, y - 4, y + 4, shape("opt", 110, y, 4.4), y - 3, y - 3, censored("gen", 320, y), y + 4))
+    return ('<div class="small lg">%s<p>The key: one lane per system (CH, OS-OPT, OS-GEN, top to bottom) on one shared '
+            'log axis, with gridlines at 1 ms, 10 ms, 100 ms, 1 s and 10 s. The marker is the median (p50) of the '
+            'timed executions, the pale bar runs from p10 to p90 and the tick is the p99 (from the execution list the '
+            'merged report keeps); a hollow marker with an arrow is an execution that failed or timed out, drawn at '
+            'the client timeout. Point at a lane for its exact values; click a query for every execution and the '
+            'details.</p></div>' % s)
 
 
 # ------------------------------------------------------------------ the detail view
@@ -173,9 +281,14 @@ def _ticks(lo, hi):
 
 
 def dist_svg(P, pfx, q) -> str:
-    Q = P.M["queries"][q]
+    M = P.M
+    Q = M["queries"][q]
     ms = Q.get("ms") or {}
+    to = timeout_ms(M)
+    fails = {s: hot_failures(M, q, s) for s in DIST}
     allv = [v for s in DIST for v in ms.get(s) or []]
+    if any(f and f["kinds"].get("timeout") for f in fails.values()):
+        allv.append(to)
     if not allv:
         return "<p>No timed execution of this query succeeded on any system.</p>"
     lo, hi = _range(allv)
@@ -192,9 +305,20 @@ def dist_svg(P, pfx, q) -> str:
             y + 4, "ch" if s == "ch2" else s, "\u25a0\u25cf\u25b2\u25a1"[i], e(SHORT[s])))
         xs = ms.get(s) or []
         st = qstats(xs)
+        fl = fails[s]
+        if fl:                                    # D-436: the failed executions, drawn and labelled
+            lab = fail_label(fl, to / 1000)
+            if fl["kinds"].get("timeout"):
+                xx = xp(to)
+                inner = censored(s, xx, y, 4.0) + '<text class="nt" x="%.1f" y="%.1f" text-anchor="end">%s</text>' % (
+                    xx - 8, y - 9, e(lab))
+            else:
+                inner = '<text class="nt" x="%d" y="%.1f" text-anchor="end">%s</text>' % (X1_D, y + 4, e(lab))
+            out.append(tipped(P, "%s|fz|%s|%s" % (pfx, q, s), tip_fail(s, fl), inner))
         if not st:
-            why = OUT_TEXT.get((Q.get("out") or {}).get(s, ""), "no timed execution")
-            out.append('<text class="nt" x="%d" y="%.1f">%s</text>' % (X0_D, y + 4, e(why)))
+            if not fl:
+                why = OUT_TEXT.get((Q.get("out") or {}).get(s, ""), "no timed execution")
+                out.append('<text class="nt" x="%d" y="%.1f">%s</text>' % (X0_D, y + 4, e(why)))
             continue
         c = "ch" if s == "ch2" else s
         out.append('<rect class="bx bx-%s" x="%.1f" y="%.1f" width="%.1f" height="18"/>' % (
@@ -211,8 +335,52 @@ def dist_svg(P, pfx, q) -> str:
         W_D, top + H * len(DIST) + 6, W_D, top + H * len(DIST) + 6,
         e("%s: every timed execution of each system" % q), "".join(out)) +
         '<p class="small">Every timed execution (TC-SER-01) as a mark, spread up and down so equal times stay '
-        'visible; the shaded box is p25-p75, the line p10-p90 and the tall stroke the median, on a log axis. '
-        'ClickHouse of job 2 is the control. Point at a mark for its time.</p>')
+        'visible; the shaded box is p25-p75, the line p10-p90 and the tall stroke the median, on a log axis. A '
+        'hollow marker with an arrow stands for the executions that failed or timed out, at the client timeout '
+        '(%g s): their time is at least that. ClickHouse of job 2 is the control. Point at a mark for its time.</p>'
+        % (to / 1000) + ecdf_svg(M, q, ms, fails, xp, lo, hi))
+
+
+def ecdf_svg(M, q, ms, fails, xp, lo, hi) -> str:
+    """D-436: the empirical cumulative distribution of each system's timed executions on the strip's axis: the share
+    of executions at or below each time, failed executions counted in the total (so a system with failures stays
+    below 100%)."""
+    top, Hh = 14, 130
+    y0 = top + Hh
+
+    def yp(f):
+        return y0 - f * Hh
+    out = []
+    for f in (0, .25, .5, .75, 1):
+        out.append('<line class="grid" x1="%d" x2="%d" y1="%.1f" y2="%.1f"/><text class="axl" x="%d" y="%.1f" '
+                   'text-anchor="end">%d%%</text>' % (X0_D, X1_D, yp(f), yp(f), X0_D - 6, yp(f) + 3, f * 100))
+    for v in _ticks(lo, hi):
+        lab = ("%g ms" % v) if v < 1000 else "%g s" % (v / 1000)
+        out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/><text class="axl" x="%.1f" y="%d" '
+                   'text-anchor="middle">%s</text>' % (xp(v), xp(v), top, y0, xp(v), y0 + 14, e(lab)))
+    notes = []
+    for s in DIST:
+        xs = sorted(ms.get(s) or [])
+        fl = fails.get(s)
+        n = len(xs) + (fl["failed"] if fl else 0)
+        if not xs:
+            continue
+        c = "ch" if s == "ch2" else s
+        d = ["M%.1f %.1f" % (xp(xs[0]), yp(0))]
+        for i, v in enumerate(xs):
+            d.append("H%.1f V%.1f" % (xp(v), yp((i + 1) / n)))
+        d.append("H%d" % X1_D)
+        out.append('<path class="ec tk-%s%s" d="%s"/>' % (c, " ec-ch2" if s == "ch2" else "", " ".join(d)))
+        k = (n + 1) // 2 - 1                      # the median crossing, when it is reached
+        if k < len(xs):
+            out.append(shape(s, xp(xs[k]), yp((k + 1) / n), 3.6))
+        if fl:
+            notes.append("%s has failed executions" % SHORT[s])
+    return ('<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">%s</svg>' % (
+        W_D, y0 + 20, W_D, y0 + 20, e("%s: the share of executions at or below each time" % q), "".join(out)) +
+        '<p class="small">The same executions as a cumulative distribution: the share at or below each time, one step '
+        'line per system (CH job 2 dotted), its marker where it crosses 50%%. Failed executions count in the total, '
+        'so a system with failures stays below 100%%%s.</p>' % (("; " + "; ".join(notes)) if notes else ""))
 
 
 def _stat_cell(P, key, st, f):

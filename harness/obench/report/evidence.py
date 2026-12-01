@@ -871,13 +871,20 @@ pre{padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:480px;ove
 """
 
 
+def _raw_label(x: str) -> str:
+    """D-438: a side's name on the raw-response page, after the engine mode of the run being rendered: an OPTIMIZED
+    run's names are RAW_NAME's, unchanged; a general-engine run's OpenSearch sides are OS-GEN's."""
+    from ..systems import is_general, os_names
+    return RAW_NAME[x].replace("OS-OPT", os_names()[0]) if is_general() else RAW_NAME[x]
+
+
 def _raw_side(x: str, r: dict, chars: int) -> str:
     binary = r.get("encoding") != "utf-8"
     b = "" if binary else (r.get("body") or "")
     cut = not binary and (r.get("preview_cut") or len(b) > chars)
     shown = b[:chars]
     head = "%s: %s, HTTP %s, %s bytes, SHA-256 <code>%s</code>" % (
-        RAW_NAME[x], escape(str(r.get("status"))), escape(str(r.get("http_status"))),
+        _raw_label(x), escape(str(r.get("status"))), escape(str(r.get("http_status"))),
         "{:,}".format(r.get("bytes") or 0), escape(str(r.get("sha256"))))
     notes = []
     if binary:
@@ -905,16 +912,17 @@ def _raw_section(s: dict, chars: int) -> str:
 
 
 def _raw_doc(qid: str, secs: list, chars: int, nav: str = "") -> str:
+    from ..systems import os_names
     return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s raw responses</title><style>%s</style>'
             '</head><body><h1>%s: raw responses</h1><p class="note">The response body of each answer of the answer '
-            'checks (TC-VAL-01, TC-VAL-02), exactly as OS-OPT and ClickHouse sent it, before any parsing: the PPL '
+            'checks (TC-VAL-01, TC-VAL-02), exactly as %s and ClickHouse sent it, before any parsing: the PPL '
             '<code>schema</code>, <code>datarows</code>, <code>total</code> and <code>size</code>, the ClickHouse '
             '<code>meta</code>, <code>data</code> and <code>statistics</code>, with every value as each engine wrote '
             'it; also the OpenSearch SQL variant and the sets on an os_variants index, each with its own verdict. Up '
             'to %s characters of each body are shown here; the SHA-256 is of the whole body, and the run archive '
             'keeps the body in full up to 1 MiB. A body that is not UTF-8 text is not shown, only its size, SHA-256 '
             'and archive file.</p>%s%s</body></html>' % (
-                escape(qid), RAW_CSS, escape(qid), "{:,}".format(chars), nav, "".join(secs)))
+                escape(qid), RAW_CSS, escape(qid), os_names()[0], "{:,}".format(chars), nav, "".join(secs)))
 
 
 def raw_page(qid: str, sets: list, chars: int = RAW_PREVIEW) -> str:

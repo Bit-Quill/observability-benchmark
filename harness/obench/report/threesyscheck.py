@@ -455,6 +455,20 @@ class Truth:
         """The text of a tooltip (data-t key), recomputed."""
         kind, q, s = parts[0], parts[1], parts[2]
         name = {"ch": "ClickHouse", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "ClickHouse (job 2)"}[s]
+        if kind in ("fl", "fz"):                       # D-436: the failed timed executions
+            j, k = self.where[s]
+            recs = [f for f in (self.run[j].get("serial_failures") or {}).get(q) or []
+                    if f.get("system") == k and f.get("test") == "TC-SER-01"]
+            if not recs:
+                raise ValueError("no failed execution of %s on %s" % (q, s))
+            kinds = {}
+            for f in recs:
+                for a, b in (f.get("kinds") or {}).items():
+                    kinds[a] = kinds.get(a, 0) + int(b or 0)
+            reasons = [r for f in recs for r in f.get("reasons") or []]
+            return "%s: %d of %d timed executions failed (%s)%s" % (
+                name, sum(int(f.get("failed") or 0) for f in recs), sum(int(f.get("total") or 0) for f in recs),
+                ", ".join("%s %d" % kv for kv in sorted(kinds.items())), ("; " + "; ".join(reasons)) if reasons else "")
         xs = self.execs(s, q)
         if not xs:
             raise ValueError("no executions of %s on %s" % (q, s))
@@ -543,6 +557,17 @@ def check(pages: dict, f1: str, f2: str) -> dict:
             if html.unescape(text) != want:
                 diffs.append({"page": name, "key": k, "page_text": html.unescape(text), "recomputed_text": want})
     diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
+    # D-436: every system with failed timed executions of a query shows them in its lane and in the detail view
+    for name, page in pages.items():
+        pfx = "f" if name == "full" else "c"
+        tk = {html.unescape(k) for k, _ in TIP.findall(page)}
+        for s, (j, k) in T.where.items():
+            for q, recs in (T.run[j].get("serial_failures") or {}).items():
+                if any(f.get("system") == k and f.get("test") == "TC-SER-01" for f in recs):
+                    for kind in (("fz",) if s == "ch2" else ("fl", "fz")):
+                        if "%s|%s|%s|%s" % (pfx, kind, q, s) not in tk:
+                            diffs.append({"page": name, "key": "%s|%s|%s|%s" % (pfx, kind, q, s),
+                                          "missing": "failed executions not drawn"})
     # every load error of every attempt of both jobs must be on both pages (D-176, D-427)
     for name, page in pages.items():
         pfx = "f" if name == "full" else "c"
