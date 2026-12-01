@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-423 to D-426: the three-system round report of one stack (obench report --three-system) on synthetic merged
+reports: the refusal of a wrong pair, the pairs (each job's own scoring equal to its two-system report, OS-GEN vs
+OS-OPT equal to the D-418 combined page's on the same data), the independent check (0 differences, planted errors
+found), every load error shown in both views, and the CSS-only view selector."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+
+import pytest
+
+from obench.cli import main as cli_main
+from obench.report import threesys, threesys_page, threesyscheck
+from obench.report.combined import three
+
+from test_combined_three import built  # noqa: F401  (the D-418 page built on the same synthetic data)
+
+LE = {"1": {"targets": {"logs": {
+    "groups": [{"kind": "bulk", "status": "502", "type": "-", "count": 2, "first": "2026-12-01T09:30:45.207Z",
+                "last": "2026-12-01T09:30:45.209Z", "resent": 2, "accepted_after_resend": 2, "unresolved": 0,
+                "not_stored": 0, "example": "502 Bad Gateway"},
+               {"kind": "item", "status": "429", "type": "es_rejected_execution_exception", "count": 7,
+                "first": "2026-12-01T09:31:00.000Z", "last": "2026-12-01T09:31:02.000Z", "resent": 7,
+                "accepted_after_resend": 7, "unresolved": 0, "not_stored": 0, "example": "rejected execution"}],
+    "requests": [{"client": "cli-a", "started_utc": "2026-12-01T09:30:45.207Z", "elapsed_ms": 60.0,
+                  "http_status": 502, "file": "part-000040.parquet", "bulk": 66, "attempt": 0, "count": 5373,
+                  "outcome": "re-sent"}]}},
+    "status": "done", "with_retries": {"items_resent": {"429": 7}, "items_resent_total": 7, "bulks_resent": 2,
+                                       "retry_s": 8.2}}}
+
+
+def _enrich(doc, sto, rate, load_errors=None):
+    """What the D-418 fixture's minimal merged report leaves out and a real one holds: the drift p90 of each system,
+    per-target storage, the load rounds (and load errors), and the dataset manifest."""
+    run = doc["runs"][0]["run_id"]
+    pt = doc["tests"]["per_test"]
+    tot = {"os": pt["TC-STO-01"]["summary"]["1"]["bytes"]["os_disk"]["total"],
+           "ch": pt["TC-STO-01"]["summary"]["1"]["bytes"]["ch_disk"]["total"]}
+    for s in ("os", "ch"):
+        for t, b in zip(("logs", "spans"), sto[s]):
+            pt["TC-STO-01"]["%s/%s" % (s, t)] = {"rounds": {"1": {"gb": b / 1e9, "bytes_per_row": b / 1000,
+                                                                  "ratio_vs_parquet": b / 1500}}}
+        assert sum(sto[s]) == tot[s]
+        pt["TC-ING-01"][s]["rounds"] = {"1": {"rows": 1000, "seconds": 1000 / rate[s], "rows_per_s": rate[s]}}
+        pt["TC-ING-01"][s]["timings"] = {"1": {"logs": {"time_to_queryable_s": 1.5, "time_to_settled_s": 9.25}}}
+    if load_errors:
+        pt["TC-ING-01"]["os"]["load_errors"] = load_errors
+    doc["systems"]["datasets"] = {k: {"manifest_sha256": "ab" * 32} for k in doc["systems"]["datasets"]}
+    doc["catalog"]["categories"] = {q: ["lvl1"] for q in doc["catalog"]["titles"]}
+    doc["catalog"]["order"] = ["lvl1"]
+    doc["catalog"]["labels"] = {"lvl1": "Level 1"}
+    return doc, run
+
+
+@pytest.fixture(scope="module")
+def three_sys(built, tmp_path_factory):  # noqa: F811
+    tmp = tmp_path_factory.mktemp("three-sys")
+    d = built["data"]["XS"]
+    out = {}
+    for g, sto, rate, aa, le in (("XS", {"os": (3000, 2000), "ch": (1000, 900)}, {"os": 100.0, "ch": 900.0},
+                                  {"os": 0.03, "ch": 0.04}, None),
+                                 ("XS-GEN", {"os": (4000, 2500), "ch": (1000, 900)}, {"os": 80.0, "ch": 900.0},
+                                  {"os": 0.06, "ch": 0.04}, LE)):
+        doc = json.loads(d["reps"][g][1].read_text())
+        doc, run = _enrich(doc, sto, rate, le)
+        doc["summary"]["runs"][run]["aa_drift_p90"] = aa
+        p = tmp / ("camp-" + g.lower())
+        p.mkdir()
+        (p / "campaign-report.json").write_text(json.dumps(doc))
+        out[g] = p
+    logs = []
+    rc = threesys.write(str(out["XS"]), str(out["XS-GEN"]), str(tmp / "out"), log=logs.append)
+    return {"tmp": tmp, "dirs": out, "out": tmp / "out", "rc": rc, "logs": logs, "built": built}
+
+
+def _M(t):
+    return json.loads((t["out"] / "report-3sys.json").read_text())
+
+
+def test_both_views_are_built_and_checked_with_no_difference(three_sys):
+    assert three_sys["rc"] == 0, three_sys["logs"]
+    chk = json.loads((three_sys["out"] / "check.json").read_text())
+    M = _M(three_sys)
+    assert chk["differences"] == 0 and chk["values"] == len(M["numbers"]) > 300
+    assert M["check"] == {"values": chk["values"], "differences": 0, "at": M["built"], "by": "obench.report.threesyscheck"}
+    for f in ("concise.html", "index.html"):
+        page = (three_sys["out"] / f).read_text()
+        assert "Independent check." in page and threesys_page.CHECK_MARK not in page
+        assert "%d values checked, 0 differences" % chk["values"] in page
+
+
+def test_query_sets_match_the_d418_page(three_sys):
+    M = _M(three_sys)
+    B = {x["label"]: x for x in json.loads((three_sys["built"]["out"] / "model.json").read_text())["blocks"]}["XS"]
+    for s in ("ch", "opt", "gen"):
+        assert M["scored"][s] == B["scored"][s], s
+    assert M["three"] == B["three"] == ["Q1", "Q3", "Q6"]
+    assert M["pairs"]["gen_opt"]["queries"] == B["pairs"]["gen_opt"]["queries"]
+    assert M["left"]["gen"]["Q4"][0] == "failed" and M["left"]["gen"]["Q5"][0] == "answers"
+    assert M["left"]["opt"]["Q2"][0] == "answers" and "Q2" not in M["left"]["ch"]
+
+
+def test_os_gen_vs_os_opt_equals_the_d418_page(three_sys):
+    M = _M(three_sys)
+    B = {x["label"]: x for x in json.loads((three_sys["built"]["out"] / "model.json").read_text())["blocks"]}["XS"]
+    for q in M["pairs"]["gen_opt"]["queries"]:
+        a, b = M["queries"][q]["cmp"]["gen_opt"], B["queries"][q]["cmp"]["gen_opt"]
+        assert (a["lo"], a["hi"], a["seed"], a["faster"], a["thr"]) == (b["lo"], b["hi"], b["seed"], b["faster"], b["thr"])
+        assert a["ratio"] == pytest.approx(b["ratio"], rel=1e-12)
+    assert M["pairs"]["gen_opt"]["geo"] == pytest.approx(B["pairs"]["gen_opt"]["geo"], rel=1e-12)
+    assert M["pairs"]["gen_opt"]["count"] == B["pairs"]["gen_opt"]["count"]
+
+
+def test_each_jobs_own_pair_equals_its_two_system_report(three_sys):
+    M = _M(three_sys)
+    for k, g in (("opt_ch", "XS"), ("gen_ch", "XS-GEN")):
+        doc = json.loads((three_sys["dirs"][g] / "campaign-report.json").read_text())
+        r = doc["runs"][0]
+        sq = doc["summary"]["runs"][r["run_id"]]["queries"]
+        P = M["pairs"][k]
+        assert (P["geo"], P["lo"], P["hi"], P["n"]) == (r["overall"]["geomean"], r["overall"]["lo"],
+                                                        r["overall"]["hi"], r["overall"]["n"])
+        for q in P["queries"]:
+            c = M["queries"][q]["cmp"][k]
+            assert (c["ratio"], c["lo"], c["hi"], c["thr"]) == (sq[q]["ratio"], sq[q]["lo"], sq[q]["hi"],
+                                                                sq[q]["threshold"])
+            want = {"lower latency: os": P["a"], "lower latency: ch": "ch"}.get(sq[q]["reading"], "nd")
+            assert c["faster"] == want
+
+
+def test_the_check_finds_planted_errors(three_sys):
+    pages = {"concise": (three_sys["out"] / "concise.html").read_text(),
+             "full": (three_sys["out"] / "index.html").read_text()}
+    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
+    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
+    assert threesyscheck.check(pages, f1, f2)["differences"] == 0
+    bad = dict(pages)
+    k1 = 'data-k="c|mx|gen|opt|geo" data-v="'
+    i = bad["concise"].index(k1) + len(k1)
+    j = bad["concise"].index('"', i)
+    bad["concise"] = bad["concise"][:i] + repr(float(bad["concise"][i:j]) * 1.01) + bad["concise"][j:]
+    bad["full"] = re.sub(r'(data-k="f\|q\|Q3\|med\|gen" data-v="[^"]*">)[^<]*', r"\g<1>1.0", bad["full"], count=1)
+    bad["full"] += '<span class="n" data-k="f|nonsense" data-v="1">1</span>'
+    res = threesyscheck.check(bad, f1, f2)
+    assert {d["key"] for d in res["diffs"]} == {"c|mx|gen|opt|geo", "f|q|Q3|med|gen", "f|nonsense"}
+
+
+def test_every_load_error_is_in_both_views(three_sys):
+    for f in ("concise.html", "index.html"):
+        page = (three_sys["out"] / f).read_text()
+        assert "Load errors, both jobs" in page and "es_rejected_execution_exception" in page
+        assert "502 Bad Gateway" in page and "part-000040.parquet" in page
+        assert page.count("|le|gen|1|logs|g") >= 10
+
+
+def test_the_view_selector_is_css_only(three_sys):
+    for f in ("concise.html", "index.html"):
+        page = (three_sys["out"] / f).read_text()
+        assert "<script" not in page.lower() and " on" + "click" not in page.lower()
+        sets = re.findall(r'<div class="tabs"[^>]*>(.*?)<div class="panel"', page, re.S)
+        assert len(sets) >= 4
+        for s in sets:
+            ins = re.findall(r'<input type="radio" name="([^"]+)" id="([^"]+)"( checked)?>', s)
+            assert len(ins) == 4 and ins[0][2] == " checked" and not any(x[2] for x in ins[1:])
+            assert len({x[0] for x in ins}) == 1 and all('<label for="%s">' % x[1] in s for x in ins)
+            assert [x[1].rsplit("-", 1)[1] for x in ins] == ["all", "opt_ch", "gen_ch", "gen_opt"]
+        assert "input:nth-of-type(4):checked~div.panel:nth-of-type(4)" in page
+
+
+def test_a_wrong_pair_is_refused(three_sys, tmp_path):
+    d1, d2 = (str(three_sys["dirs"][g]) for g in ("XS", "XS-GEN"))
+    with pytest.raises(ValueError, match="not OPTIMIZED"):
+        threesys.build_model(threesys.load(d2), threesys.load(d1))
+    doc = json.loads((three_sys["dirs"]["XS-GEN"] / "campaign-report.json").read_text())
+    for v in doc["systems"]["datasets"].values():
+        v["manifest_sha256"] = "cd" * 32
+    doc["runs"][0]["stack"] = "other"
+    (tmp_path / "campaign-report.json").write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="stacks .* differ"):
+        threesys.build_model(threesys.load(d1), threesys.load(str(tmp_path)))
+    doc["runs"][0]["stack"] = json.loads((three_sys["dirs"]["XS"] / "campaign-report.json").read_text())[
+        "runs"][0]["stack"]
+    (tmp_path / "campaign-report.json").write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="dataset manifests differ"):
+        threesys.build_model(threesys.load(d1), threesys.load(str(tmp_path)))
+    assert cli_main(["report", "--three-system", d2, d1, "--out", str(tmp_path / "o")]) == 2
+    assert not (tmp_path / "o").exists()
+
+
+def test_the_command_line_builds_the_report(three_sys, tmp_path):
+    d1, d2 = (str(three_sys["dirs"][g]) for g in ("XS", "XS-GEN"))
+    assert cli_main(["report", "--three-system", d1, d2, "--out", str(tmp_path)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["check.json", "concise.html", "index.html",
+                                                          "report-3sys.json"]
+    assert three.PAIRS == (("opt", "ch"), ("gen", "ch"), ("gen", "opt"))
+
+
+def test_a_planted_model_error_stops_the_build(three_sys, tmp_path, monkeypatch):
+    orig = threesys.build_model
+
+    def wrong(R1, R2):
+        M = orig(R1, R2)
+        M = copy.deepcopy(M)
+        M["gm"]["gen"] *= 1.5
+        return M
+    monkeypatch.setattr(threesys, "build_model", wrong)
+    logs = []
+    rc = threesys.write(str(three_sys["dirs"]["XS"]), str(three_sys["dirs"]["XS-GEN"]), str(tmp_path / "o"),
+                        log=logs.append)
+    assert rc == 2 and not (tmp_path / "o").exists() and any("DIFF" in x for x in logs)
