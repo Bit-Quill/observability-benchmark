@@ -26,6 +26,12 @@ noise limit, reading) as the run's own scoring computed it, and one example requ
 literal set 0). A report built before D-366 has no such block: its intervals and noise limits show as not recorded,
 and its panels say the example request is not recorded.
 
+D-443: the page shows P95 where it shows one latency number per query or one summary ratio (D-441, by
+obench.report.p95two, the two-system report's figures): the heat-map cells, the overview dot and interval, the run's
+overall result, the category cells, the OpenSearch-faster tables, the size charts and the largest gaps. Which system
+is faster, the verdict counts, the no-difference band, the stored scores and the repeat-run figures stay on medians,
+and the page says so. A report without execution lists shows its medians.
+
 Repeat runs: two or more inputs of the same workload and tier whose first runs ran the same plan (name and file hash)
 on the same code tree (the engine's code hash). The repeatability section compares the first of them with each other
 one; it appears only when the inputs hold such a group.
@@ -192,6 +198,52 @@ def who(r): return "CH" if r >= 1 else "OS"
 def pc(v): return "%.1f%%" % (v * 100)
 
 
+# D-443: the page shows P95 (D-441); which system is lower and the no-difference band stay on medians.
+P95_NOTE = ("Numbers shown are P95; which system is lower and the no-difference band are decided on medians "
+            "(D-441).")
+
+
+def dfx(r, ch):
+    """A P95 ratio in the direction a median decided (ch: ClickHouse lower): unmarked when it agrees, else marked
+    with the system that is lower at P95."""
+    return fx(r) if (r >= 1) == ch else ("CH " if r >= 1 else "OS ") + fx(r)
+
+
+def ofx(r):
+    """A P95 ratio of a query OpenSearch is faster on (by its median): the factor, marked CH when not at P95."""
+    return fx(r) if r < 1 else "CH " + fx(r)
+
+
+def nmk(n):
+    """The count shown beside a P95 of fewer than 20 timed executions."""
+    return " n=%d" % n if n is not None and n < 20 else ""
+
+
+def q95(a, q) -> dict:
+    """One query's shown figures: P95 ms per system, the P95 ratio and interval (obench.report.p95two); a report
+    without execution lists falls back to the medians and the scoring's ratio (p95 False)."""
+    x = (a.get("P") or {}).get(q) or {}
+    R = a["Q"][q]
+    if x.get("ratio"):
+        return {"r": x["ratio"], "lo": x["lo"], "hi": x["hi"], "o": x["os"], "c": x["ch"], "no": x["n_os"],
+                "nc": x["n_ch"], "p95": True}
+    cm = R.get("cmp") or {}
+    return {"r": cm.get("ratio"), "lo": cm.get("lo"), "hi": cm.get("hi"), "o": R["os"].get("p50"),
+            "c": R["ch"].get("p50"), "no": None, "nc": None, "p95": False}
+
+
+def sub95(x) -> str:
+    ns = [n for n in (x["no"], x["nc"]) if n is not None]
+    return "%s/%s%s" % (fms(x["o"]), fms(x["c"]), nmk(min(ns)) if ns else "")
+
+
+def head_text(a) -> str:
+    """A run's overall result as the page states it: the side decided on the median headline, the P95 ratio."""
+    r = a["head"]["geomean"]
+    g = a.get("ov95")
+    return "%s faster, %s %s" % (who(r), "P95" if g else "median", dfx(g["geo"] if g else r, r >= 1))
+
+
 def rowsfmt(n):
     if not n:
         return "–"
@@ -236,7 +288,8 @@ def query_stats(doc: dict, blk: dict) -> dict:
                         x["p50"] = med        # the scoring's own median (its full precision, not 4 decimals)
                 else:
                     x.update(p50=stats.pct(ms, 50), p90=stats.pct(ms, 90), p99=stats.pct(ms, 99))
-                x["p95"] = stats.pct(ms, 95)
+                x["p95"] = stats.p95(ms)            # D-443: the exact type-7 rule of the shown P95s
+                x["max"] = max(ms)
             fr = list((((s2.get(q) or {}).get(s) or {}).get("rounds") or {}).values())
             x["first"] = {"ms": fr[0] if fr and fr[0] else None, "failed": (q, s) in sf}
             row[s] = x
@@ -270,6 +323,14 @@ def run_model(x: dict) -> dict:
     head = dict(r0.get("overall") or {}) if len(runs) == 1 else dict((d.get("merged") or {}).get("overall") or {})
     head.setdefault("lo", None)
     head.setdefault("hi", None)
+    from . import p95two                       # D-443: the P95 figures the page shows (scoring stays on medians)
+    P95 = p95two.block(d)
+    ov95 = p95two.suite(P95, sc)
+    c95 = {}
+    for k in (d.get("merged") or {}).get("categories") or {}:
+        m = [q for q in sc if k in ((cat.get("categories") or {}).get(q) or [])]
+        rs = [(P95["q"].get(q) or {}).get("ratio") for q in m]
+        c95[k] = geo(rs) if m and all(rs) else None
     pct = {p: geo([Q[q]["os"][p] / Q[q]["ch"][p] for q in sc]) for p in ("p90", "p95", "p99")}
     fq = [q for q in sc if Q[q]["os"]["first"]["ms"] and Q[q]["ch"]["first"]["ms"]]
     first = geo([Q[q]["os"]["first"]["ms"] / Q[q]["ch"]["first"]["ms"] for q in fq])
@@ -295,7 +356,7 @@ def run_model(x: dict) -> dict:
                 sto_pending=storage_pending(d),            # D-392, D-398: kept, left out of the range
                 val1=(pt.get("TC-VAL-01") or {}).get("1") or {}, gates=((d.get("tests") or {}).get("gates") or {})
                 .get("counts") or {}, cats=(d.get("merged") or {}).get("categories") or {},
-                sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat,
+                sfail=d.get("serial_failures") or [], lerr=lerr, cat=cat, P=P95["q"], ov95=ov95, c95=c95,
                 examples=sblk.get("examples") or {}, has_block=bool(sblk),
                 repeat_key=(x["wl"], x["tier"], plan.get("name"), plan.get("hash"),
                             str((r0.get("record") or {}).get("code_hash") or "")[:12] or None,
@@ -554,7 +615,7 @@ class Page:
 
     def answer(self):
         w = self.w
-        w('<h2 id="answer">The answer</h2><ul class="find">')
+        w('<h2 id="answer">The answer</h2><p class="meta" data-k="note95">%s</p><ul class="find">' % e(P95_NOTE))
         for wl in self.wls:
             rs = self.by[wl]
             n = max(len(a["sc"]) for a in rs)
@@ -564,8 +625,7 @@ class Page:
                 "OpenSearch has lower latency in all %d runs" % len(rs)
             w("<li><b>%s, %s (up to %d scored queries):</b> %s. Overall ratio per run: %s.</li>" % (
                 e(wl), e(WL_DESC.get(wl, "workload %s" % wl)), n, e(side), "; ".join(
-                    "%s %s" % (e(a["label"]), claim("head", "%s %s" % (who(a["head"]["geomean"]), fx(a["head"]["geomean"])),
-                                                    a["key"])) for a in rs)))
+                    "%s %s" % (e(a["label"]), claim("head", head_text(a), a["key"])) for a in rs)))
             w("<li><b>%s queries where OpenSearch is faster:</b> %s.</li>" % (e(wl), "; ".join(
                 "%s: %s" % (e(a["label"]), claim("oslist", ids(a["v"]["os"]), a["key"])) for a in rs)))
         sto = [a["sto_os"] / a["sto_ch"] for a in self.R if a["sto_os"] and a["sto_ch"] and not a["sto_pending"]]
@@ -609,19 +669,21 @@ class Page:
 
     def overview(self):
         w, pos = self.w, self.pos
-        rs = [a["head"]["geomean"] for a in self.R if a["head"].get("geomean")]
+        rs = [a["head"]["geomean"] for a in self.R if a["head"].get("geomean")] + [
+            a["ov95"]["geo"] for a in self.R if a["head"].get("geomean") and a.get("ov95")]
         lo, hi = (min(rs + [1]), max(rs + [1])) if rs else (1, 1)
         self.LO, self.HI = min(0.4, lo / 1.15), max(4.6, hi * 1.15)
         ticks = [(t, l) for t, l in ((0.5, "OS 2×"), (2 / 3, "OS 1.5×"), (1, "equal"), (1.5, "CH 1.5×"), (2, "CH 2×"),
                                       (3, "CH 3×"), (4, "CH 4×"), (8, "CH 8×")) if self.LO <= t <= self.HI]
         w('<h2 id="overview">All %d runs at a glance</h2>' % len(self.R))
-        w("<p>Each row is one run. The dot is the overall ratio: the geometric mean of the per-query ratios of the hot "
-          "median (p50). The grey bar is its 95% interval. The black ticks show the same mean for p90, p95 and p99 "
-          "(short to tall), and the diamond the first run of each query. Right of the black line, ClickHouse is faster; "
-          "left of it, OpenSearch is faster. The bar on the right counts the scored queries by verdict.</p>")
+        w("<p>Each row is one run. The dot is the overall P95 ratio: the geometric mean of the per-query ratios of the "
+          "hot P95, and the grey bar its 95% interval. The black ticks show the same mean for the median (p50), p90 and "
+          "p99 (short to tall), and the diamond the first run of each query. Which system is faster, and the verdict "
+          "counts, are decided on the medians. Right of the black line, ClickHouse is faster; left of it, OpenSearch is "
+          "faster. The bar on the right counts the scored queries by verdict.</p>")
         w('<div class="legend"><span><i class="sw" style="background:var(--ch)"></i>ClickHouse faster</span><span><i class="sw" '
           'style="background:#D1D5DB"></i>no measurable difference</span><span><i class="sw" style="background:var(--os)">'
-          '</i>OpenSearch faster</span><span>▮ ticks: p90 · p95 · p99</span><span>◇ first run</span><span><i class="sw" '
+          '</i>OpenSearch faster</span><span>▮ ticks: p50 · p90 · p99</span><span>◇ first run</span><span><i class="sw" '
           'style="background:#F3F4F6;border:1px solid #E5E7EB"></i>±5%, the smallest noise limit of a verdict</span></div>')
         w('<div class="ov"><div class="ovr axis"><div class="lab"></div><div class="axl">%s</div><div class="val"></div>'
           '<div class="vbw"></div></div>' % "".join('<span style="left:%.2f%%">%s</span>' % (pos(t), l) for t, l in ticks))
@@ -632,19 +694,22 @@ class Page:
                 r = h.get("geomean")
                 if not r:
                     continue
+                g = a.get("ov95")
+                v, vlo, vhi = (g["geo"], g["lo"], g["hi"]) if g else (r, h["lo"], h["hi"])
                 col = CHC if r >= 1 else OSC
                 tr = ['<div class="base"></div><div class="band" style="left:%.2f%%;width:%.2f%%"></div>' % (
                     pos(1 / 1.05), pos(1.05) - pos(1 / 1.05)), '<div class="one" style="left:%.2f%%"></div>' % pos(1)]
-                if h["lo"] is not None:
+                if vlo is not None:
                     tr.append('<div class="ci" style="left:%.2f%%;width:%.2f%%"></div>' % (
-                        pos(h["lo"]), max(0.6, pos(h["hi"]) - pos(h["lo"]))))
-                for p, hh in (("p90", 10), ("p95", 14), ("p99", 18)):
-                    if a["pct"][p]:
+                        pos(vlo), max(0.6, pos(vhi) - pos(vlo))))
+                for p, hh, x_ in (("p50", 10, r if g else None), ("p90", 14, a["pct"]["p90"]),
+                                  ("p99", 18, a["pct"]["p99"])):
+                    if x_:
                         tr.append('<div class="tk" style="left:%.2f%%;top:%dpx;height:%dpx" title="%s %s"></div>' % (
-                            pos(a["pct"][p]), 15 - hh // 2, hh, p, fx(a["pct"][p])))
+                            pos(x_), 15 - hh // 2, hh, p, fx(x_)))
                 if a["first"]:
                     tr.append('<div class="fr" style="left:%.2f%%" title="first run %s"></div>' % (pos(a["first"]), fx(a["first"])))
-                tr.append('<div class="dot" style="left:%.2f%%;background:%s"></div>' % (pos(r), col))
+                tr.append('<div class="dot" style="left:%.2f%%;background:%s"></div>' % (pos(v), col))
                 n = len(a["sc"]) or 1
                 c, nd, o = len(a["v"]["ch"]), len(a["v"]["nd"]), len(a["v"]["os"])
                 seg = "".join('<div class="%s" style="width:%.3f%%">%s</div>' % (cl, x / n * 100, x if x else "")
@@ -662,17 +727,17 @@ class Page:
                     if not x:
                         return "–"
                     return fx(x) if (x >= 1) == (r >= 1) else ("OS " if x < 1 else "CH ") + fx(x)
-                ci = "[%.2f, %.2f]" % (h["lo"], h["hi"]) if h["lo"] is not None else "interval not recorded"
+                ci = "[%.2f, %.2f]" % (vlo, vhi) if vlo is not None else "interval not recorded"
                 w('<div class="ovr" data-k="ov|%s"><div class="lab"><b>%s %s</b><span>%s rows · %d queries</span></div>'
-                  '<div class="trk">%s</div><div class="val"><b style="color:%s">%s %s faster</b><span>%s lower latency · '
-                  '%s</span><span>p90 %s · p95 %s · p99 %s · first %s</span></div><div class="vbw"><div class="vb">%s</div>'
-                  '<div class="vbl">%s</div></div></div>' % (
-                      a["key"], e(a["wl"]), e(a["label"]), rowsfmt(a["rows"]), len(a["sc"]), "".join(tr), col, who(r),
-                      fx(r), lower(r), ci, side(a["pct"]["p90"]), side(a["pct"]["p95"]), side(a["pct"]["p99"]),
-                      side(a["first"]), seg, " · ".join(notes)))
+                  '<div class="trk">%s</div><div class="val"><b style="color:%s">%s</b><span>%s lower latency at %s · '
+                  '%s</span><span>median %s · p90 %s · p99 %s · first %s</span></div><div class="vbw"><div class="vb">%s'
+                  '</div><div class="vbl">%s</div></div></div>' % (
+                      a["key"], e(a["wl"]), e(a["label"]), rowsfmt(a["rows"]), len(a["sc"]), "".join(tr), col,
+                      e(head_text(a)), lower(v), "P95" if g else "the median", ci, side(r), side(a["pct"]["p90"]),
+                      side(a["pct"]["p99"]), side(a["first"]), seg, " · ".join(notes)))
         w("</div>")
-        w('<p class="small">The percentile and first-run values are in the direction of the overall result unless marked '
-          'OS or CH. Each line gives the run\'s data size (tier) and row count.</p>')
+        w('<p class="small">The median, percentile and first-run values are in the direction of the overall result '
+          'unless marked OS or CH. Each line gives the run\'s data size (tier) and row count.</p>')
 
     def cell(self, a, q):
         R = a["Q"].get(q)
@@ -681,6 +746,8 @@ class Page:
         o, c = R["os"]["p50"], R["ch"]["p50"]
         cm = R["cmp"]
         r = cm["ratio"]
+        x9 = q95(a, q)
+        r9 = x9["r"]
         pcx = (1 - min(o, c) / max(o, c)) * 100
         tip = "%s %s %s: OpenSearch %s ms, ClickHouse %s ms (p50 of %d and %d runs). %s faster by %s ms (%.0f%% lower " \
               "latency). Ratio %.3f, 95%% interval %s, noise limit %s. p90 OS %s / CH %s ms; p99 OS %s / CH %s ms." % (
@@ -689,28 +756,35 @@ class Page:
                   "[%.3f, %.3f]" % (cm["lo"], cm["hi"]) if cm["lo"] is not None else "not recorded",
                   "%.0f%%" % (cm["threshold"] * 100) if cm["threshold"] is not None else "not recorded",
                   fms(R["os"]["p90"]), fms(R["ch"]["p90"]), fms(R["os"]["p99"]), fms(R["ch"]["p99"]))
-        sub = "%s/%s" % (fms(o), fms(c))
+        tip += (" P95 OS %s / CH %s ms, P95 ratio %.3f [%.3f, %.3f]; max OS %s / CH %s ms." % (
+            fms(x9["o"]), fms(x9["c"]), r9, x9["lo"], x9["hi"], fms(R["os"]["max"]), fms(R["ch"]["max"]))
+                if x9["p95"] else " No execution lists recorded: the cell shows the median.")
+        sub = sub95(x9)
         if q not in a["sc"]:
             why = a["reasons"].get(q) or (a["cat"].get("unscored") or {}).get(q) or ""
             lab = "fail" if q in a["failed"] else ("ref" if q in a["unsc"] else "n/s")
             return '<td class="c ns" data-k="cell|%s|%s" title="%s"><b>%s</b><span>%s · %s</span></td>' % (
-                a["key"], q, e("Not scored: " + why[:300] + " " + tip), fx(r), lab, sub)
+                a["key"], q, e("Not scored: " + why[:300] + " " + tip), fx(r9), lab, sub)
         v = a["rd"].get(q)
         if v == VERDICT["nd"]:
             return '<td class="c nd" data-k="cell|%s|%s" data-verdict="nd" title="%s"><b>≈%s</b><span>%s</span></td>' % (
-                a["key"], q, e("No measurable difference. " + tip), "%.2f" % fac(r), sub)
-        bg, fg = shade(r)
+                a["key"], q, e("No measurable difference. " + tip), ("OS " if r9 < 1 else "") + "%.2f" % fac(r9), sub)
         os_ = v == VERDICT["os"]
-        return '<td class="c" data-k="cell|%s|%s" data-verdict="%s" style="background:%s;color:%s" title="%s"><b>%s%s</b>' \
-               '<span>%s</span></td>' % (a["key"], q, "os" if os_ else "ch", bg, fg, e(tip), "OS " if os_ else "", fx(r), sub)
+        bg, fg = shade(1 / fac(r9) if os_ else fac(r9))      # the hue of the verdict, the depth of the P95 ratio
+        return '<td class="c" data-k="cell|%s|%s" data-verdict="%s" style="background:%s;color:%s" title="%s"><b>%s</b>' \
+               '<span>%s</span></td>' % (a["key"], q, "os" if os_ else "ch", bg, fg, e(tip),
+                                         ("OS " + ofx(r9) if r9 < 1 else ofx(r9)) if os_ else dfx(r9, True), sub)
 
     def heatmap(self):
         w = self.w
         w('<h2 id="queries">Every query in every run</h2>')
-        w("<p>Each cell is the hot median ratio of one query in one run, as the factor of the faster system. Orange: "
-          "ClickHouse faster. Teal: OpenSearch faster (marked OS). Grey ≈: no measurable difference. The small line is "
-          "OpenSearch ms / ClickHouse ms at p50. Hover a cell for the absolute difference, the percent, the 95% interval "
-          "and p90/p99. <b>Click a query name</b> to see the exact texts sent to OpenSearch and ClickHouse and a raw "
+        w("<p>Each cell is the hot P95 ratio of one query in one run, as the factor of the faster system; the colour and "
+          "the verdict are decided on the medians. Orange: ClickHouse faster. Teal: OpenSearch faster (marked OS). Grey "
+          "≈: no measurable difference (its P95 factor marked OS when OpenSearch is lower at P95). A factor marked CH or "
+          "OS against its colour is the system lower at P95. The small "
+          "line is OpenSearch ms / ClickHouse ms at P95, with n=N when a system had fewer than 20 timed executions. "
+          "Hover a cell for the medians, the absolute difference, the percent, the 95% intervals, p90/p95/p99 and the "
+          "slowest execution. <b>Click a query name</b> to see the exact texts sent to OpenSearch and ClickHouse and a raw "
           "response. Dashed cells are not scored (reason in the hover text): <b>ref</b> is a request-path reference "
           "query, <b>fail</b> a query with failed executions, <b>n/s</b> a query left out by the answer check.</p>")
         w('<div class="legend">%s<span><i class="sw" style="background:#E5E7EB"></i>≈ no measurable difference</span></div>'
@@ -741,7 +815,7 @@ class Page:
             w("</tbody></table></div>")
 
     def mini(self, wl, q, runs):
-        vals = [(a["Q"][q]["os"]["p50"], a["Q"][q]["ch"]["p50"]) for a in runs]
+        vals = [(q95(a, q)["o"], q95(a, q)["c"]) for a in runs]
         lo = min(min(v) for v in vals) / 1.6
         hi = max(max(v) for v in vals) * 1.6
         W_, H_, L0, R0, T0, B0 = 300, 170, 34, 54, 14, 26
@@ -779,23 +853,24 @@ class Page:
                     e(a["wl"]), e(a["label"]), claim("osn", "%d" % len(osm), a["key"]), len(a["sc"])))
                 if not osm:
                     continue
-                w('<div class="scroll"><table><thead><tr><th>Query</th><th>What it does</th><th class="num">OpenSearch ms'
-                  '</th><th class="num">ClickHouse ms</th><th class="num">Difference ms</th><th class="num">OpenSearch '
-                  'faster</th></tr></thead><tbody>')
+                w('<div class="scroll"><table><thead><tr><th>Query</th><th>What it does</th><th class="num">OpenSearch P95 '
+                  'ms</th><th class="num">ClickHouse P95 ms</th><th class="num">Difference ms</th><th class="num">OpenSearch '
+                  'faster at P95</th></tr></thead><tbody>')
                 for q in osm:
-                    R = a["Q"][q]
+                    x9 = q95(a, q)
                     w('<tr data-k="osm|%s|%s"><td><a class="ql" href="#qx-%s"><b>%s</b></a></td><td>%s</td><td class="num">'
-                      '%s</td><td class="num">%s</td><td class="num">%s</td><td class="num os">%s (%s lower)</td></tr>' % (
-                          a["key"], q, q, q, e((cat.get("titles") or {}).get(q, "")), fms(R["os"]["p50"]),
-                          fms(R["ch"]["p50"]), fms(R["ch"]["p50"] - R["os"]["p50"]), fx(R["cmp"]["ratio"]),
-                          lower(R["cmp"]["ratio"])))
+                      '%s</td><td class="num">%s</td><td class="num">%s</td><td class="num os">%s</td></tr>' % (
+                          a["key"], q, q, q, e((cat.get("titles") or {}).get(q, "")), fms(x9["o"]) + nmk(x9["no"]),
+                          fms(x9["c"]) + nmk(x9["nc"]), fms(x9["c"] - x9["o"]),
+                          ("%s (%s lower)" % (fx(x9["r"]), lower(x9["r"]))) if x9["r"] < 1 else
+                          "not at P95 (CH %s)" % fx(x9["r"])))
                 w("</tbody></table></div>")
             # every other run of the workload with an OpenSearch-faster query
             for a in self.by[wl]:
                 if a in self.largest(wl) or not a["v"]["os"]:
                     continue
                 w("<p>%s %s: OpenSearch is faster on %s.</p>" % (e(a["wl"]), e(a["label"]), claim(
-                    "oslistx", ", ".join("%s (%s)" % (q, fx(a["Q"][q]["cmp"]["ratio"])) for q in sorted(
+                    "oslistx", ", ".join("%s (%s)" % (q, ofx(q95(a, q)["r"])) for q in sorted(
                         a["v"]["os"], key=lambda q: a["Q"][q]["cmp"]["ratio"])), a["key"])))
             # by data size: one run per tier
             tiers = []
@@ -811,23 +886,23 @@ class Page:
             pick += sorted([q for q in com if q in big["v"]["ch"]], key=lambda q: -big["Q"][q]["cmp"]["ratio"])[:2]
             if not pick:
                 continue
-            w("<p>%s by data size: the hot median of each system at each size (log scale), for the queries where "
-              "OpenSearch is faster at %s (up to 4) and the two with the largest ClickHouse lead there.</p>" % (
-                  e(wl), e(big["label"])))
+            w("<p>%s by data size: the hot P95 of each system at each size (log scale), for the queries where "
+              "OpenSearch is faster at %s (up to 4, by the medians) and the two with the largest ClickHouse lead "
+              "there.</p>" % (e(wl), e(big["label"])))
             w('<div class="grid">')
             for q in pick:
                 r = big["Q"][q]["cmp"]["ratio"]
-                w('<div class="card" data-k="mini|%s|%s"><h3>%s · %s</h3><p class="small">at %s: <span class="%s">%s %s '
-                  'faster</span> · <span class="os">— OpenSearch</span> <span class="ch">— ClickHouse</span>, ms</p>%s</div>'
-                  % (big["key"], q, q, e((cat.get("titles") or {}).get(q, "")), e(big["label"]),
-                     "os" if r < 1 else "ch", who(r), fx(r), self.mini(wl, q, tiers)))
+                w('<div class="card" data-k="mini|%s|%s"><h3>%s · %s</h3><p class="small">at %s: <span class="%s">%s faster, '
+                  'P95 %s</span> · <span class="os">— OpenSearch</span> <span class="ch">— ClickHouse</span>, ms</p>%s'
+                  '</div>' % (big["key"], q, q, e((cat.get("titles") or {}).get(q, "")), e(big["label"]),
+                              "os" if r < 1 else "ch", who(r), dfx(q95(big, q)["r"], r >= 1), self.mini(wl, q, tiers)))
             w("</div>")
 
     def chfaster(self):
         w = self.w
         w('<h2 id="chfaster">Where ClickHouse leads most</h2>')
-        w("<p>The geometric mean of the per-query ratios in each query level and use case (the reports' own category "
-          "scores). Use cases overlap: one query can serve several.</p>")
+        w("<p>The geometric mean of the per-query P95 ratios in each query level and use case, over the queries each "
+          "report's own category score counts (n). Use cases overlap: one query can serve several.</p>")
         for wl in self.wls:
             cat, ks = self.cat[wl], self.by[wl]
             order = [c for c in cat.get("order") or [] if any(c in a["cats"] for a in ks)]
@@ -842,18 +917,19 @@ class Page:
                         if not x or not x.get("geomean"):
                             cells.append('<td class="c ns">–</td>')
                             continue
-                        bg, fg = shade(x["geomean"])
+                        g9 = a["c95"].get(c_) or x["geomean"]
+                        bg, fg = shade(g9)
                         cells.append('<td class="c" data-k="cat|%s|%s" style="background:%s;color:%s"><b>%s%s</b>'
-                                     '<span>n %d</span></td>' % (a["key"], c_, bg, fg, "OS " if x["geomean"] < 1 else "",
-                                                                 fx(x["geomean"]), x["n"]))
+                                     '<span>n %d</span></td>' % (a["key"], c_, bg, fg, "OS " if g9 < 1 else "",
+                                                                 fx(g9), x["n"]))
                     w('<tr><td class="q"><b>%s</b></td>%s</tr>' % (e((cat.get("labels") or {}).get(c_, c_)), "".join(cells)))
                 w("</tbody></table></div>")
             for a in self.largest(wl):
-                top = sorted(a["v"]["ch"], key=lambda q: -a["Q"][q]["cmp"]["ratio"])[:5]
+                top = sorted(a["v"]["ch"], key=lambda q: -q95(a, q)["r"])[:5]
                 if top:
-                    w("<p>The largest %s gaps at %s: %s.</p>" % (e(wl), e(a["label"]), claim("top", "; ".join(
-                        "%s %s vs %s ms (%s)" % (q, fms(a["Q"][q]["os"]["p50"]), fms(a["Q"][q]["ch"]["p50"]),
-                                                 fx(a["Q"][q]["cmp"]["ratio"])) for q in top), a["key"])))
+                    w("<p>The largest %s gaps at %s, at P95: %s.</p>" % (e(wl), e(a["label"]), claim("top", "; ".join(
+                        "%s %s vs %s ms (%s)" % (q, fms(q95(a, q)["o"]), fms(q95(a, q)["c"]), dfx(q95(a, q)["r"], True))
+                        for q in top), a["key"])))
 
     def scatter(self, a, b):
         X_, Y_ = a["Q"], b["Q"]
@@ -1038,7 +1114,8 @@ class Page:
     def allnumbers(self):
         w = self.w
         w('<h2 id="all">All numbers, per run</h2><p>Every query of each run: p50, p90, p95 and p99 of the hot runs on each '
-          'system, the ratio with its 95% interval, the verdict, the difference and the first run.</p>')
+          'system, the ratio of the medians with its 95% interval, the verdict, the difference and the first run, and the '
+          'P95 ratio (the figure the rest of the page shows).</p>')
         VN = {VERDICT["ch"]: '<span class="ch">ClickHouse</span>', VERDICT["os"]: '<span class="os">OpenSearch</span>',
               VERDICT["nd"]: '<span class="nd">≈ none</span>'}
         for a in self.R:
@@ -1046,13 +1123,14 @@ class Page:
               '<th class="num">OS p50</th><th class="num">p90</th><th class="num">p95</th><th class="num">p99</th><th '
               'class="num">n</th><th class="num">CH p50</th><th class="num">p90</th><th class="num">p95</th><th class="num">'
               'p99</th><th class="num">n</th><th class="num">OS/CH</th><th class="num">95%% interval</th><th>Faster</th><th '
-              'class="num">Diff. ms</th><th class="num">Lower by</th><th class="num">First run OS / CH</th></tr></thead>'
+              'class="num">Diff. ms</th><th class="num">Lower by</th><th class="num">First run OS / CH</th><th class="num">'
+              'P95 OS/CH</th></tr></thead>'
               '<tbody>' % (e(self.name(a)), rowsfmt(a["rows"]), len(a["Q"])))
             for q in sorted(a["Q"], key=qkey):
                 R = a["Q"][q]
                 o, c = R["os"], R["ch"]
                 if not (o["n"] and c["n"] and R.get("cmp")):
-                    w('<tr><td><b>%s</b></td><td colspan="16">no timed result on one system</td></tr>' % q)
+                    w('<tr><td><b>%s</b></td><td colspan="17">no timed result on one system</td></tr>' % q)
                     continue
                 cm = R["cmp"]
                 ver = VN.get(a["rd"].get(q), "–") if q in a["sc"] else '<span class="small">not scored (%s)</span>' % (
@@ -1064,13 +1142,13 @@ class Page:
                   'class="num">%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%d%s</td><td class="num">'
                   '%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%d%s</td><td '
                   'class="num">%.3f</td><td class="num">%s</td><td>%s</td><td class="num">%s</td><td class="num">%.0f%%</td>'
-                  '<td class="num">%s / %s</td></tr>' % (
+                  '<td class="num">%s / %s</td><td class="num">%s</td></tr>' % (
                       a["key"], q, q, q, fms(o["p50"]), fms(o["p90"]), fms(o["p95"]), fms(o["p99"]), o["n"],
                       (" (+%d failed)" % o["errors"]) if o["errors"] else "", fms(c["p50"]), fms(c["p90"]), fms(c["p95"]),
                       fms(c["p99"]), c["n"], (" (+%d failed)" % c["errors"]) if c["errors"] else "", cm["ratio"],
                       "[%.3f, %.3f]" % (cm["lo"], cm["hi"]) if cm["lo"] is not None else "not recorded", ver,
                       fms(abs(o["p50"] - c["p50"])), (1 - min(o["p50"], c["p50"]) / max(o["p50"], c["p50"])) * 100,
-                      first(o), first(c)))
+                      first(o), first(c), ("%.3f" % q95(a, q)["r"]) if q95(a, q)["p95"] else "–"))
             w("</tbody></table></div></details>")
 
     def panels(self):

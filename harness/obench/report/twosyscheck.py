@@ -50,8 +50,9 @@ def t_x(v) -> str:
     return "%.2f\u00d7" % v
 
 
-def expected(doc: dict) -> dict:
-    """{key: (value, text)} for every P95 figure the pages may show."""
+def expected(doc: dict, ids: list | None = None) -> dict:
+    """{key: (value, text)} for every P95 figure the pages may show. ids (D-443, the campaign summary's check):
+    the query set of the overall and category figures instead of the merge's common, scored queries."""
     runs = [r for r in doc.get("runs") or [] if isinstance(r, dict)]
     mg = doc.get("merged") or {}
     ser = ((doc.get("tests") or {}).get("per_test") or {}).get("TC-SER-01") or {}
@@ -88,7 +89,8 @@ def expected(doc: dict) -> dict:
             for k, v in (("", g), ("|lo", float(lo)), ("|hi", float(hi))):
                 E["t|q|%s|r95%s" % (q, k)] = (v, t_x(v))
             logs[q], per[q] = rep, rr
-    ids = [q for q in (mg.get("common") or {}).get("ids") or [] if q in logs and not CATS.unscored(q)]
+    ids = [q for q in ((mg.get("common") or {}).get("ids") or [] if ids is None else ids)
+           if q in logs and not CATS.unscored(q)]
     if ids:
         g = _gm([E["t|q|%s|r95" % q][0] for q in ids])
         rep = np.vstack([logs[q] for q in ids]).mean(axis=0)

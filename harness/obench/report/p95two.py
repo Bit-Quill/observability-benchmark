@@ -87,7 +87,18 @@ def block(doc: dict) -> dict:
         ov["per_stack"] = [_geo([Q[q]["per"][i] for q in common]) for i in range(len(run_ids))]
     cats = CATS.scores(lambda ids: _geo([Q[q]["ratio"] for q in ids if q in common]), common)
     gm = {s: _geo([Q[q][s] for q in common]) for s in SYS}
-    return {"q": Q, "overall": ov, "cats": cats, "gm": gm, "runs": run_ids}
+    return {"q": Q, "overall": ov, "cats": cats, "gm": gm, "runs": run_ids, "_logs": boots}
+
+
+def suite(P: dict, ids: list) -> dict | None:
+    """D-443: the geometric mean of the P95 ratios over `ids` with its 95% interval (the replicate-index geometric
+    mean, as block's overall), or None when one of them has no P95 ratio (a report without execution lists)."""
+    lg = P.get("_logs") or {}
+    if not ids or any(q not in lg for q in ids):
+        return None
+    g = np.exp(np.vstack([lg[q] for q in ids]).mean(axis=0))
+    return {"geo": _geo([P["q"][q]["ratio"] for q in ids]), "lo": float(np.percentile(g, 2.5)),
+            "hi": float(np.percentile(g, 97.5)), "n": len(ids)}
 
 
 def tip(doc: dict, q: str, s: str, i: int) -> str:
