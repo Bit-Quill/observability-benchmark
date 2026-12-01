@@ -166,7 +166,7 @@ def layout_template(tpl: str | None, layout: str | None) -> str | None:
     """D-315: the PPL template as the run's OS-OPT logs layout renders it: on the daily layout the D-303 newest-N sort
     and the D-314 attribute filter and D-347's helper fields (obench.oslayout.layout_text on the template, whose logs name is `${os_logs}`);
     unchanged on the single layout."""
-    if tpl is None or layout not in ("daily", "ch-exact", "ch-exact-np"):
+    if tpl is None or layout not in ("daily", "ch-exact", "ch-exact-np", "ch-exact-gen"):
         return tpl
     from ..oslayout import layout_text
     return layout_text(tpl.strip(), "${os_logs}", layout)          # D-367, D-375: the ch-exact form

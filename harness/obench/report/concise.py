@@ -944,9 +944,11 @@ def _w2_schema(run_paths=()) -> dict:
 DEFAULT_OS_FILES = {"logs": "obench-logs-index.json", "spans": "obench-spans-index.json"}
 LOGS_LAYOUT_FILES = {"single": "obench-logs-index.json", "daily": "daily/obench-logs-ch-exact-template.json",
                      "ch-exact": "chexact/obench-logs-chexact-index.json",
-                     "ch-exact-np": "chexact/obench-logs-chexact-np-index.json"}
+                     "ch-exact-np": "chexact/obench-logs-chexact-np-index.json",
+                     "ch-exact-gen": "gen/obench-logs-gen-index.json"}                  # D-416
 SPANS_LAYOUT_FILES = {"current": "obench-spans-index.json", "improved": "improved/obench-spans-improved-index.json",
-                      "improved-np": "improved/obench-spans-improved-np-index.json"}
+                      "improved-np": "improved/obench-spans-improved-np-index.json",
+                      "improved-gen": "gen/obench-spans-gen-index.json"}                 # D-416
 
 
 def os_schema_files(run_paths=()) -> dict:

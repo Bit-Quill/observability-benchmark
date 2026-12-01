@@ -131,7 +131,8 @@ class Conductor:
                 "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
                 "versions": self.env.get("versions") or {}, "datasets": {},
                 "ch_schema": chlayout.schema_record(),             # D-88: which CH layout this run creates
-                "schema_files": schemas.file_hashes(workload=getattr(self.plan, "workload", "w1"))}  # D-125, D-308
+                "schema_files": schemas.file_hashes(workload=getattr(self.plan, "workload", "w1"),
+                                                    gen=schemas.is_gen(self.env))}  # D-125, D-308, D-416
         if getattr(self.plan, "workload", "w1") != "w1":
             lock["workload"] = self.plan.workload
         tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}

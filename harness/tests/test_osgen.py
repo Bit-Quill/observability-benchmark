@@ -277,3 +277,34 @@ def test_a_restart_of_a_gen_job_drops_only_the_opensearch_targets(monkeypatch):
     dropattempt.drop({}, "x", 1)
     assert ("ch", None) in calls
     assert "--round {round}{systems} " in eng_mod.ABORT_SCRIPT
+
+
+def test_the_report_side_layout_files_and_texts_cover_the_gen_layouts():
+    from obench.report import chexact, concise
+    assert oslayout.index_file("ch-exact-np") == "chexact/obench-logs-chexact-np-index.json"
+    assert oslayout.index_file("ch-exact-gen") == "gen/obench-logs-gen-index.json"
+    assert osspans.index_file("improved-np") == "improved/obench-spans-improved-np-index.json"
+    assert osspans.index_file("improved-gen") == "gen/obench-spans-gen-index.json"
+    for f in (oslayout.index_file("ch-exact-gen"), osspans.index_file("improved-gen"),
+              concise.LOGS_LAYOUT_FILES["ch-exact-gen"], concise.SPANS_LAYOUT_FILES["improved-gen"]):
+        assert (ROOT / "schemas" / "opensearch" / f).exists()
+    for t in (oslayout.GEN_FAIRNESS, oslayout.GEN_SEARCH_TEXT, osspans.GEN_FAIRNESS):
+        assert "index: false" not in t and "Parquet column" not in t
+    g = chexact.html(False, "ch-exact-gen") + chexact.spans_html(False, "improved-gen")
+    assert "OS-GEN" in g and "gen/obench-logs-gen-index.json" in g
+    assert chexact.html(False, "ch-exact-np") != chexact.html(False, "ch-exact-gen")
+
+
+def test_the_gen_schema_files_belong_to_gen_runs_only():
+    from obench.report import schemas
+    base = [n for n, _ in schemas.schema_files(str(ROOT))]
+    assert not [n for n in base if n.startswith(schemas.GEN_PREFIX)]
+    w1 = [n for n, _ in schemas.schema_files(str(ROOT), gen=True)]
+    assert sorted(set(w1) - set(base)) == ["opensearch/gen/obench-logs-gen-index.json",
+                                           "opensearch/gen/obench-spans-gen-index.json"]
+    w2 = [n for n, _ in schemas.schema_files(str(ROOT), "w2", gen=True)]
+    assert sorted(set(w2) - {n for n, _ in schemas.schema_files(str(ROOT), "w2")}) == [
+        "opensearch/gen/obench-w2-gen-index.json"]
+    assert schemas.is_gen({"os_logs_layout": {"layout": "ch-exact-gen"}}) and schemas.is_gen({"os_w2_layout": "gen"})
+    assert not schemas.is_gen({"os_logs_layout": {"layout": "ch-exact-np"}})
+    assert schemas.lock_gen({"schema_files": {"opensearch/gen/obench-w2-gen-index.json": "x"}})

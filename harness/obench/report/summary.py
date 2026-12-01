@@ -1234,7 +1234,9 @@ def setup_of(a) -> dict:
     if lay.get("label") or lay.get("layout"):
         from .. import oslayout, osspans
         diffs = [oslayout.NP_FAIRNESS] if lay.get("layout") == "ch-exact-np" else []
+        diffs += [oslayout.GEN_FAIRNESS] if lay.get("layout") == "ch-exact-gen" else []        # D-416
         diffs += [osspans.NP_FAIRNESS] if lay.get("spans_layout") == "improved-np" else []
+        diffs += [osspans.GEN_FAIRNESS] if lay.get("spans_layout") == "improved-gen" else []
         lines.append(("OpenSearch layout", "%s.%s" % (lay.get("label") or "logs: %s" % lay.get("layout"),
                                                       (" " + " ".join(diffs)) if diffs else "")))
     sto1 = ((((d.get("tests") or {}).get("per_test") or {}).get("TC-STO-01") or {}).get("summary") or {}).get("1") or {}

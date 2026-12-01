@@ -83,6 +83,11 @@ CHX_INDEX = {"ch-exact": "obench-logs-chexact-index.json", "ch-exact-np": "obenc
 GEN = "ch-exact-gen"
 GEN_INDEX = "gen/obench-logs-gen-index.json"
 NO_PIPELINE = ("ch-exact-np", "ch-exact-gen")
+
+
+def index_file(layout: str) -> str:
+    """The schema file a ch-exact layout creates its logs index from, relative to schemas/opensearch."""
+    return GEN_INDEX if layout == GEN else "chexact/" + CHX_INDEX[layout]
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
@@ -860,3 +865,21 @@ def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
         out += (" The requested configuration (pre-filter %s) was not measured: the daily layout's results here are "
                 "with %s in effect." % (want, val))
     return out
+
+
+# D-416: the ch-exact-gen layout's texts (the ch-exact-np texts state index: false and Parquet columns, which a
+# general-engine domain does not have)
+GEN_FAIRNESS = (
+    "The ch-exact-gen layout is the ch-exact-np mapping on a general-engine domain with every field indexed (D-416): "
+    "the same fields, types, analyzer and index sort, no composite or Parquet settings (the general engine stores "
+    "the documents in Lucene, index.codec best_compression). The six attribute key and item arrays are mapped and "
+    "indexed but stay empty, as there is no ingest pipeline, while ClickHouse keeps ClickStack's six attribute text "
+    "indexes; no query reads those arrays or indexes on either system. attributes.session.id, "
+    "resource.attributes.service.name and every other attribute key are indexed, so this index holds indexes that "
+    "neither ClickStack's table nor the OS-OPT index has.")
+GEN_GEOMETRY_TEXT = CHX_GEOMETRY_TEXT.replace("The ch-exact-np layout keeps the OS-OPT logs", "The ch-exact-gen layout "
+                                              "keeps the OS-GEN logs")
+GEN_SEARCH_TEXT = (
+    "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
+    "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314), the text the OS-OPT layouts run, "
+    "so both OpenSearch systems run the same text; the LIKE is the one the ClickHouse text runs.")

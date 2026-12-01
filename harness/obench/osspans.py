@@ -44,6 +44,11 @@ INDEX_FILES = {"improved": "obench-spans-improved-index.json", "improved-np": "o
 GEN = "improved-gen"
 GEN_INDEX = "gen/obench-spans-gen-index.json"
 NO_PIPELINE = ("improved-np", "improved-gen")
+
+
+def index_file(layout: str) -> str:
+    """The schema file an Improved layout creates its spans index from, relative to schemas/opensearch."""
+    return GEN_INDEX if layout == GEN else "improved/" + INDEX_FILES[layout]
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "improved"
 FILES = {"index": "obench-spans-improved-index.json", "pipeline": "obench-spans-improved-pipeline.json"}
 ATTR_MAPS = (("resource_attributes", "resource_attr_keys", "resource_attr_items"),
@@ -190,3 +195,13 @@ def pipeline_status(o, spans: str) -> str:
 
 def body(spans: str, layout: str = "improved") -> dict:
     return copy.deepcopy(index_file_body(spans, layout))
+
+
+# D-416: the improved-gen layout's text (the improved-np text states index: false and Parquet columns)
+GEN_FAIRNESS = (
+    "The improved-gen spans layout is the improved-np mapping on a general-engine domain with every field indexed "
+    "(D-416): the same fields, types and index sort, no composite or Parquet settings (Lucene, index.codec "
+    "best_compression). The four attribute key and item arrays are mapped and indexed but stay empty, as there is no "
+    "ingest pipeline, while ClickHouse keeps its attribute key and item text indexes; span_name has no text "
+    "sub-field; resource_attributes.rum.sessionId, span_attributes.http.route and every other attribute key are "
+    "indexed.")
