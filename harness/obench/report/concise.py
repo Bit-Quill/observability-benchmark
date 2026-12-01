@@ -492,7 +492,10 @@ def load_errors_html(doc: dict) -> str:
     empty when no load recorded an error."""
     pt = ((doc.get("tests") or {}).get("per_test") or {}).get("TC-ING-01") or {}
     les = {(s, int(r)): v for s in ("os", "ch") for r, v in ((pt.get(s) or {}).get("load_errors") or {}).items()}
-    if not les:
+    # D-427: the load errors of earlier attempts of the same load unit, after the current ones
+    early = [((s, int(r)), x) for s in ("os", "ch") for r, lst in
+             sorted(((pt.get(s) or {}).get("load_errors_earlier") or {}).items()) for x in lst or []]
+    if not les and not early:
         return ""
     from .campaign_tests import _nores_note, le_group_rows, le_req_rows
     from .html import table
@@ -500,10 +503,14 @@ def load_errors_html(doc: dict) -> str:
            'as its clients recorded them, grouped by kind, status and type, with what happened to them; the per-item '
            'list is linked per load, and the <a href="%s#load-errors">full report</a> has the same tables in its '
            'ingest section.</p>' % FULL]
-    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+    items = [((s, r), le, None) for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
+    items += [((s, r), x, "earlier attempt a%s, %s to %s, failed gates %s; not scored" % (
+        x.get("attempt"), x.get("started") or "?", x.get("ended") or "?", ", ".join(x.get("gates_failed") or [])
+        or "none")) for (s, r), x in sorted(early, key=lambda kv: (kv[0][1], kv[0][0], int(kv[1].get("attempt") or 0)))]
+    for (s, r), le, label in items:
         fl = le.get("with_retries")
-        out.append('<p><b>Round %s, %s</b> (%s)%s: <a href="%s">per-item list</a></p>' % (
-            r, NAME.get(s, s), escape(str(le.get("status"))),
+        out.append('<p><b>Round %s, %s</b> (%s)%s%s: <a href="%s">per-item list</a></p>' % (
+            r, NAME.get(s, s), escape(str(le.get("status"))), (", " + escape(label)) if label else "",
             (" &mdash; <b>%s</b>" % escape(loaderrors.flag_text(fl))) if fl else "", escape(le["evidence"])))
         g, q = [], []
         for tgt, v in sorted((le.get("targets") or {}).items()):

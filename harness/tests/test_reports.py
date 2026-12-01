@@ -410,6 +410,41 @@ def test_the_flag_and_every_load_error_render_in_both_views(tmp_path, monkeypatc
     assert "[OS-OPT round 2: " + flag + "]" in page                   # on the TC-ING-01 line of the test summary
 
 
+def test_d427_an_earlier_attempts_load_errors_render_in_both_views(tmp_path, monkeypatch):
+    """A load unit rerun in place: attempt 1 stopped with load errors, attempt 2 (current) loaded without any; both
+    views list attempt 1's errors after the current loads', and the merged report keeps them."""
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        orig(run, name, res, status, typ)
+        if name == "r2-TC-ING-01-os":
+            write_records(run / name / "a1" / "load" / "client-cli-a")
+            (run / name / "a2").mkdir()
+            for f in ("manifest.json", "result.json"):
+                (run / name / "a2" / f).write_text((run / name / "a1" / f).read_text())
+            (run / name / "manifest.json").write_text(json.dumps({"attempts": [
+                {"attempt": 1, "status": "invalid", "gates_failed": ["G-03"], "started": "2026-01-01T00:00:00Z",
+                 "ended": "2026-01-01T01:00:00Z"},
+                {"attempt": 2, "status": status, "gates_failed": [], "started": "2026-01-01T01:10:00Z",
+                 "ended": "2026-01-01T02:00:00Z"}], "current": 2, "unit": name}))
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    full, page = (out / "index.html").read_text(), (out / "concise.html").read_text()
+    doc = json.loads((out / "campaign-report.json").read_text())
+    ing = doc["tests"]["per_test"]["TC-ING-01"]["os"]
+    assert "2" not in (ing.get("load_errors") or {})                           # the current attempt had none
+    early = ing["load_errors_earlier"]["2"]
+    assert [x["attempt"] for x in early] == [1] and early[0]["gates_failed"] == ["G-03"]
+    ev = early[0]["evidence"]
+    assert ev == "evidence-loaderr-r2-os-rs-b1-a1.json" and (out / ev).exists()
+    for html in (full, page):
+        sec = html[html.index('id="load-errors"'):]
+        assert "attempt a1, 2026-01-01T00:00:00Z to 2026-01-01T01:00:00Z, failed gates G-03" in re.sub(r"<[^>]+>", "",
+                                                                                                    sec)
+        cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", sec)]
+        assert "engine_exception" in cells and "out_of_memory_exception" in cells and 'href="%s"' % ev in sec
+
+
 QUICK = os.path.join(catalog.REPO_ROOT, "plans", "quick.yaml")
 ACCT = "123456789012"
 

@@ -493,6 +493,52 @@ def load_errors_of(us) -> dict:
     return out
 
 
+def earlier_load_errors_of(us) -> dict:
+    """D-427: {(system, round): [load errors of each earlier attempt of the load unit]}: a load unit rerun in place
+    (a new attempt folder) keeps the earlier attempts' records, and every load error of every attempt is reported.
+    Each entry: the attempt number, its status, failed gates, start and end, and the loaderrors summary."""
+    out = {}
+    for u in us:
+        if not u.get("dir") or len(u.get("attempts") or []) < 2:
+            continue
+        for a in u["attempts"]:
+            if a.get("attempt") == u.get("current"):
+                continue
+            ad = os.path.join(os.path.dirname(u["dir"]), "a%s" % a.get("attempt"))
+            if not os.path.isdir(os.path.join(ad, "load")):
+                continue
+            le = loaderrors.for_unit(ad)
+            if not le:
+                continue
+            ev = loaderrors.evidence_name(u["round"], u["system"], u.get("run"))[:-5] + "-a%s.json" % a.get("attempt")
+            x = {"targets": le, "run": u.get("run"), "evidence": ev, "status": a.get("status"), "dir": ad,
+                 "unit": u.get("unit"), "attempt": a.get("attempt"), "gates_failed": a.get("gates_failed") or [],
+                 "started": a.get("started"), "ended": a.get("ended"),
+                 "resend_rule": loaderrors.resend_rule(os.path.join(ad, "load")) if u["system"] == "os" else None}
+            ls_ = loaderrors.load_stop(ad)
+            hs = conndiag.http_around(ad, ls_.get("at_t")) if ls_ else None
+            if hs:
+                x["http_at_stop"] = hs
+            out.setdefault((u["system"], u["round"]), []).append(x)
+    return out
+
+
+def earlier_html(earlier: dict, one) -> str:
+    """D-427: the load errors of the earlier attempts, after the current ones (`one(s, r, le, label)` renders one
+    load's errors)."""
+    if not earlier:
+        return ""
+    out = ['<h5 id="load-errors-earlier">Earlier attempts of the same load</h5><p class="note">A load unit rerun in '
+           'place keeps its earlier attempts: each one\'s load errors, as its clients recorded them, with the '
+           'attempt\'s status and failed gates. Only the current attempt is scored.</p>']
+    for (s, r), lst in sorted(earlier.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        for le in sorted(lst, key=lambda x: int(x.get("attempt") or 0)):
+            out.append(one(s, r, le, "attempt a%s, %s to %s, failed gates %s" % (
+                le.get("attempt"), le.get("started") or "?", le.get("ended") or "?",
+                ", ".join(le.get("gates_failed") or []) or "none")))
+    return "".join(out)
+
+
 def _le_flag(le) -> dict | None:
     """The "with retries" flag of a unit's load (D-176): the targets' flags summed."""
     fls = [v.get("flag") for v in (le or {}).get("targets", {}).values() if v.get("flag")]
@@ -579,9 +625,10 @@ def _resend_rule_text(les: dict) -> str:
     return "; ".join(parts) + "."
 
 
-def le_html(les: dict, href_prefix: str = "") -> str:
-    """D-176: every item and request error of the load units, per round, system and target."""
-    if not les:
+def le_html(les: dict, href_prefix: str = "", earlier: dict | None = None) -> str:
+    """D-176: every item and request error of the load units, per round, system and target; D-427: then those of
+    the earlier attempts of the same load units."""
+    if not les and not earlier:
         return ""
     out = ['<h4 id="load-errors">Load errors</h4><p class="note">Every item error and every request error of each '
            'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
@@ -591,10 +638,12 @@ def le_html(les: dict, href_prefix: str = "") -> str:
            + escape(_resend_rule_text(les)) + ' The row check (G-03) decides whether a re-send '
            'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
            'the file linked per load. Nothing here is read from the target.</p>']
-    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+    def one(s, r, le, label=None):
+        out = []
         fl = _le_flag(le)
-        out.append('<h5 id="le-r%s-%s">Round %s, %s (%s)%s: <a href="%s%s">per-item list</a></h5>' % (
-            r, escape(s), r, NAME.get(s, s), escape(str(le.get("status"))),
+        out.append('<h5 id="le-r%s-%s%s">Round %s, %s (%s)%s%s: <a href="%s%s">per-item list</a></h5>' % (
+            r, escape(s), "-a%s" % le.get("attempt") if label else "", r, NAME.get(s, s),
+            escape(str(le.get("status"))), (", " + escape(label)) if label else "",
             (" &mdash; <b>%s</b>" % escape(loaderrors.flag_text(fl))) if fl else "", href_prefix,
             escape(le["evidence"])))
         g, q = [], []
@@ -622,6 +671,10 @@ def le_html(les: dict, href_prefix: str = "") -> str:
         if q:
             out.append(table(loaderrors.REQ_HEAD + [CONN_HEAD], q))
         out.append(http_stop_html(le.get("http_at_stop")))
+        return "".join(out)
+    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        out.append(one(s, r, le))
+    out.append(earlier_html(earlier or {}, one))
     return "".join(out)
 
 
@@ -672,6 +725,7 @@ def mf_html(mf: dict, href_prefix: str = "") -> str:
 def sec_ingest(us, rounds, data, mf=None):
     rows, js, tr, itf = [], {}, [], []
     les = load_errors_of(us)
+    earlier = earlier_load_errors_of(us)
     for s in SYS:
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
@@ -688,6 +742,11 @@ def sec_ingest(us, rounds, data, mf=None):
             else "fail", (' <span class="warn">[%s]</span>' % escape(loaderrors.flag_text(_le_flag(les[(s, r)]))))
             if _le_flag(les.get((s, r))) else "") if r in d else "-" for r in rounds]
             + [_f(mean(rates), 0), _f(spread(rates), 2)])
+        for r, lst in sorted(earlier.items()):          # D-427
+            if r[0] == s:
+                js[s].setdefault("load_errors_earlier", {})[str(r[1])] = [
+                    {k: x[k] for k in ("targets", "evidence", "status", "attempt", "gates_failed", "started", "ended",
+                                       "http_at_stop") if x.get(k) is not None} for x in lst]
         for r in sorted(d):
             le = les.get((s, r))
             if le:
@@ -763,7 +822,7 @@ def sec_ingest(us, rounds, data, mf=None):
                 '(errors above) and the first reason, without values (D-169).</p>'
                 + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
                          "first reason"], itf)) if itf and not les else "")
-            + le_html(les) + mf_html(merge_failures_of(us) if mf is None else mf))
+            + le_html(les, earlier=earlier) + mf_html(merge_failures_of(us) if mf is None else mf))
 
 
 NOT_MEASURED = "not measured in this campaign"
@@ -1557,6 +1616,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             with open(os.path.join(out_dir, le["evidence"]), "w", encoding="utf-8") as f:
                 json.dump(loaderrors.evidence(le["dir"], le.get("unit") or "", le.get("run") or ""), f, indent=0,
                           sort_keys=True)
+        for (s, r), lst in earlier_load_errors_of([u for u in current if u["test"] == "TC-ING-01"]).items():
+            for le in lst:                                                       # D-427
+                os.makedirs(out_dir, exist_ok=True)
+                with open(os.path.join(out_dir, le["evidence"]), "w", encoding="utf-8") as f:
+                    json.dump(loaderrors.evidence(le["dir"], le.get("unit") or "", le.get("run") or ""), f, indent=0,
+                              sort_keys=True)
     return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
             "superseded_html": superseded_tput(superseded),
             "groups": groups_of(blocks),
