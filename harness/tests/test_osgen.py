@@ -330,8 +330,10 @@ class _GenOs:
     """Rows of a spans index (trace id, timestamp ms, status, duration); answers the GEN row check's statements and
     refuses (as the engine does past its limits) any whole-index trace-id or totals statement."""
 
-    def __init__(self, rows):
-        self.rows, self.sent = rows, []
+    def __init__(self, rows, partial_over=None):
+        # D-440: a totals or groups reading over more than `partial_over` rows answers HTTP 200 with half of them,
+        # as a general-engine search past its time limit does
+        self.rows, self.sent, self.partial_over = rows, [], partial_over
 
     def execute(self, text, timeout_s=None, query_id=None):
         import datetime as dt
@@ -351,6 +353,11 @@ class _GenOs:
             return _R(True, [[len({r[0] for r in sel}), len(sel)]], ["n", "rows"])
         if "where trace_id != '' | stats count() as rows" in text:
             return _R(True, [[len([r for r in rows if r[0]])]], ["rows"])
+        if w and text.endswith("' | stats count() as rows"):         # D-440: a window's plain count
+            return _R(True, [[len(rows)]], ["rows"])
+        if self.partial_over is not None and len(rows) > self.partial_over and (
+                "eval d = duration_ns" in text or "by span(timestamp, 1d)" in text):
+            rows = rows[: len(rows) // 2]
         if "eval d = duration_ns" in text:
             if not w:
                 return _R(False, http_status=429, error="HTTP 429: the background task failed or interrupted")
@@ -410,3 +417,21 @@ def test_gen_depth_and_window_statements():
     assert w.startswith("source=obench-logs-r1 | where `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < "
                         "'2026-01-01 01:00:00' | eval acc")
     assert rowcheck.is_gen({"os": {"engine_mode": "GENERAL"}}) and not rowcheck.is_gen({"os": {}})
+
+
+def test_d440_a_reading_that_misses_rows_is_read_again_in_smaller_windows(monkeypatch):
+    from obench import rowcheck
+    rows = _gen_rows(k=20000)
+    monkeypatch.setattr(rowcheck, "GEN_PART_ROWS", 3000)
+    be = _GenOs(rows, partial_over=100)        # an hour holds ~119 rows: most hourly readings answer half
+    got = rowcheck.read_os({"os": {"engine_mode": "GENERAL"}}, "ix", "spans", backend=be)
+    assert got["totals"]["rows"] == len(rows)
+    assert got["totals"]["duration_mod_p"] == sum(r[3] % 1000003 for r in rows)
+    tr = got["totals_read"]
+    assert tr["split"] and all(x["rows_read"] < x["rows"] for x in tr["split"])
+    # the whole-index groups reading answered half: read again per window and complete
+    assert tr["groups_whole_index"] == len(rows) // 2 and tr["groups_read"]["split"]
+    assert sum(got["groups"].values()) == len(rows)
+    # a window still short at the smallest size is unreadable, never a wrong value
+    with pytest.raises(rowcheck.RowCheckUnreadable, match="its reading"):
+        rowcheck.read_os({"os": {"engine_mode": "GENERAL"}}, "ix", "spans", backend=_GenOs(rows, partial_over=0))
