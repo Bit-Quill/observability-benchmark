@@ -308,3 +308,13 @@ def test_the_gen_schema_files_belong_to_gen_runs_only():
     assert schemas.is_gen({"os_logs_layout": {"layout": "ch-exact-gen"}}) and schemas.is_gen({"os_w2_layout": "gen"})
     assert not schemas.is_gen({"os_logs_layout": {"layout": "ch-exact-np"}})
     assert schemas.lock_gen({"schema_files": {"opensearch/gen/obench-w2-gen-index.json": "x"}})
+
+
+def test_a_label_relabel_keeps_quoted_decision_rows():
+    from obench.report import extos
+    dec = ('<section class="xe" id="ex-D-02" data-kind="Decision" data-x="1"><p>OS-OPT is managed OpenSearch_3.7'
+           '</p></section>')
+    t = "<p>OS-OPT 12 ms</p>" + dec + "<p>OS-OPT again</p>"
+    out = extos.relabel(t, "OS 3.9 general engine", external=False)
+    assert out == "<p>OS 3.9 general engine 12 ms</p>" + dec + "<p>OS 3.9 general engine again</p>"
+    assert extos.relabel(t, None) == t
