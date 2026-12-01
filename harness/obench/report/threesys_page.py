@@ -614,6 +614,12 @@ class Page:
                         x.get("attempt"), x.get("status"), x.get("started") or "?", x.get("ended") or "?",
                         ", ".join(x.get("gates_failed") or []) or "none")
                     out.append(self._one_load(s, r, x, "%s|lee|%s|%s|%s" % (pfx, s, r, x.get("attempt")), lab))
+        from .campaign_tests import override_text
+        ovs = ["%s, round %s: %s" % (sysname(s), e(str(r)), e(override_text(ov))) for s in ("ch", "opt", "gen", "ch2")
+               for r, ov in sorted(((M["load_errors"].get(s) or {}).get("override") or {}).items())]
+        ovp = ('<p><b>Load settings changed for a rerun (D-437):</b> %s. Every other load setting is the job\'s own; '
+               'the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(ovs)
+               ) if ovs else ""
         att = "".join("<li>Job %d (%s): %s</li>" % (j, e(M["groups"]["opt" if j == 1 else "gen"]), e("; ".join(
             "attempt %s %s to %s, %s%s" % (a.get("attempt"), a.get("start"), a.get("end"), a.get("outcome"),
                                           " (current)" if a.get("current") else "") for a in M["attempts"][j])) or
@@ -625,8 +631,8 @@ class Page:
                 'merged reports hold: each load\'s current attempt, then every earlier attempt of the same load unit '
                 '(rerun in place; only the current attempt is scored), each grouped by kind, status and type with '
                 'what happened to them, then each failed request. The attempts of each job and any superseded '
-                'runs:</p><ul class="small">%s%s</ul>%s' % (
-                    att, sup, "".join(out) or "<p>No load of either job recorded an error.</p>"))
+                'runs:</p><ul class="small">%s%s</ul>%s%s' % (
+                    att, sup, ovp, "".join(out) or "<p>No load of either job recorded an error.</p>"))
 
     # -- first run, window ---------------------------------------------------
     def first_run(self, pfx, full):

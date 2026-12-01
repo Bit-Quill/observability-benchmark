@@ -253,7 +253,10 @@ def _sections(d1, d2, run1, run2) -> dict:
             "timings": (ing.get("timings") or {}).get("1")}
         # every load error of every attempt, read whether or not the load has a result (a failed load has none):
         # the current attempt's (D-176) and those of each earlier attempt of a load unit rerun in place (D-427)
-        out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {}}
+        out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {},
+                                 # D-437: a rerun's load-setting override, per round
+                                 "override": {r: v["loader_override"] for r, v in (ing.get("rounds") or {}).items()
+                                              if (v or {}).get("loader_override")}}
         f = _pertest(d, "TC-SER-02")
         out["first"][s] = {q: (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") for q, v in f.items()
                            if (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") is not None}

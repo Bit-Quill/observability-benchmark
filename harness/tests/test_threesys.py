@@ -571,3 +571,20 @@ def test_the_detail_view_has_an_ecdf_panel(three_sys):
     for s in ("ch", "opt", "gen"):
         assert 'class="ec tk-%s"' % s in sec
     assert 'class="ec tk-ch ec-ch2"' in sec and "OS-GEN has failed executions" in sec
+
+
+def test_d437_a_reruns_load_setting_override_is_named_in_both_views(three_sys, tmp_path):
+    import shutil
+    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
+    shutil.copytree(three_sys["dirs"]["XS"], a)
+    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
+    f = b / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override"] = {"os_bulk_resend_cap": 1000}
+    f.write_text(json.dumps(doc))
+    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
+    for name in ("concise.html", "index.html"):
+        import html as H
+        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+        assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk re-send cap per " \
+               "client 1000" in t, name
