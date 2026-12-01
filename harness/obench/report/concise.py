@@ -73,7 +73,7 @@ white-space:nowrap;border:1px solid var(--warn-bd);background:var(--warn-bg);col
 .qp2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.qp2 pre{margin:2px 0 6px;max-height:260px;overflow:auto}
 .ql{font-size:11.5px;color:var(--muted)}section.cq{border-top:1px solid var(--grid);padding:6px 0 4px}
 section.cq h3{font-size:13.5px;margin:2px 0}section.cq .xk{font-size:12px;color:var(--muted);margin:0 0 4px}
-section.cq p{margin:3px 0}.cqn{font-size:12.5px;font-variant-numeric:tabular-nums}.warn{background:var(--warn-bg);
+section.cq p{margin:3px 0}.nn{font-size:10.5px;color:var(--muted)}.cqn{font-size:12.5px;font-variant-numeric:tabular-nums}.warn{background:var(--warn-bg);
 border-left:3px solid var(--warn-bd);padding:3px 8px}table.sbs2 th.ch{border-top:3px solid var(--ch)}
 table.sbs2 th.os{border-top:3px solid var(--os)}table.sbs2 td{padding:1px 6px;font-size:12px}
 .flds{columns:3 220px;font-size:12px}.flds div{break-inside:avoid}
@@ -101,6 +101,38 @@ def _n(x) -> str:
 def _geo(v):
     v = [x for x in v if x and x > 0]
     return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
+
+
+def _pv(k: str, v, text: str) -> str:
+    """D-442: a P95 figure the independent check (twosyscheck) recomputes: key, exact value, shown text."""
+    return '<span class="pv" data-k="%s" data-v="%r">%s</span>' % (escape(k), v, text)
+
+
+def _p95_cell(q, s) -> str:
+    """One system's P95 cell of a query: the value and, under 20 timed executions in a round, its count."""
+    p = q.get("p") or {}
+    v, n = p.get(s), p.get("n_" + s)
+    if v is None:
+        return "-"
+    k = "t|q|%s|p95|%s" % (q["id"], s)
+    return _pv(k, v, _ms(v)) + ((' <span class="nn">%s</span>' % _pv(k + "|n", n, "n=%d" % n)) if n and n < 20 else "")
+
+
+def _p95_tip(doc, q, s) -> str:
+    from .p95two import tip
+    return "; ".join(t for t in (tip(doc, q["id"], s, i) for i in range(len(q.get("per_" + s) or []))) if t)
+
+
+def _r95(q, extra=True) -> str:
+    p = q.get("p") or {}
+    if p.get("ratio") is None:
+        return "-"
+    k = "t|q|%s|r95" % q["id"]
+    return _pv(k, p["ratio"], _x(p["ratio"])) + ((' <span class="mut">[%s&ndash;%s]</span>' % (
+        _pv(k + "|lo", p["lo"], _x(p["lo"])), _pv(k + "|hi", p["hi"], _x(p["hi"])))) if extra else "")
+
+
+P95_NOTE = ("Numbers shown are P95; which system is lower and the no-difference band are decided on medians (D-441).")
 
 
 SPREAD_FLAG = 1.5          # D-183: rounds whose medians differ by this factor or more are listed above the latency table
@@ -177,8 +209,11 @@ def reason(per_run: list) -> str:
     return txt
 
 
-def query_rows(doc: dict, wa: dict, cat=None) -> list:
-    """Every catalog query of the appendix in catalog order, then any other query the campaign compared."""
+def query_rows(doc: dict, wa: dict, cat=None, P=None) -> list:
+    """Every catalog query of the appendix in catalog order, then any other query the campaign compared; "p" is the
+    query's P95 display block (D-442, obench.report.p95two)."""
+    from . import p95two
+    P = P if P is not None else p95two.block(doc)
     mg = doc.get("merged") or {}
     mq = mg.get("queries") or {}
     common = set((mg.get("common") or {}).get("ids") or [])
@@ -210,7 +245,8 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
                     "os": v.get("os_ms"), "ch": v.get("ch_ms"), "per_os": v.get("per_stack_os_ms") or [],
                     "per_ch": v.get("per_stack_ch_ms") or [], "readings": [] if uns else v.get("readings") or [],
                     "rd": w.get("rendered") or {}, "notes": notes.get(qid) or [],
-                    "text_note": str(w.get("report_note") or "").strip()})    # D-292
+                    "text_note": str(w.get("report_note") or "").strip(),    # D-292
+                    "p": (P["q"].get(qid) or {}) if qid in mq else {}})
     return out
 
 
@@ -236,7 +272,7 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
 
     if tid == "TC-SER-01" and o.get("geomean"):
         n = o.get("n") or 0
-        return "OS-OPT / CH %s over %d %s; per round %s" % (
+        return "OS-OPT / CH %s over %d %s on medians (the score); per round %s" % (
             _x(o["geomean"]), n, "query" if n == 1 else "queries", " / ".join("%.2f" % x for x in o.get("per_stack") or [] if x))
     if tid == "TC-SER-04":
         sec = ((doc.get("readings") or {}).get("headline") or {}).get("merged", {}).get("second") or {}
@@ -705,7 +741,10 @@ def dataset_html(doc: dict) -> str:
     return "".join(out)
 
 
-def kpis(doc: dict, qs: list, units: list) -> str:
+def kpis(doc: dict, qs: list, units: list, P=None) -> str:
+    from . import p95two
+    P = P if P is not None else p95two.block(doc)
+    po = P["overall"]
     o = (doc.get("merged") or {}).get("overall") or {}
     g = o.get("geomean")
     sc = [q for q in qs if q["status"] == "scored"]
@@ -720,20 +759,34 @@ def kpis(doc: dict, qs: list, units: list) -> str:
     os_leads = g is not None and 0 < g < 1
     lead = "OS-OPT" if os_leads else "CH"
     ratio_label = "CH latency / OS-OPT latency" if os_leads else "OS-OPT latency / CH latency"
+    # D-442: the tile shows the P95 ratio, the leader decided on the median headline (D-441)
+    pg, plo, phi = (po.get("geo"), po.get("lo"), po.get("hi"))
+    if pg and os_leads:
+        pg, plo, phi = 1 / pg, 1 / phi, 1 / plo
+    pval = _pv("t|ov|lead", pg, _x(pg)) if pg else _x(1 / g if os_leads else g)
+    pint = (' (95%% interval %s&ndash;%s)' % (_pv("t|ov|lead|lo", plo, _x(plo)), _pv("t|ov|lead|hi", phi, _x(phi)))
+            ) if pg and plo else ""
+    per95 = [x for x in po.get("per_stack") or [] if x]
     tiles = [
-        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: %s, geometric mean '
-         'over the %d queries every round scored%s</div></div>' % (
-             _x(1 / g if os_leads else g), lead, ratio_label, o.get("n") or len(sc), mf_mark(doc))),
+        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: %s, %s, '
+         'geometric mean over the %d queries every round scored%s%s; decided on medians%s</div></div>' % (
+             pval, lead, ratio_label, "P95 ratio" if pg else "median ratio (no execution lists recorded)",
+             o.get("n") or len(sc), pint, mf_mark(doc), (" (median ratio %s)" % _x(1 / g if os_leads else g)) if pg
+             else "")),
         ('<div class="k"><div class="v">%d / %d</div><div class="l">queries lower on CH in every round%s</div></div>' % (
             ch_all, len(sc), ("; %d lower on OS-OPT" % os_all) if os_all else "")),
-        ('<div class="k"><div class="v">%s</div><div class="l">per round (%d rounds, one fresh stack each)</div></div>' % (
-            ("%.2f&ndash;%.2f" % (min(per), max(per))) if per else "-", len(per))),
+        ('<div class="k"><div class="v">%s</div><div class="l">%s OS-OPT / CH per round (%d rounds, one fresh '
+         'stack each)</div></div>' % (
+            ("%s&ndash;%s" % (_pv("t|ov|per|min", min(per95), "%.2f" % min(per95)),
+                              _pv("t|ov|per|max", max(per95), "%.2f" % max(per95)))) if per95 else
+            ("%.2f&ndash;%.2f" % (min(per), max(per))) if per else "-", "P95 ratio" if per95 else "median ratio",
+            len(per95) if per95 else len(per))),
         ('<div class="k"><div class="v %s">%d / %d</div><div class="l">test units passed every gate</div></div>' % (
             "ok" if units and ok == len(units) else "bad", ok, len(units))),
         ('<div class="k"><div class="v">%d of %d</div><div class="l">queries scored; %d excluded, %d not timed%s</div></div>' % (
             len(sc), len(qs), sum(1 for q in qs if q["status"] == "excluded"), sum(1 for q in qs if q["status"] == "untimed"),
             "".join("; %d unscored (in no score)" % n for n in [sum(1 for q in qs if q["status"] == "unscored")] if n)))]
-    return '<div class="kp">%s</div>' % "".join(tiles)
+    return '<div class="kp">%s</div><p class="mut sm p95n">%s</p>' % ("".join(tiles), P95_NOTE)
 
 
 def tests_html(rows: list, full_ids: set) -> str:
@@ -761,7 +814,8 @@ def tests_html(rows: list, full_ids: set) -> str:
 
 class _Axis:
     def __init__(self, qs):
-        v = [x for q in qs for x in [q["os"], q["ch"]] + list(q["per_os"]) + list(q["per_ch"]) if x]
+        v = [x for q in qs for x in [(q.get("p") or {}).get("os"), (q.get("p") or {}).get("ch")]
+             + list((q.get("p") or {}).get("per_os") or []) + list((q.get("p") or {}).get("per_ch") or []) if x]
         self.lo = math.log10(max(min(v) * 0.7, 0.1)) if v else 0.0
         self.hi = math.log10(max(v) * 1.4) if v else 1.0
 
@@ -776,26 +830,28 @@ class _Axis:
             for i, t in enumerate(ts))
 
     def rounds(self, q) -> str:
-        """Each system's per-round medians as dots on its own lane, with a bar over the range they span (D-183)."""
+        """Each system's per-round P95s (D-442) as dots on its own lane, with a bar over the range they span (D-183)."""
         out = []
-        for side, vals, name in (("ch", q["per_ch"], "CH"), ("os", q["per_os"], "OS-OPT")):
+        p = q.get("p") or {}
+        for side, vals, name in (("ch", p.get("per_ch") or [], "CH"), ("os", p.get("per_os") or [], "OS-OPT")):
             xs = [self.x(v) for v in vals if v]
             out.append('<i class="rg %s" style="left:%.2f%%;width:%.2f%%"></i>' % (side, min(xs), max(max(xs) - min(xs), 0.4)))
-            out += ['<i class="p %s" style="left:%.2f%%" title="%s round %d: %s ms"></i>' % (side, self.x(v), name, i + 1, _ms(v))
-                    for i, v in enumerate(vals) if v]
-        label = "; ".join("%s rounds %s ms" % (name, ", ".join(_ms(v) for v in vals))
-                          for vals, name in ((q["per_os"], "OS-OPT"), (q["per_ch"], "CH")))
+            out += ['<i class="p %s" style="left:%.2f%%" title="%s round %d: P95 %s ms"></i>' % (
+                side, self.x(v), name, i + 1, _ms(v)) for i, v in enumerate(vals) if v]
+        label = "; ".join("%s rounds P95 %s ms" % (name, ", ".join(_ms(v) for v in vals))
+                          for vals, name in ((p.get("per_os") or [], "OS-OPT"), (p.get("per_ch") or [], "CH")))
         return '<div class="trk rr" role="img" aria-label="%s">%s</div>' % (escape(label), "".join(out))
 
     def dots(self, q) -> str:
-        if not (q["os"] and q["ch"]):
+        p = q.get("p") or {}
+        if not (p.get("os") and p.get("ch")):
             return '<span class="mut sm">not timed</span>'
         if _spread(q["per_os"]) and _spread(q["per_ch"]):
             return self.rounds(q)
-        a, b = self.x(q["ch"]), self.x(q["os"])
-        return ('<div class="trk" role="img" aria-label="OS-OPT %s ms, CH %s ms"><i class="ln" style="left:%.2f%%;'
+        a, b = self.x(p["ch"]), self.x(p["os"])
+        return ('<div class="trk" role="img" aria-label="OS-OPT P95 %s ms, CH P95 %s ms"><i class="ln" style="left:%.2f%%;'
                 'width:%.2f%%"></i><i class="d ch" style="left:%.2f%%"></i><i class="d os" style="left:%.2f%%"></i></div>'
-                % (_ms(q["os"]), _ms(q["ch"]), min(a, b), abs(a - b), a, b))
+                % (_ms(p["os"]), _ms(p["ch"]), min(a, b), abs(a - b), a, b))
 
 
 def _notes(q, tag="div") -> str:
@@ -852,38 +908,48 @@ def consistency_html(doc: dict, qs: list) -> str:
                 lead, table))
 
 
-def latency_html(doc: dict, qs: list) -> str:
-    cats = (doc.get("merged") or {}).get("categories") or {}
+def latency_html(doc: dict, qs: list, P=None) -> str:
+    from . import p95two
+    P = P if P is not None else p95two.block(doc)
+    cats = P["cats"]
     ax = _Axis(qs)
     multi = any(_spread(q["per_os"]) and _spread(q["per_ch"]) for q in qs)     # D-183: two or more rounds
     rows = []
     for lv in sorted({q["level"] for q in qs}):
         key = "lvl%d" % lv
         lab = CATS.label(key) if lv else "Other queries"
-        g = (cats.get(key) or {}).get("geomean")
+        g = cats.get(key)
         rows.append('<tr class="grp"><td colspan="%d">%s%s</td></tr>' % (8 if multi else 6, escape(lab), (
-            ' <span class="mut">OS-OPT / CH %s</span>' % _x(g)) if g else ""))
+            ' <span class="mut">OS-OPT / CH P95 %s</span>' % _pv("t|cat|%s|r95" % key, g, _x(g))) if g else ""))
         for q in [q for q in qs if q["level"] == lv]:
             qid = escape(q["id"])
             spreads = (_rsp(q["per_os"]) + _rsp(q["per_ch"])) if multi else ""
             rows.append('<tr id="lat-%s"%s><td><a href="#q-%s"><code>%s</code></a></td><td class="tl">%s%s%s</td>'
-                        '<td class="n cos">%s</td><td class="n cch">%s</td><td class="n">%s</td>%s<td class="db">%s</td></tr>'
+                        '<td class="n cos" title="%s">%s</td><td class="n cch" title="%s">%s</td><td class="n" title="%s">%s'
+                        '</td>%s<td class="db">%s</td></tr>'
                         % (qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
                            _badge(q), (('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "") + _notes(q),
-                           _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), spreads, ax.dots(q)))
+                           escape(_p95_tip(doc, q, "os")), _p95_cell(q, "os"), escape(_p95_tip(doc, q, "ch")),
+                           _p95_cell(q, "ch"), escape("median ratio %s, %s" % (_x(q["ratio"]), ", ".join(
+                               r for r in q["readings"] if r) or "no reading")), _r95(q, False), spreads, ax.dots(q)))
     return (('<p class="mut sm">%s The OS-OPT figures of these rounds were measured on indexes whose segment merges '
              'failed.</p>' % mf_mark(doc).strip() if mf_mark(doc) else "")
-            + '<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
-            '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT / CH, so '
-            'above 1 means CH is faster. Greyed queries are not in the headline figure, with the reason under the '
+            + '<p class="mut sm">Hot latency of each query: the P95 of its timed executions (with n=&hellip; where a '
+            'round had fewer than 20), the geometric mean over the rounds. <span class="dot os">'
+            '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT P95 / CH '
+            'P95, so above 1 means CH is faster. %s Hover a cell for the median, p90, p95, p99, max and n of each '
+            'round. Greyed queries are not in the headline figure, with the reason under the '
             'title. Click a query for its texts and per-round numbers.%s</p>%s'
-            '<table class="pq"><tr><th>query</th><th>title</th><th class="n">OS-OPT ms</th><th class="n">CH ms</th>'
-            '<th class="n">ratio</th>%s<th class="db">%s</th></tr>%s</table>' % (
-                (' With several rounds the plot shows each round&rsquo;s median as a dot and the range of the rounds as a '
+            '<table class="pq"><tr><th>query</th><th>title</th><th class="n">OS-OPT P95 ms</th><th class="n">CH P95 ms'
+            '</th><th class="n">P95 ratio</th>%s<th class="db">%s</th></tr>%s</table>' % (
+                P95_NOTE,
+                (' With several rounds the plot shows each round&rsquo;s P95 as a dot and the range of the rounds as a '
                  'bar<span class="lgd ch"></span>CH<span class="lgd os"></span>OS-OPT; a short bar means the rounds '
-                 'agree. Round spread = slowest / fastest round, in red at %.1f&times; or more.' % SPREAD_FLAG)
+                 'agree. Round spread = slowest / fastest round median (the noise rule, D-183), in red at %.1f&times; '
+                 'or more.' % SPREAD_FLAG)
                 if multi else "", consistency_html(doc, qs) if multi else "",
-                '<th class="rsp">OS-OPT<br>round spread</th><th class="rsp">CH<br>round spread</th>' if multi else "",
+                '<th class="rsp">OS-OPT<br>round spread (median)</th><th class="rsp">CH<br>round spread (median)</th>'
+                if multi else "",
                 ax.html(), "".join(rows)))
 
 
@@ -1147,15 +1213,19 @@ def _level_label(q: dict) -> str:
     return ("Level %d: %s" % (q["level"], q["level_label"])) if q.get("level_label") else CATS.label("lvl%d" % q["level"])
 
 
-def query_entry(q: dict, full_ids: set) -> str:
+def query_entry(q: dict, full_ids: set, doc=None) -> str:
+    doc = doc or {}
     qid = escape(q["id"])
     per = " / ".join(("%.2f" % x) if x else "-" for x in q["per"])
-    nums = ('<p class="cqn"><span class="cos">OS-OPT %s ms</span> &middot; <span class="cch">CH %s ms</span> &middot; '
-            'OS-OPT / CH <b>%s</b>%s</p>' % (_ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), (
-                " &middot; per round %s" % per) if len(q["per"]) > 1 else "")) if q["ratio"] else ""
-    if q["ratio"] and q["per_os"] and len(q["per_os"]) > 1:
-        nums += '<p class="cqn mut">per round, ms: %s</p>' % "; ".join(
-            "R%d OS-OPT %s, CH %s" % (i + 1, _ms(a), _ms(b)) for i, (a, b) in enumerate(zip(q["per_os"], q["per_ch"])))
+    p = q.get("p") or {}
+    nums = ('<p class="cqn"><span class="cos">OS-OPT P95 %s ms</span> &middot; <span class="cch">CH P95 %s ms</span> '
+            '&middot; OS-OPT / CH P95 <b>%s</b></p><p class="cqn mut">medians (decide which is lower): OS-OPT %s ms, '
+            'CH %s ms, ratio %s%s</p>' % (_p95_cell(q, "os"), _p95_cell(q, "ch"), _r95(q), _ms(q["os"]), _ms(q["ch"]),
+                                          _x(q["ratio"]), (" &middot; per round %s" % per) if len(q["per"]) > 1 else "")
+            ) if q["ratio"] and p.get("ratio") else ""
+    for s, nm in (("os", "OS-OPT"), ("ch", "CH")):
+        if nums and _p95_tip(doc, q, s):
+            nums += '<p class="cqn mut sm">%s %s</p>' % (nm, escape(_p95_tip(doc, q, s)))
     lit = q["rd"].get("literals") or {}
     rd_note = ('<p class="mut sm">As sent in round %s, literal set %s%s; other rounds and iterations draw other '
                'literals from the same rotation, the same on both systems.</p>' % (
@@ -1179,13 +1249,13 @@ def query_entry(q: dict, full_ids: set) -> str:
                 _pair(q["rd"]), full))
 
 
-def queries_html(qs: list, full_ids: set) -> str:
+def queries_html(qs: list, full_ids: set, doc=None) -> str:
     out = ['<p class="mut sm">Every query of the catalog, by level, with the texts sent to each system. A query id in '
            'the latency table opens its entry here in the side panel.</p>']
     for lv in sorted({q["level"] for q in qs}):
         out.append("<h3>%s</h3>" % escape(_level_label(next(q for q in qs if q["level"] == lv)) if lv else
                                           "Other queries"))
-        out += [query_entry(q, full_ids) for q in qs if q["level"] == lv]
+        out += [query_entry(q, full_ids, doc) for q in qs if q["level"] == lv]
     return "".join(out)
 
 
@@ -1277,17 +1347,19 @@ def window_html(doc: dict) -> str:
 
 
 def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozenset()) -> str:
-    qs = query_rows(doc, wa, cat)
+    from . import p95two
+    P = p95two.block(doc)                          # D-442: the P95 figures both views show
+    qs = query_rows(doc, wa, cat, P)
     units = _units(doc)
     trows = test_rows(doc, wa, qs)
     tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
     n = len(doc.get("runs") or [])
     from .reused import html as reused_html
-    secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
+    secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units, P) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
              + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc)),
-            ("latency", "Latency per query", latency_html(doc, qs))]
+            ("latency", "Latency per query", latency_html(doc, qs, P))]
     from .logslayout import html as layout_html
     lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)
     if lay:                                       # D-299: the OpenSearch logs layout and the pre-filter
@@ -1299,7 +1371,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs += [("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)],
                          str((doc.get("workload") or {}).get("id") or "w1"))),
-            ("queries", "Appendix 2. Query set", queries_html(qs, full_ids))]
+            ("queries", "Appendix 2. Query set", queries_html(qs, full_ids, doc))]
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>%s (concise)</title><style>%s</style></head><body>%s'
@@ -1361,7 +1433,12 @@ def main(argv=None) -> int:
     p = write(doc, out_dir, a.name or os.path.basename(out_dir), REPO_ROOT, full_html=full_html)
     if os.path.abspath(a.out_html) != p:
         os.replace(p, a.out_html)
-    print(a.out_html)
+    from . import twosyscheck           # D-442
+    chk = twosyscheck.check({"concise": open(a.out_html, encoding="utf-8").read()}, doc)
+    print("%s (P95 check: %d values, %d differences)" % (a.out_html, chk["values"], chk["differences"]))
+    if chk["differences"]:
+        print(json.dumps(chk["diffs"][:5]), file=sys.stderr)
+        return 1
     return 0
 
 

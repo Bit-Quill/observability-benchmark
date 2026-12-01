@@ -1304,17 +1304,31 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                  '(rounds that started after a change run the later tree, D-85). The common set is the queries every '
                  'round kept (D-114); the own set is the queries that round\'s answer gate kept.</p>'
                  + table(head, _stack_rows(runs, mg["per_run"]))))
+    from . import p95two
+    P95 = p95two.block({"runs": runs, "merged": mg, "tests": ct["data"]})      # D-442: the P95 figures shown
+    pv, pms, px = concise._pv, concise._ms, concise._x
+
+    def p95cat(k):
+        g = P95["cats"].get(k)
+        return pv("t|cat|%s|r95" % k, g, px(g)) if g else "n/a"
+
+    def p95ov():
+        o9 = P95["overall"]
+        return ("%s [%s, %s]" % (pv("t|ov|r95", o9["geo"], px(o9["geo"])), pv("t|ov|r95|lo", o9["lo"], px(o9["lo"])),
+                                 pv("t|ov|r95|hi", o9["hi"], px(o9["hi"])))) if o9["geo"] else "n/a"
+
     def crows(ks):
-        return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), _f(v["geomean"]), _f(v["spread"]),
+        return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), p95cat(k), _f(v["geomean"]), _f(v["spread"]),
                  ", ".join(_f(x) for x in v["per_stack"]), ", ".join(_f(x) for x in v["per_stack_own"])]
                 for k, v in mg["categories"].items() if k in ks]
     o = mg["overall"]
-    lrows = crows(CATS.levels()) + [["all (%d queries)" % o["n"], _f(o["geomean"]), _f(o["spread"]),
+    lrows = crows(CATS.levels()) + [["all (%d queries)" % o["n"], p95ov(), _f(o["geomean"]), _f(o["spread"]),
                                      ", ".join(_f(x) for x in o["per_stack"]),
                                      ", ".join("%s (%s)" % (_f(x), n if n is not None else "-")
                                                for x, n in zip(o["per_stack_own"], o["n_own"]))]]
     urows = crows(CATS.use_cases())
-    chead = ["OS-OPT/CH geomean", "between-round spread", "per round", "per round, own set (not merged)"]
+    chead = ["OS-OPT/CH P95 ratio, geomean (shown)", "OS-OPT/CH median geomean (the score)", "between-round spread",
+             "per round", "per round, own set (not merged)"]
     cview = [dict(p, run_id=r["run_id"]) for p, r in zip(mg["per_run"], runs)]
     from . import envinfo
     from ..catalog import REPO_ROOT as _ROOT
@@ -1332,7 +1346,9 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
                  'same %d queries, the ones every round kept (D-114, listed in the next section with the exclusions); '
                  'each round\'s own-set figure, over the queries its answer gate kept, is shown beside it and does not '
-                 'enter the merged figures. %s</p>' % (mg["common"]["n"], CATS.NOTE) + QLAYOUT_NOTE
+                 'enter the merged figures. %s The first column is the geometric mean of the per-query P95 ratios '
+                 '(D-442); every other column is on medians. %s</p>' % (mg["common"]["n"], CATS.NOTE, concise.P95_NOTE)
+                 + QLAYOUT_NOTE
                  + viz.categories(cview, mg) + "<h3>By level</h3>" + table(["level"] + chead, lrows)
                  + "<h3>By use case</h3>" + table(["use case"] + chead, urows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
@@ -1354,17 +1370,38 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     prev = any(r.get("ch_layout_previous") for r in runs)
     er = extra_round(runs)
     from . import readings_html
+    def p95q(q, s):
+        x = P95["q"].get(q) or {}
+        if x.get(s) is None:
+            return "n/a"
+        k = "t|q|%s|p95|%s" % (q, s)
+        n = x.get("n_" + s)
+        return ("n", pv(k, x[s], pms(x[s])) + ((" " + pv(k + "|n", n, "n=%d" % n)) if n and n < 20 else ""))
+
+    def r95q(q):
+        x = P95["q"].get(q) or {}
+        if x.get("ratio") is None:
+            return "n/a"
+        k = "t|q|%s|r95" % q
+        c = _ratio_cell((mg["queries"].get(q) or {}).get("geomean"))
+        return (c[0] if isinstance(c, tuple) else "n", "%s [%s, %s]" % (
+            pv(k, x["ratio"], px(x["ratio"])), pv(k + "|lo", x["lo"], px(x["lo"])), pv(k + "|hi", x["hi"], px(x["hi"]))))
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
-        chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
+        chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q),
+              p95q(q, "os"), p95q(q, "ch"), r95q(q), _f(v["geomean"]), _f(v["spread"]), v["n"],
               ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
-    secs.append(("queries", "Latency per query", mfl + '<p class="note">Levels: %s. OS-OPT/CH ratio of the hot medians per '
-                 'query, by level; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
-                 'latency). Each query id opens its texts on both systems, its latency per round and its answer '
-                 'check. Click a column heading to sort.</p>' % ", ".join(
+    secs.append(("queries", "Latency per query", mfl + ('<p class="note">Levels: %s. Per query, each system\'s P95 '
+                 'of its timed executions (n=&hellip; where a round had fewer than 20; the geometric mean over the '
+                 'rounds) and the OS-OPT/CH P95 ratio with its 95%% interval (D-442); the median ratio per query, the '
+                 'chart, the spread and the per-round ratios are the scored medians. Above 1: CH lower latency (the '
+                 'coloured edge of a ratio cell marks the system with the lower latency, decided on medians). ' +
+                 concise.P95_NOTE + ' Each query id opens its texts on both systems, its latency per round and its answer '
+                 'check. Click a column heading to sort.</p>') % ", ".join(
                      "<!--x:cat:%s=%s-->" % (k, CATS.short(k)) for k in mg["categories"] if k.startswith("lvl"))
                  + viz.ratios(mg["queries"], campaign_tests._qkey)
-                 + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
-                                                     "per round"], qrows) + "</div>" + extra_round_html(er)))
+                 + '<div class="sortable">' + table(["query", "OS-OPT P95 ms", "CH P95 ms", "OS-OPT/CH P95 ratio [95% CI]",
+                                                     "median ratio (the score)", "between-round spread", "rounds",
+                                                     "per round (median)"], qrows) + "</div>" + extra_round_html(er)))
     secs += ct["head"]
     ing2 = ingest_same_rows(list(run_paths) + list(post_paths or []))
     if ing2:
@@ -1465,6 +1502,11 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",
                     "knees": "throughput"}
     glance = reused_mod.html(doc.get("reused_data")) + ex.glance(deviation)       # D-294: the rerun's scope first
+    if P95["overall"]["geo"]:          # D-442: the P95 reading of the headline, which stays on medians
+        glance += ('<p class="note" id="p95-glance">P95: OS-OPT/CH P95 ratio, geometric mean over the %d queries of the '
+                   'headline, %s; per round %s. %s</p>' % (P95["overall"]["n"], p95ov(), ", ".join(
+                       pv("t|ov|r95|%d" % i, x, px(x)) for i, x in enumerate(P95["overall"]["per_stack"]) if x),
+                       concise.P95_NOTE))
     add_readings(secs, ex)
     body = "".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
         '<p class="note grpref">Test group: <!--x:grp:%s=%s--></p>' % (group_of_sec[a], escape(dict(
@@ -1513,6 +1555,10 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
         extos.relabel_file(cp, ext_label, ext)
     osengine.relabel_file(cp, os_mode())
     fill_files(out_dir, known)
+    from . import twosyscheck           # D-442: the build refuses a P95 figure the independent check does not reproduce
+    chk = twosyscheck.check_dir(out_dir)
+    if chk["differences"]:
+        raise RuntimeError("P95 check of %s: %d differences, first %s" % (out_dir, chk["differences"], chk["diffs"][:3]))
     return p
 
 

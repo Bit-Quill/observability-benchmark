@@ -692,3 +692,39 @@ def test_d448_a_request_the_load_did_not_receive_is_named_as_not_applied(three_s
         assert "client cli-a: 0 whole-bulk re-sends of 185,166 bulk requests (D-176 cap at that count: 50); client " \
                "cli-b: 3 whole-bulk re-sends of 184,900 bulk requests" in t, name
         assert "Load settings changed for a rerun (D-437)" not in t, name
+
+
+# ------------------------------------------------------------------ D-442: the two-system pages show P95
+
+def test_d442_two_system_concise_shows_p95_and_the_check_reproduces_it(three_sys):
+    import numpy as np
+    from obench.report import concise, p95two, twosyscheck
+    rng = np.random.default_rng(7)
+    ex = {q: {s: [float(round(x, 3)) for x in rng.lognormal(np.log(m), 0.3, n)] for s, m in (("os", a), ("ch", b))}
+          for q, a, b, n in (("Q1", 20.0, 10.0, 20), ("Q2", 50.0, 60.0, 5), ("Q3", 8.0, 4.0, 20))}
+    mq = {q: {"geomean": float(np.median(v["os"]) / np.median(v["ch"])), "per_stack": [None], "n": 1, "common": True,
+              "os_ms": float(np.median(v["os"])), "ch_ms": float(np.median(v["ch"])),
+              "per_stack_os_ms": [float(np.median(v["os"]))], "per_stack_ch_ms": [float(np.median(v["ch"]))],
+              "readings": ["lower latency: ch"]} for q, v in ex.items()}
+    doc = {"runs": [{"run_id": "r1", "rounds": [1]}],
+           "merged": {"queries": mq, "common": {"ids": sorted(ex)}, "overall": {"geomean": 1.5, "n": 3, "per_stack": [1.5]},
+                      "categories": {}},
+           "tests": {"per_test": {"TC-SER-01": {q: {s: {"rounds": {"1": {"ms": v[s]}}} for s in v} for q, v in ex.items()}}}}
+    P0 = p95two.block(doc)
+    qs = concise.query_rows(doc, {}, None, P0)
+    page = concise.kpis(doc, qs, [], P0) + concise.latency_html(doc, qs, P0) + concise.queries_html(qs, set(), doc)
+    res = twosyscheck.check({"concise": page}, doc)
+    assert res["values"] > 0 and res["differences"] == 0, res["diffs"]
+    assert concise.P95_NOTE in page and "OS-OPT P95 ms" in page
+    P = p95two.block(doc)
+    ser = doc["tests"]["per_test"]["TC-SER-01"]
+    q = next(q for q in P["overall"]["ids"])
+    ms = ser[q]["os"]["rounds"][str(doc["runs"][0]["rounds"][0])]["ms"]
+    assert P["q"][q]["os"] == pytest.approx(float(np.percentile(ms, 95)), rel=1e-12)
+    assert 'data-k="t|q|Q2|p95|os|n" data-v="5">n=5' in page           # fewer than 20 executions: the count
+    assert doc["merged"]["overall"]["geomean"] == 1.5                     # the stored score is untouched
+    k = 'data-k="t|q|%s|r95" data-v="' % q
+    i = page.index(k) + len(k)
+    j = page.index('"', i)
+    bad = page[:i] + repr(float(page[i:j]) * 1.01) + page[j:]
+    assert {d["key"] for d in twosyscheck.check({"concise": bad}, doc)["diffs"]} == {"t|q|%s|r95" % q}
