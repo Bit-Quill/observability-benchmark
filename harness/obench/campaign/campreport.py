@@ -703,6 +703,7 @@ def step(eng, rp) -> None:
         eng.event(None, "report_failed", "merged report %s failed in step %s: %s" % (
             rp["dir"], rp.get("step"), rp.get("error")), "alert")
     eng.save(upload=True)
+    build_threesys(eng)                # D-429: each group G with its G-GEN, once both are ready
     build_summary(eng)                 # D-366: once no merged report of the campaign is building or due
 
 
@@ -755,6 +756,114 @@ def build_summary(eng) -> dict | None:
     except Exception as e:  # noqa: BLE001
         eng.log("summary: state not saved: %s" % e)
     return rec
+
+
+GEN_SUFFIX = "-GEN"
+THREESYS_SUFFIX = "-3SYS"
+THREESYS_FILES = ("concise.html", "index.html", "report-3sys.json", "check.json")
+
+
+def _mtime(p) -> float | None:
+    try:
+        return os.path.getmtime(str(p))
+    except OSError:
+        return None
+
+
+def build_threesys(eng) -> list:
+    """D-429: the three-system round report (obench.report.threesys) of each group G whose group G-GEN of the same
+    campaign has a ready merged report too, built into <home>/www/reports/<campaign>-<G>-3SYS/ (concise.html,
+    index.html, report-3sys.json, check.json) and installed in one rename, beside the other report directories.
+    It is built again only when either input's campaign-report.json is newer than the installed report (or than
+    the inputs a failed build was refused on). State `campaign_threesys[<G>]` {state: ready|failed, started, ended,
+    inputs, dir, error, inputs_mtime}; events threesys_ready and threesys_failed. A campaign without a -GEN group
+    does nothing. A -GEN group without its G, or a G with no -GEN group in a campaign that has them, writes nothing
+    and is logged once. A failure (a refused pair, a check difference, any error) is logged and recorded, and never
+    stops or fails the campaign or another report (nothing is raised). Returns the records written this call."""
+    out = []
+    try:
+        gs = [g for g in groups(eng) if g]
+        gens = [g for g in gs if g.endswith(GEN_SUFFIX)]
+        if not gens:
+            return out
+        st = eng.state.setdefault("campaign_threesys", {})
+        www = eng.home / "www" / "reports"
+        pairs = []
+        for g in gs:
+            if g.endswith(GEN_SUFFIX):
+                if g[:-len(GEN_SUFFIX)] not in gs:
+                    why = "group %s has no group %s; no three-system report" % (g, g[:-len(GEN_SUFFIX)])
+                    if (st.get(g) or {}).get("error") != why:
+                        eng.log("threesys: %s" % why)
+                        st[g] = {"state": "unpaired", "error": why, "dir": None}
+                continue
+            if g + GEN_SUFFIX not in gs:
+                why = "group %s has no group %s; no three-system report" % (g, g + GEN_SUFFIX)
+                if (st.get(g) or {}).get("error") != why:
+                    eng.log("threesys: %s" % why)
+                    st[g] = {"state": "unpaired", "error": why, "dir": None}
+                continue
+            pairs.append((g, g + GEN_SUFFIX))
+    except Exception as e:  # noqa: BLE001  the three-system report never touches the campaign
+        eng.log("threesys: not started: %s: %s" % (type(e).__name__, e))
+        return out
+    for g, gg in pairs:
+        try:
+            a, b = get_rp(eng, g), get_rp(eng, gg)
+            if a.get("state") != "ready" or b.get("state") != "ready":
+                continue                       # built once both are ready
+            ins = [a.get("dir"), b.get("dir")]
+            files = [www / d / "campaign-report.json" for d in ins if d]
+            if len(files) != 2 or not all(f.is_file() for f in files):
+                continue
+            latest = max(_mtime(f) for f in files)
+            name = report_name(eng, g) + THREESYS_SUFFIX
+            built = _mtime(www / name / "report-3sys.json")
+            prev = st.get(g) or {}
+            if built is not None and built >= latest and prev.get("inputs") == ins:
+                continue                       # installed and no input is newer
+            if prev.get("state") == "failed" and prev.get("inputs") == ins and \
+                    float(prev.get("inputs_mtime") or 0) >= latest:
+                continue                       # refused on these same inputs already
+        except Exception as e:  # noqa: BLE001
+            eng.log("threesys: %s not started: %s: %s" % (g, type(e).__name__, e))
+            continue
+        rec = {"state": "building", "started": _iso(), "ended": None, "inputs": ins, "dir": name, "error": None,
+               "inputs_mtime": latest}
+        try:
+            from ..report import threesys
+            work = eng.home / "campaign-report" / name
+            if work.exists():
+                shutil.rmtree(work)
+            lines = []
+            rc = threesys.write(str(www / ins[0]), str(www / ins[1]), str(work), log=lines.append)
+            for ln in lines[-20:]:
+                eng.log("threesys: %s" % ln)
+            if rc != 0:
+                raise RuntimeError("its independent check found differences (rc %d); nothing installed" % rc)
+            if sorted(p.name for p in work.iterdir()) != sorted(THREESYS_FILES):
+                raise RuntimeError("the build wrote %s" % sorted(p.name for p in work.iterdir()))
+            install(str(work), str(www), name)
+            rec.update(state="ready", ended=_iso())
+            eng.event(None, "threesys_ready", "three-system report ready: www/reports/%s/ (from %s and %s)"
+                      % (name, ins[0], ins[1]))
+        except Exception as e:  # noqa: BLE001  logged and recorded; the campaign and the other reports carry on
+            rec.update(state="failed", ended=_iso(), error="%s: %s" % (type(e).__name__, str(e)[:500]))
+            eng.log("threesys: %s FAILED %s" % (g, rec["error"]))
+            eng.event(None, "threesys_failed", "three-system report %s not built (the campaign is not affected): %s"
+                      % (name, rec["error"]), "warn")
+            try:
+                shutil.rmtree(eng.home / "campaign-report" / name, ignore_errors=True)
+            except Exception:  # noqa: BLE001
+                pass
+        st[g] = rec
+        out.append(rec)
+    if out:
+        try:
+            eng.save(upload=True)
+        except Exception as e:  # noqa: BLE001
+            eng.log("threesys: state not saved: %s" % e)
+    return out
 
 
 ENGINE_FRESH_S = 600      # an engine saves its state every poll; older than this, no engine is running

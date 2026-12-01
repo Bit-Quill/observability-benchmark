@@ -249,3 +249,137 @@ def test_axis_labels_stay_inside_the_plot():
         assert cx - half >= 1 and cx + half <= P.W_DOT - 1 and (">%s<" % lab) in P.tick_label(xx, lab)
     axis = P.Page._axis_svg(P.Page.__new__(P.Page), 10.0, 100000.0)
     assert re.findall(r">([^<]+)</text>", axis) == ["10 ms", "100 ms", "1 s", "10 s", "100 s"]
+
+
+# ------------------------------------------------------------------ D-429: the engine hook (campreport)
+
+class _Eng:
+    def __init__(self, home):
+        import types
+        self.home = home
+        self.spec = types.SimpleNamespace(name="camp", jobs=[])
+        self.state, self.events, self.logs, self.saved = {}, [], [], 0
+
+    def event(self, job, kind, text, level="info"):
+        self.events.append((kind, text, level))
+
+    def log(self, m):
+        self.logs.append(m)
+
+    def save(self, upload=False):
+        self.saved += 1
+
+
+def _engine(tmp_path, three_sys, monkeypatch, gs, ready=None):
+    import shutil
+    from obench.campaign import campreport
+    eng = _Eng(tmp_path / "home")
+    www = eng.home / "www" / "reports"
+    www.mkdir(parents=True)
+    dirs = {}
+    for g in gs:
+        src = three_sys["dirs"]["XS-GEN" if g.endswith("-GEN") else "XS"]
+        dirs[g] = "camp-" + g
+        shutil.copytree(src, www / dirs[g])
+    ready = set(gs) if ready is None else set(ready)
+    monkeypatch.setattr(campreport, "groups", lambda e: list(gs) or [None])
+    monkeypatch.setattr(campreport, "get_rp", lambda e, g=None: {"state": "ready" if g in ready else "building",
+                                                                  "dir": dirs.get(g)})
+    return eng, www, campreport
+
+
+def test_engine_builds_the_three_system_report_once_both_groups_are_ready(tmp_path, three_sys, monkeypatch):
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN"], ready=["XS"])
+    assert cr.build_threesys(eng) == [] and not (www / "camp-XS-3SYS").exists()      # G-GEN still building
+    eng2, www, cr = _engine(tmp_path / "b", three_sys, monkeypatch, ["XS", "XS-GEN"])
+    recs = cr.build_threesys(eng2)
+    assert [r["state"] for r in recs] == ["ready"] and eng2.state["campaign_threesys"]["XS"] is recs[0]
+    assert recs[0]["inputs"] == ["camp-XS", "camp-XS-GEN"] and recs[0]["dir"] == "camp-XS-3SYS"
+    d = www / "camp-XS-3SYS"
+    assert sorted(p.name for p in d.iterdir()) == ["check.json", "concise.html", "index.html", "report-3sys.json"]
+    assert json.loads((d / "check.json").read_text())["differences"] == 0
+    assert [k for k, *_ in eng2.events] == ["threesys_ready"] and eng2.saved == 1
+    assert not (eng2.home / "campaign-report" / "camp-XS-3SYS").exists()
+    # built again only when an input is newer than the installed report
+    assert cr.build_threesys(eng2) == [] and len(eng2.events) == 1
+    import os
+    import time
+    t = time.time() + 5
+    os.utime(www / "camp-XS-GEN" / "campaign-report.json", (t, t))
+    assert [r["state"] for r in cr.build_threesys(eng2)] == ["ready"] and len(eng2.events) == 2
+
+
+def test_engine_without_gen_groups_does_nothing(tmp_path, three_sys, monkeypatch):
+    for gs in (["XS", "S-A"], []):
+        eng, www, cr = _engine(tmp_path / ("x%d" % len(gs)), three_sys, monkeypatch, gs)
+        assert cr.build_threesys(eng) == []
+        assert eng.state == {} and eng.events == [] and eng.logs == [] and eng.saved == 0
+        assert not any(p.name.endswith("-3SYS") for p in www.iterdir())
+
+
+def test_engine_logs_an_unpaired_group_once_and_writes_nothing(tmp_path, three_sys, monkeypatch):
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN", "S-A", "M-GEN"])
+    recs = cr.build_threesys(eng)
+    assert [r["dir"] for r in recs] == ["camp-XS-3SYS"]
+    st = eng.state["campaign_threesys"]
+    assert st["S-A"]["state"] == st["M-GEN"]["state"] == "unpaired"
+    n = len(eng.logs)
+    cr.build_threesys(eng)
+    assert len(eng.logs) == n and not (www / "camp-S-A-3SYS").exists() and not (www / "camp-M-3SYS").exists()
+
+
+def test_engine_failure_is_isolated_and_not_retried_on_the_same_inputs(tmp_path, three_sys, monkeypatch):
+    eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN", "S", "S-GEN"])
+    # S and S-GEN hold the pair the wrong way round: the build refuses it; XS is still built
+    import shutil
+    for a, b in (("camp-S", "camp-S-GEN"),):
+        shutil.move(str(www / a), str(www / "tmp"))
+        shutil.move(str(www / b), str(www / a))
+        shutil.move(str(www / "tmp"), str(www / b))
+    recs = {r["dir"]: r for r in cr.build_threesys(eng)}
+    assert recs["camp-XS-3SYS"]["state"] == "ready" and recs["camp-S-3SYS"]["state"] == "failed"
+    assert "not OPTIMIZED" in recs["camp-S-3SYS"]["error"] and not (www / "camp-S-3SYS").exists()
+    assert not (eng.home / "campaign-report" / "camp-S-3SYS").exists()
+    assert sorted(k for k, *_ in eng.events) == ["threesys_failed", "threesys_ready"]
+    assert cr.build_threesys(eng) == []                                     # same inputs: not tried again
+    # an error inside the build is recorded too, and nothing is raised
+    monkeypatch.setattr(threesys, "write", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    import os
+    import time
+    t = time.time() + 5
+    os.utime(www / "camp-XS" / "campaign-report.json", (t, t))
+    recs = cr.build_threesys(eng)
+    assert [r["state"] for r in recs] == ["failed"] and "disk full" in recs[0]["error"]
+    assert (www / "camp-XS-3SYS" / "concise.html").is_file()                 # the installed report is kept
+
+
+def test_report_step_builds_the_three_system_report_before_the_summary(monkeypatch, tmp_path):
+    from obench.campaign import campreport
+    calls = []
+    monkeypatch.setattr(campreport, "build_threesys", lambda e: calls.append("3sys"))
+    monkeypatch.setattr(campreport, "build_summary", lambda e: calls.append("summary"))
+    eng = _Eng(tmp_path)
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "progress.json").write_text(json.dumps({"state": "ready", "ended": "2026-12-01T00:00:00Z"}))
+    campreport.step(eng, {"work": str(work), "started": "2026-12-01T00:00:00Z", "dir": "camp-XS", "pid": None})
+    assert calls == ["3sys", "summary"]
+
+
+def test_the_publisher_publishes_a_three_system_report_beside_the_merged_reports(tmp_path, three_sys):
+    import shutil
+    from obench.mc import publish as P
+    from test_reports import home
+    b, h = home(tmp_path)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    shutil.copytree(three_sys["out"], h / "www" / "reports" / "c1-XS-3SYS")
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    camp = {"campaign": "c1", "jobs": []}
+    assert pub.publish_merged_reports(camp, st) == []
+    out = tmp_path / "out" / "reports"
+    assert (out / "merged-c1-XS-3SYS.html").is_file() and (out / "merged-c1-XS-3SYS--concise.html").is_file()
+    assert json.loads((out / "merged-c1-XS-3SYS.json").read_text())["kind"] == "three-system-round"
+    assert 'href="merged-c1-XS-3SYS.html' in (out / "merged-c1-XS-3SYS--concise.html").read_text()
+    ent = camp["merged_reports"][0]
+    assert ent["dir"] == "c1-XS-3SYS" and ent["concise"].endswith("merged-c1-XS-3SYS--concise.html")
+    assert P.Publisher.report_rank("c1", "c1-XS-3SYS", ["XS", "XS-GEN"]) == 0     # never the primary report

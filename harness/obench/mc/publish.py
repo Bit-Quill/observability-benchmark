@@ -1053,6 +1053,7 @@ class Publisher:
         return errs
 
     MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
+    THREESYS = "-3SYS"            # D-429: the engine's three-system round reports beside the merged reports
     campaign_ids: tuple = ()      # every registered campaign id, set by MultiPublisher each cycle
     key: str | None = None        # the campaign's key in the dashboard (hub: <deployment>-<campaign>), set by MultiPublisher
     deployment: str | None = None  # the deployment the campaign belongs to (hub mode)
@@ -1156,8 +1157,10 @@ class Publisher:
             # D-121: the answer evidence (an index and one file per round), when the report has it
             ev = [("json", f.name, "application/json", "-" + f.name[:-5]) for f in sorted(x["path"].glob(
                 "evidence*.json")) if self.EVIDENCE_FILE.match(f.name)]
+            # D-429: a three-system round report (<campaign>-<G>-3SYS) carries report-3sys.json, not a merged report
+            data = "report-3sys.json" if x["dir"].endswith(self.THREESYS) else "campaign-report.json"
             for ext, src, ctype, tag in [("html", "index.html", "text/html; charset=utf-8", ""),
-                                         ("json", "campaign-report.json", "application/json", "")] + ev:
+                                         ("json", data, "application/json", "")] + ev:
                 f = "merged-%s%s.%s" % (x["dir"], tag, ext)
                 try:
                     full = src == "index.html"       # the full merged report: its EC2 host table is kept

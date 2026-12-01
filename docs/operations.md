@@ -534,6 +534,12 @@ plot on one shared log axis inside each table row, because positions on a common
 than bar lengths and a log axis keeps millisecond and multi-second queries readable together. The two-system reports
 stay as they are and remain each job's record.
 
+The campaign engine builds it by itself (D-429): once a group G and its group G-GEN of the same campaign both have a
+ready merged report, it writes `<home>/www/reports/<campaign>-<G>-3SYS/` and builds it again when either merged report
+is rebuilt. The engine log (`threesys:` lines), the events threesys_ready / threesys_failed and the state key
+`campaign_threesys` say what happened; a failure never affects the campaign or its other reports. Mission Control
+lists it with the campaign's merged reports (merged-<campaign>-<G>-3SYS.html and its concise view).
+
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
 
