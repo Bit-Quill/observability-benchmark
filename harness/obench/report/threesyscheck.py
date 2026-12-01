@@ -235,21 +235,29 @@ class Truth:
             if what == "sec":
                 return rr["seconds"], "%s s" % _r(rr["seconds"], 1)
             return rr["rows_per_s"], "{:,}".format(int(_r(rr["rows_per_s"], 0)))
-        if p0 == "le":
-            s, rnd, t = parts[1], parts[2], parts[3]
+        if p0 in ("le", "lee"):
+            s, rnd = parts[1], parts[2]
             j, k = self.where[s]
-            v = self.pt(j, "TC-ING-01")[k]["load_errors"][rnd]
-            if parts[4] == "wr":
-                x = v["with_retries"]["bulks_resent" if parts[5] == "b" else "items_resent_total"] or 0
+            ing = self.pt(j, "TC-ING-01")[k]
+            if p0 == "le":
+                v, rest = ing["load_errors"][rnd], parts[3:]
+            else:
+                v = [x for x in ing["load_errors_earlier"][rnd] if str(x.get("attempt")) == parts[3]][0]
+                rest = parts[4:]
+            if rest[0] == "wr":
+                x = v["with_retries"]["bulks_resent" if rest[1] == "b" else "items_resent_total"] or 0
                 return x, t_int(x)
-            tv = v["targets"][t]
-            if parts[4].startswith("g"):
-                g = tv["groups"][int(parts[4][1:])]
+            tv = v["targets"][rest[0]]
+            if rest[1] == "more":
+                x = (tv.get("requests_total") or 0) - len(tv.get("requests") or [])
+                return x, t_int(x)
+            if rest[1].startswith("g"):
+                g = tv["groups"][int(rest[1][1:])]
                 x = g[{"count": "count", "resent": "resent", "acc": "accepted_after_resend", "unres": "unresolved",
-                       "nst": "not_stored"}[parts[5]]] or 0
+                       "nst": "not_stored"}[rest[2]]] or 0
                 return x, t_int(x)
-            rq = tv["requests"][int(parts[4][1:])]
-            if parts[5] == "el":
+            rq = tv["requests"][int(rest[1][1:])]
+            if rest[2] == "el":
                 return rq["elapsed_ms"], "%s" % _r(rq["elapsed_ms"], 1)
             return rq["count"] or 0, t_int(rq["count"] or 0)
         if p0 == "fr":
@@ -308,6 +316,20 @@ class Truth:
             return x, "%s%%" % _r(x * 100, 1)
         raise KeyError(parts)
 
+    def load_error_keys(self, pfx):
+        """The count key of every error group and failed request of every load attempt both documents hold."""
+        out = []
+        for s, (j, k) in self.where.items():
+            ing = self.pt(j, "TC-ING-01").get(k) or {}
+            loads = [("%s|le|%s|%s" % (pfx, s, r), v) for r, v in (ing.get("load_errors") or {}).items()]
+            loads += [("%s|lee|%s|%s|%s" % (pfx, s, r, x.get("attempt")), x)
+                      for r, lst in (ing.get("load_errors_earlier") or {}).items() for x in lst]
+            for kk, v in loads:
+                for t, tv in (v.get("targets") or {}).items():
+                    out += ["%s|%s|g%d|count" % (kk, t, i) for i in range(len(tv.get("groups") or []))]
+                    out += ["%s|%s|r%d|cnt" % (kk, t, i) for i in range(len(tv.get("requests") or []))]
+        return out
+
     def _tot(self, kind, s):
         j, k = self.where[s]
         if kind == "sto":
@@ -355,4 +377,11 @@ def check(pages: dict, f1: str, f2: str) -> dict:
             elif shown != wtext:
                 diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": wtext})
     diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
+    # every load error of every attempt of both jobs must be on both pages (D-176, D-427)
+    for name, page in pages.items():
+        pfx = "f" if name == "full" else "c"
+        keys = {html.unescape(k) for k, _, _ in SPAN.findall(page)}
+        for want in T.load_error_keys(pfx):
+            if want not in keys:
+                diffs.append({"page": name, "key": want, "missing": "a load error of the documents is not shown"})
     return {"values": n, "differences": len(diffs), "diffs": diffs}

@@ -29,9 +29,19 @@ LE = {"1": {"targets": {"logs": {
                   "outcome": "re-sent"}]}},
     "status": "done", "with_retries": {"items_resent": {"429": 7}, "items_resent_total": 7, "bulks_resent": 2,
                                        "retry_s": 8.2}}}
+# D-427: the same load's first attempt, rerun in place after a whole-bulk 503 stopped it
+LE_EARLIER = {"1": [{"targets": {"logs": {
+    "groups": [{"kind": "bulk", "status": "503", "type": "-", "count": 1, "first": "2026-12-01T08:10:00.000Z",
+                "last": "2026-12-01T08:10:00.000Z", "resent": 0, "accepted_after_resend": None, "unresolved": 1,
+                "not_stored": 4100, "example": "503 Service Unavailable earlier"}],
+    "requests": [{"client": "cli-b", "started_utc": "2026-12-01T08:10:00.000Z", "elapsed_ms": 12.5,
+                  "http_status": 503, "file": "part-000007.parquet", "bulk": 3, "attempt": 0, "count": 4100,
+                  "outcome": "load stopped", "error": "503 Service Unavailable earlier"}]}},
+    "evidence": "evidence-loaderr-r1-os-run-a1.json", "status": "failed", "attempt": 1, "gates_failed": ["G-03"],
+    "started": "2026-12-01T08:00:00Z", "ended": "2026-12-01T08:10:05Z"}]}
 
 
-def _enrich(doc, sto, rate, load_errors=None):
+def _enrich(doc, sto, rate, load_errors=None, earlier=None):
     """What the D-418 fixture's minimal merged report leaves out and a real one holds: the drift p90 of each system,
     per-target storage, the load rounds (and load errors), and the dataset manifest."""
     run = doc["runs"][0]["run_id"]
@@ -47,6 +57,8 @@ def _enrich(doc, sto, rate, load_errors=None):
         pt["TC-ING-01"][s]["timings"] = {"1": {"logs": {"time_to_queryable_s": 1.5, "time_to_settled_s": 9.25}}}
     if load_errors:
         pt["TC-ING-01"]["os"]["load_errors"] = load_errors
+    if earlier:
+        pt["TC-ING-01"]["os"]["load_errors_earlier"] = earlier
     doc["systems"]["datasets"] = {k: {"manifest_sha256": "ab" * 32} for k in doc["systems"]["datasets"]}
     doc["catalog"]["categories"] = {q: ["lvl1"] for q in doc["catalog"]["titles"]}
     doc["catalog"]["order"] = ["lvl1"]
@@ -59,12 +71,12 @@ def three_sys(built, tmp_path_factory):  # noqa: F811
     tmp = tmp_path_factory.mktemp("three-sys")
     d = built["data"]["XS"]
     out = {}
-    for g, sto, rate, aa, le in (("XS", {"os": (3000, 2000), "ch": (1000, 900)}, {"os": 100.0, "ch": 900.0},
-                                  {"os": 0.03, "ch": 0.04}, None),
-                                 ("XS-GEN", {"os": (4000, 2500), "ch": (1000, 900)}, {"os": 80.0, "ch": 900.0},
-                                  {"os": 0.06, "ch": 0.04}, LE)):
+    for g, sto, rate, aa, le, ea in (("XS", {"os": (3000, 2000), "ch": (1000, 900)}, {"os": 100.0, "ch": 900.0},
+                                      {"os": 0.03, "ch": 0.04}, None, None),
+                                     ("XS-GEN", {"os": (4000, 2500), "ch": (1000, 900)}, {"os": 80.0, "ch": 900.0},
+                                      {"os": 0.06, "ch": 0.04}, LE, LE_EARLIER)):
         doc = json.loads(d["reps"][g][1].read_text())
-        doc, run = _enrich(doc, sto, rate, le)
+        doc, run = _enrich(doc, sto, rate, le, ea)
         doc["summary"]["runs"][run]["aa_drift_p90"] = aa
         p = tmp / ("camp-" + g.lower())
         p.mkdir()
@@ -153,6 +165,23 @@ def test_every_load_error_is_in_both_views(three_sys):
         assert "Load errors, both jobs" in page and "es_rejected_execution_exception" in page
         assert "502 Bad Gateway" in page and "part-000040.parquet" in page
         assert page.count("|le|gen|1|logs|g") >= 10
+        # D-427: the earlier attempt of the same load, after the current one, with its status and failed gates
+        assert "earlier attempt a1, failed, 2026-12-01T08:00:00Z to 2026-12-01T08:10:05Z, failed gates G-03" in page
+        assert page.index("|le|gen|1|logs|g0|count") < page.index("|lee|gen|1|1|logs|g0|count")
+        assert "503 Service Unavailable earlier" in page and "part-000007.parquet" in page
+        assert 'data-k="%s|lee|gen|1|1|logs|g0|nst" data-v="4100"' % ("c" if f == "concise.html" else "f") in page
+
+
+def test_the_check_fails_when_a_load_error_is_left_out(three_sys):
+    pages = {"concise": (three_sys["out"] / "concise.html").read_text(),
+             "full": (three_sys["out"] / "index.html").read_text()}
+    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
+    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
+    cut = re.sub(r'<span class="n" data-k="c\|lee\|gen\|1\|1\|logs\|r0\|cnt"[^>]*>[^<]*</span>', "x",
+                 pages["concise"])
+    assert cut != pages["concise"]
+    res = threesyscheck.check(dict(pages, concise=cut), f1, f2)
+    assert [d["key"] for d in res["diffs"]] == ["c|lee|gen|1|1|logs|r0|cnt"] and "missing" in res["diffs"][0]
 
 
 def test_the_view_selector_is_css_only(three_sys):

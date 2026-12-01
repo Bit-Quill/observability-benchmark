@@ -521,46 +521,69 @@ class Page:
                         self._ratios(pfx, "ld|" + v, {s: x for s, x in vals.items()}, None, "faster load"), rows))
         return self.tabs(pfx + "-ld", view) + self.load_errors(pfx)
 
+    def _one_load(self, s, r, v, kk, label):
+        """One load's errors (one attempt of one system and round): per target the groups, then the failed requests."""
+        out = []
+        wr = v.get("with_retries")
+        stop = v.get("http_at_stop")
+        out.append("<p><b>%s, job %d, round %s%s</b> (load %s)%s%s</p>" % (
+            sysname(s), JOB[s], e(str(r)), (", " + e(label)) if label else ", current attempt",
+            e(str(v.get("status"))), (", with retries: %s bulks re-sent, %s items re-sent" % (
+                self.i(kk + "|wr|b", wr.get("bulks_resent") or 0),
+                self.i(kk + "|wr|i", wr.get("items_resent_total") or 0))) if wr else "",
+            "; the nodes' HTTP connections at the stop are recorded (the job's two-system full report, %s, "
+            "shows them)" % e(str(v.get("evidence") or "")) if stop else ""))
+        for t, tv in sorted((v.get("targets") or {}).items()):
+            kt = "%s|%s" % (kk, t)
+            g = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class=n>%s</td><td>%s</td><td>%s</td>"
+                        "<td class=n>%s</td><td class=n>%s</td><td class=n>%s</td><td class=n>%s</td>"
+                        "<td><code>%s</code></td></tr>" % (
+                            e(str(x.get("kind"))), e(str(x.get("status"))), e(str(x.get("type"))),
+                            self.i("%s|g%d|count" % (kt, i), x.get("count") or 0), e(str(x.get("first"))),
+                            e(str(x.get("last"))), self.i("%s|g%d|resent" % (kt, i), x.get("resent") or 0),
+                            self.i("%s|g%d|acc" % (kt, i), x.get("accepted_after_resend") or 0)
+                            if x.get("accepted_after_resend") is not None else "not recorded",
+                            self.i("%s|g%d|unres" % (kt, i), x.get("unresolved") or 0),
+                            self.i("%s|g%d|nst" % (kt, i), x.get("not_stored") or 0),
+                            e((x.get("example") or "-")[:300])) for i, x in enumerate(tv.get("groups") or []))
+            q = "".join("<tr><td>%s</td><td>%s</td><td class=n>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+                        "<td>%s</td><td class=n>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (
+                            e(str(x.get("client"))), e(str(x.get("started_utc"))),
+                            self.f1("%s|r%d|el" % (kt, i), x.get("elapsed_ms"))
+                            if x.get("elapsed_ms") is not None else "-", e(str(x.get("http_status"))),
+                            e(str(x.get("file"))), e(str(x.get("bulk"))), e(str(x.get("attempt"))),
+                            self.i("%s|r%d|cnt" % (kt, i), x.get("count") or 0), e(str(x.get("outcome"))),
+                            e((x.get("error") or "-")[:200]))
+                        for i, x in enumerate(tv.get("requests") or []))
+            more = (tv.get("requests_total") or 0) - len(tv.get("requests") or [])
+            out.append("<p class='small'>Target %s</p><table><tr><th>kind</th><th>HTTP / item status</th>"
+                       "<th>error type</th><th>count</th><th>first (UTC)</th><th>last (UTC)</th><th>re-sent</th>"
+                       "<th>accepted after re-send</th><th>unresolved</th><th>not stored</th><th>example as the client "
+                       "recorded it</th></tr>%s</table>%s%s" % (
+                           e(t), g, ("<table><tr><th>client</th><th>started (UTC)</th><th>elapsed ms</th><th>HTTP</th>"
+                                     "<th>file</th><th>bulk</th><th>attempt</th><th>documents</th><th>outcome</th>"
+                                     "<th>error as the client recorded it</th></tr>%s</table>" % q) if q else "",
+                           ("<p class='small'>%s more failed requests are in the per-item list %s.</p>" % (
+                               self.i(kt + "|more", more), e(str(v.get("evidence") or "")))) if more > 0 else ""))
+        return "".join(out)
+
     def load_errors(self, pfx):
-        """Every load error the two documents hold, both jobs, every system, round and target: groups and requests."""
+        """Every load error the two documents hold, both jobs, every system, round, attempt and target (D-176,
+        D-427): the current attempt's, then each earlier attempt's."""
         M = self.M
         out = []
         for s in ("ch", "opt", "gen", "ch2"):
-            le = (M["load"].get(s) or {}).get("load_errors") or {}
-            for r, v in sorted(le.items()):
-                for t, tv in sorted((v.get("targets") or {}).items()):
-                    kk = "%s|le|%s|%s|%s" % (pfx, s, r, t)
-                    g = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td class=n>%s</td><td>%s</td><td>%s</td>"
-                                "<td class=n>%s</td><td class=n>%s</td><td class=n>%s</td><td class=n>%s</td>"
-                                "<td><code>%s</code></td></tr>" % (
-                                    e(str(x.get("kind"))), e(str(x.get("status"))), e(str(x.get("type"))),
-                                    self.i("%s|g%d|count" % (kk, i), x.get("count") or 0), e(str(x.get("first"))),
-                                    e(str(x.get("last"))), self.i("%s|g%d|resent" % (kk, i), x.get("resent") or 0),
-                                    self.i("%s|g%d|acc" % (kk, i), x.get("accepted_after_resend") or 0)
-                                    if x.get("accepted_after_resend") is not None else "not recorded",
-                                    self.i("%s|g%d|unres" % (kk, i), x.get("unresolved") or 0),
-                                    self.i("%s|g%d|nst" % (kk, i), x.get("not_stored") or 0),
-                                    e((x.get("example") or "-")[:300])) for i, x in enumerate(tv.get("groups") or []))
-                    q = "".join("<tr><td>%s</td><td>%s</td><td class=n>%s</td><td>%s</td><td>%s</td><td>%s</td>"
-                                "<td>%s</td><td class=n>%s</td><td>%s</td></tr>" % (
-                                    e(str(x.get("client"))), e(str(x.get("started_utc"))),
-                                    self.f1("%s|r%d|el" % (kk, i), x.get("elapsed_ms"))
-                                    if x.get("elapsed_ms") is not None else "-", e(str(x.get("http_status"))),
-                                    e(str(x.get("file"))), e(str(x.get("bulk"))), e(str(x.get("attempt"))),
-                                    self.i("%s|r%d|cnt" % (kk, i), x.get("count") or 0), e(str(x.get("outcome"))))
-                                for i, x in enumerate(tv.get("requests") or []))
-                    out.append("<p><b>%s, job %d, round %s, target %s</b> (load %s)%s</p><table><tr><th>kind</th>"
-                               "<th>HTTP / item status</th><th>error type</th><th>count</th><th>first (UTC)</th>"
-                               "<th>last (UTC)</th><th>re-sent</th><th>accepted after re-send</th><th>unresolved</th>"
-                               "<th>not stored</th><th>example as the client recorded it</th></tr>%s</table>%s" % (
-                                   sysname(s), JOB[s], e(str(r)), e(t), e(str(v.get("status"))),
-                                   (", with retries: %s bulks re-sent, %s items re-sent" % (
-                                       self.i(kk + "|wr|b", (v.get("with_retries") or {}).get("bulks_resent") or 0),
-                                       self.i(kk + "|wr|i", (v.get("with_retries") or {}).get("items_resent_total")
-                                              or 0))) if v.get("with_retries") else "", g,
-                                   ("<table><tr><th>client</th><th>started (UTC)</th><th>elapsed ms</th><th>HTTP</th>"
-                                    "<th>file</th><th>bulk</th><th>attempt</th><th>documents</th><th>outcome</th>"
-                                    "</tr>%s</table>" % q) if q else ""))
+            LE = M["load_errors"].get(s) or {}
+            rounds = sorted(set(LE.get("current") or {}) | set(LE.get("earlier") or {}), key=lambda x: int(x))
+            for r in rounds:
+                v = (LE.get("current") or {}).get(r)
+                if v:
+                    out.append(self._one_load(s, r, v, "%s|le|%s|%s" % (pfx, s, r), None))
+                for x in sorted((LE.get("earlier") or {}).get(r) or [], key=lambda y: int(y.get("attempt") or 0)):
+                    lab = "earlier attempt a%s, %s, %s to %s, failed gates %s" % (
+                        x.get("attempt"), x.get("status"), x.get("started") or "?", x.get("ended") or "?",
+                        ", ".join(x.get("gates_failed") or []) or "none")
+                    out.append(self._one_load(s, r, x, "%s|lee|%s|%s|%s" % (pfx, s, r, x.get("attempt")), lab))
         att = "".join("<li>Job %d (%s): %s</li>" % (j, e(M["groups"]["opt" if j == 1 else "gen"]), e("; ".join(
             "attempt %s %s to %s, %s%s" % (a.get("attempt"), a.get("start"), a.get("end"), a.get("outcome"),
                                           " (current)" if a.get("current") else "") for a in M["attempts"][j])) or
@@ -569,9 +592,10 @@ class Page:
             ": " + e("; ".join(str(x.get("run") or x) for x in M["superseded"][j]))) if M["superseded"][j] else "")
             for j in (1, 2))
         return ('<h3>Load errors, both jobs</h3><p class="small">Every item and whole-bulk error of every load the two '
-                'merged reports hold (TC-ING-01 load_errors of each job\'s current attempt), grouped by kind, status '
-                'and type with what happened to them, then each failed request. The attempts of each job and any '
-                'superseded runs:</p><ul class="small">%s%s</ul>%s' % (
+                'merged reports hold: each load\'s current attempt, then every earlier attempt of the same load unit '
+                '(rerun in place; only the current attempt is scored), each grouped by kind, status and type with '
+                'what happened to them, then each failed request. The attempts of each job and any superseded '
+                'runs:</p><ul class="small">%s%s</ul>%s' % (
                     att, sup, "".join(out) or "<p>No load of either job recorded an error.</p>"))
 
     # -- first run, window ---------------------------------------------------

@@ -229,7 +229,7 @@ def _pertest(doc, t):
 def _sections(d1, d2, run1, run2) -> dict:
     """The sections beside latency, per system, from the job each system ran in."""
     docs = {"ch": d1, "opt": d1, "gen": d2, "ch2": d2}
-    out = {"storage": {}, "load": {}, "first": {}, "window": {}, "answers": {}, "settings": {}, "hw": {},
+    out = {"storage": {}, "load": {}, "load_errors": {}, "first": {}, "window": {}, "answers": {}, "settings": {}, "hw": {},
            "versions": {}, "cost": {}, "attempts": {}, "notrun": {}, "cal": {}, "gates": {}, "warmup": {},
            "serial_failures": {}, "superseded": {}, "compression": {}, "parquet": None}
     for s in SYS4:
@@ -249,7 +249,10 @@ def _sections(d1, d2, run1, run2) -> dict:
         r1 = (ing.get("rounds") or {}).get("1")
         out["load"][s] = None if not r1 else {
             "rows": r1.get("rows"), "seconds": r1.get("seconds"), "rows_per_s": r1.get("rows_per_s"),
-            "timings": (ing.get("timings") or {}).get("1"), "load_errors": (ing.get("load_errors") or {})}
+            "timings": (ing.get("timings") or {}).get("1")}
+        # every load error of every attempt, read whether or not the load has a result (a failed load has none):
+        # the current attempt's (D-176) and those of each earlier attempt of a load unit rerun in place (D-427)
+        out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {}}
         f = _pertest(d, "TC-SER-02")
         out["first"][s] = {q: (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") for q, v in f.items()
                            if (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") is not None}
