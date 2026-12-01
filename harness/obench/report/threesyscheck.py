@@ -185,6 +185,11 @@ class Truth:
             if parts[2] == "med":
                 v = self.med[parts[3]].get(q)
                 return v, t_ms(v)
+            if parts[2] == "spread":
+                x = self.med["ch2"][q] / self.med["ch"][q]
+                if q not in self.sc["ch"] or q not in self.sc["ch2"]:
+                    raise ValueError("no control ratio for %s" % q)
+                return x, t_x(x)
             c = self.cmp[parts[2]][q]
             if parts[3] == "ratio":
                 return c[0], t_x(c[0])
@@ -216,9 +221,10 @@ class Truth:
             rr = (self.pt(j, "TC-STO-01").get("%s/%s" % (k, t)) or {})["rounds"]["1"]
             x = {"gb": rr["gb"], "bpr": rr.get("bytes_per_row"), "pq": rr.get("ratio_vs_parquet")}[what]
             return x, ("%s GB" % _r(x, 3)) if what == "gb" else ("%s" % _r(x, 1)) if what == "bpr" else t_x(x)
-        if p0 in ("sto", "ld") and parts[2] == "r":
+        if p0 in ("sto", "ld") and parts[2] in ("r", "x"):
             a, b = parts[3], parts[4]
             x = self._tot(p0, a) / self._tot(p0, b)
+            x = x if parts[2] == "r" else max(x, 1 / x)
             return x, t_x(x)
         if p0 == "ld":
             s, what = parts[2], parts[3]
@@ -265,6 +271,23 @@ class Truth:
             pts = self.pt(j, "TC-WIN-01")["points"][q][k]["1"]
             x = [p[1] for p in pts if str(p[0]) == step][0]
             return x, t_ms(x)
+        if p0 == "d":
+            q, s, f = parts[1], parts[2], parts[3]
+            j, k = self.where[s]
+            r = self.pt(j, "TC-SER-01")[q][k]["rounds"]["1"]
+            x = r.get(f) or 0 if f in ("n", "errors") else r[f]
+            return x, t_int(x) if f in ("n", "errors") else t_ms(x)
+        if p0 == "it":
+            s, t, f = parts[1], parts[2], parts[3]
+            j, k = self.where[s]
+            v = self.pt(j, "TC-ING-01")[k]["timings"]["1"][t]["time_to_queryable_s" if f == "q" else
+                                                                  "time_to_settled_s"]
+            return v, "%s s" % _r(v, 1)
+        if p0 == "cal":
+            s, f = parts[1], parts[2]
+            j, k = self.where[s]
+            v = self.pt(j, "TC-CAL-01")[k]["rounds"]["1"][f]
+            return (v, t_int(v)) if f == "n" else (v, t_ms(v))
         if p0 == "ans":
             j, t, k = int(parts[1]), parts[2], parts[3]
             x = self.pt(j, t)["1"]["counts"][k]

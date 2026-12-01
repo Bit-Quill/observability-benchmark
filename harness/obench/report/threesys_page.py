@@ -51,7 +51,7 @@ border-radius:999px;cursor:pointer;font-weight:600;font-size:13px}
 .tabs>input:nth-of-type(1):checked~div.panel:nth-of-type(1),.tabs>input:nth-of-type(2):checked~div.panel:nth-of-type(2),
 .tabs>input:nth-of-type(3):checked~div.panel:nth-of-type(3),.tabs>input:nth-of-type(4):checked~div.panel:nth-of-type(4)
 {display:block}
-td.dot{padding:0 4px;width:330px}td.dot svg{display:block}tr.grp td{background:var(--code);font-weight:600}
+td.dot{padding:0 4px;width:330px;min-width:330px}td.dot svg,th svg{display:block;max-width:none}tr.grp td{background:var(--code);font-weight:600}
 tr.out td{color:var(--muted)}.legend span{margin-right:14px}
 svg .m-ch{fill:var(--chc)}svg .m-opt{fill:var(--opt)}svg .m-gen{fill:var(--gen)}svg .rng{stroke:var(--muted);stroke-width:1}
 svg .b-ch{fill:var(--chc)}svg .b-opt{fill:var(--opt)}svg .b-gen{fill:var(--gen)}svg .b-nd{fill:var(--nd)}
@@ -174,8 +174,9 @@ class Page:
                          "scored on all three)</li>" % (sysname(s, True), self.f1("%s|gm|%s" % (pfx, s), M["gm"][s]),
                                                          self.i("%s|three" % pfx, len(M["three"]))))
         sp = M["spread"]
-        ctl = ("<li>Stability control: %s against job 1's, over %s queries: geometric mean %s (job 2 / job 1); "
-               "median change per query %s, largest %s on %s.</li>" % (
+        ctl = ("<li>Stability control: ClickHouse timed again in job 2 (%s) against job 1's timing of the same data, "
+               "over %s queries: geometric mean %s (job 2 / job 1); median change per query %s, largest %s on "
+               "%s.</li>" % (
                    sysname("ch2"), self.i(pfx + "|sp|n", sp["n"]), self.x(pfx + "|sp|geo", sp["geo"]),
                    self.pct(pfx + "|sp|med", sp["med_change"]), self.x(pfx + "|sp|max", sp["max"]),
                    e(str(sp["worst"])))) if sp["n"] else "<li>No ClickHouse query was scored in both jobs.</li>"
@@ -206,8 +207,10 @@ class Page:
                 if lo <= v <= hi * 1.0001:
                     xx = self._xp(v, lo, hi)
                     lab = ("%g ms" % v) if v < 1000 else "%g s" % (v / 1000)
-                    out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="14" y2="20"/><text x="%.1f" y="11" '
-                               'text-anchor="middle">%s</text>' % (xx, xx, xx, lab))
+                    out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="%d" y2="20"/>' % (
+                        xx, xx, 13 if m == 1 else 16))
+                    if m == 1:              # decades labelled; 2 and 5 are ticks only
+                        out.append('<text x="%.1f" y="11" text-anchor="middle">%s</text>' % (xx, lab))
             t *= 10
         return '<svg viewBox="0 0 %d 20" width="%d" height="20" aria-hidden="true">%s</svg>' % (W_DOT, W_DOT,
                                                                                                "".join(out))
@@ -225,7 +228,10 @@ class Page:
         xs = {s: self._xp(v, lo, hi) for s, v in meds.items() if v}
         rng = ('<line class="rng" x1="%.1f" x2="%.1f" y1="9" y2="9"/>' % (min(xs.values()), max(xs.values()))
                if len(xs) > 1 else "")
-        body = rng + "".join(self._marker(s, xs[s]) for s in ("gen", "opt", "ch") if s in xs)
+        grid = "".join('<line class="grid" x1="%.1f" x2="%.1f" y1="0" y2="18"/>' % (self._xp(t, lo, hi),
+                                                                                  self._xp(t, lo, hi))
+                       for t in (10 ** k for k in range(int(round(math.log10(lo))), int(round(math.log10(hi))) + 1)))
+        body = grid + rng + "".join(self._marker(s, xs[s]) for s in ("gen", "opt", "ch") if s in xs)
         return '<svg viewBox="0 0 %d 18" width="%d" height="18" role="img" aria-label="%s">%s</svg>' % (
             W_DOT, W_DOT, e(", ".join("%s %s ms" % (NAME[s], fms(v)) for s, v in meds.items() if v)), body)
 
@@ -245,10 +251,32 @@ class Page:
                 'class="rng" x1="%.1f" x2="%.1f" y1="9" y2="9"/></svg>' % (W_DOT, W_DOT, cx, cx, cls, x0,
                                                                          max(x1 - x0, 1), px(lo), px(hi)))
 
+    def _level(self, q):
+        return next((x for x in self.M["queries"][q]["cats"] if x.startswith("lvl")), None)
+
+    def _sorted(self, qs):
+        """Queries by level (the catalog's level order), then id."""
+        order = {c: i for i, (c, _) in enumerate(self.M["levels"])}
+        return sorted(qs, key=lambda q: (order.get(self._level(q), len(order)), qkey(q)))
+
+    def _rax(self, lim):
+        """The ticks of the diverging ratio axis (1/lim .. 1 .. lim)."""
+        cx, ll = W_DOT / 2, math.log10(lim)
+        sc = (W_DOT / 2 - 10) / ll
+        out = []
+        for t in (1 / 10, 1 / 5, 1 / 2, 1, 2, 5, 10, 20):
+            if abs(math.log10(t)) <= ll + 1e-9:
+                xx = cx + math.log10(t) * sc
+                lab = ("%g" % t) if t >= 1 else "1/%g" % (1 / t)
+                out.append('<line class="grid" x1="%.1f" x2="%.1f" y1="14" y2="20"/><text x="%.1f" y="11" '
+                           'text-anchor="middle">%s&times;</text>' % (xx, xx, xx, lab))
+        return '<svg viewBox="0 0 %d 20" width="%d" height="20" aria-hidden="true">%s</svg>' % (W_DOT, W_DOT,
+                                                                                               "".join(out))
+
     def _groups(self, qs):
         lv = dict(self.M["levels"])
         out, cur = [], object()
-        for q in qs:
+        for q in self._sorted(qs):
             c = next((x for x in self.M["queries"][q]["cats"] if x.startswith("lvl")), None)
             if c != cur:
                 out.append(("grp", c, lv.get(c, c) if c else "Other queries"))
@@ -266,12 +294,13 @@ class Page:
                 allm = [Q[q]["med"][s] for q in rows_q for s in SYS]
                 lo, hi = self._axis(allm)
                 head = ("<tr><th>query</th><th>%s</th>%s<th>OS-OPT / CH</th><th>OS-GEN / CH<br><span class=small>"
-                        "(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th></tr>" % (
+                        "(job 2's CH)</span></th><th>OS-GEN / OS-OPT</th><th>CH job 2 / job 1<br><span class=small>"
+                        "(control)</span></th></tr>" % (
                             self._axis_svg(lo, hi), "".join("<th>%s ms</th>" % sysname(s) for s in SYS)))
                 body = []
                 for kind, q, lab in self._groups(rows_q):
                     if kind == "grp":
-                        body.append('<tr class="grp"><td colspan="8">%s</td></tr>' % e(lab))
+                        body.append('<tr class="grp"><td colspan="9">%s</td></tr>' % e(lab))
                         continue
                     x = Q[q]
                     note = ""
@@ -290,6 +319,8 @@ class Page:
                             self.x("%s|q|%s|%s|ratio" % (pfx, q, k), c["ratio"]),
                             self.verdict("%s|q|%s|%s|v" % (pfx, q, k), c["faster"])) if c else
                             '<td class="small">not paired</td>')
+                    cells.append('<td class="n">%s</td>' % (self.x("%s|q|%s|spread" % (pfx, q), x["spread"])
+                                                            if x.get("spread") is not None else "&ndash;"))
                     body.append('<tr%s>%s</tr>' % (' class="out"' if x["unscored"] or (
                         x["out"] and any(s in x["out"] for s in SYS)) else "", "".join(cells)))
                 return ('<p class="small">One row per query, grouped by query level. The markers are the hot '
@@ -301,8 +332,10 @@ class Page:
             bb = "ch2" if v == "gen_ch" else b
             P = M["pairs"][v]
             qs = [q for q in rows_q if v in Q[q]["cmp"]]
-            lim = max([2.0] + [max(Q[q]["cmp"][v]["hi"], 1 / Q[q]["cmp"][v]["lo"]) for q in qs])
-            lim = max(2.0, min(100.0, lim * 1.05))
+            ext = sorted(max(Q[q]["cmp"][v]["ratio"], 1 / Q[q]["cmp"][v]["ratio"]) for q in qs)
+            # the axis spans the 90th-percentile ratio (at least 2x, at most 30x); larger ratios are clipped and
+            # their numbers stay in the row
+            lim = max(2.0, min(30.0, ext[int(math.ceil(0.9 * len(ext))) - 1] * 1.1)) if ext else 2.0
             body = []
             for kind, q, lab in self._groups(qs):
                 if kind == "grp":
@@ -328,9 +361,55 @@ class Page:
                     'colour, grey when there is no measurable difference.</p><table><tr><th>query</th><th>%s</th>'
                     '<th>%s ms</th><th>%s ms</th><th>ratio</th><th>95%% interval</th><th>verdict</th></tr>%s</table>'
                     % (ov, e(P["source"]), e(SHORT[a]), e(SHORT[bb]), left, right, rhu(lim, 1),
-                       '<span class="small">%s faster &larr; 1 &rarr; %s faster</span>' % (e(SHORT[a]), e(SHORT[bb])),
+                       '<span class="small">%s faster &larr; 1 &rarr; %s faster</span>%s' % (
+                           e(SHORT[a]), e(SHORT[bb]), self._rax(lim)),
                        sysname(a), sysname(bb), "".join(body)))
         return self.tabs(pfx + "-lat", view)
+
+    def detail(self, pfx):
+        """Full view: every system's TC-SER-01 round figures per query (both jobs)."""
+        M = self.M
+        Q = M["queries"]
+        rows = []
+        for q in self._sorted(M["order"]):
+            for s in ("ch", "opt", "gen", "ch2"):
+                r = Q[q]["rounds"].get(s)
+                if not r:
+                    continue
+                kk = "%s|d|%s|%s" % (pfx, q, s)
+                rows.append("<tr><td>%s</td><td>%s</td><td>job %d</td>%s<td class=n>%s</td></tr>" % (
+                    e(q), sysname(s), JOB[s], "".join(
+                        "<td class=n>%s</td>" % (self.ms("%s|%s" % (kk, f), r.get(f)) if r.get(f) is not None
+                                                  else "&ndash;") for f in ("p50", "p90", "p99", "max")),
+                    self.i(kk + "|n", r.get("n") or 0) + " / " + self.i(kk + "|errors", r.get("errors") or 0)))
+        return ("<h3>Every system's round figures per query</h3><p class='small'>TC-SER-01 round 1 of each job as its "
+                "merged report holds it: percentiles of the timed executions, their number and the failed ones.</p>"
+                "<table><tr><th>query</th><th>system</th><th>job</th><th>p50 ms</th><th>p90 ms</th><th>p99 ms</th>"
+                "<th>max ms</th><th>executions / errors</th></tr>%s</table>" % "".join(rows))
+
+    def ingest_detail(self, pfx):
+        M = self.M
+        rows = []
+        for s in ("ch", "opt", "gen", "ch2"):
+            tm = (M["load"].get(s) or {}).get("timings") or {}
+            for t, v in sorted(tm.items()):
+                kk = "%s|it|%s|%s" % (pfx, s, t)
+                rows.append("<tr><td>%s</td><td>%s</td><td class=n>%s</td><td class=n>%s</td></tr>" % (
+                    sysname(s), e(t), self.f1(kk + "|q", v.get("time_to_queryable_s"), " s"),
+                    self.f1(kk + "|st", v.get("time_to_settled_s"), " s")))
+        cal = []
+        for s in ("ch", "opt", "gen", "ch2"):
+            c = M["cal"].get(s)
+            if c:
+                kk = "%s|cal|%s" % (pfx, s)
+                cal.append("<tr><td>%s</td>%s<td class=n>%s</td></tr>" % (sysname(s), "".join(
+                    "<td class=n>%s</td>" % self.ms("%s|%s" % (kk, f), c.get(f)) for f in ("p50", "p90", "p99")),
+                    self.i(kk + "|n", c.get("n") or 0)))
+        return ("<h3>Time to queryable and settled after the load</h3><table><tr><th>system</th><th>target</th>"
+                "<th>queryable after</th><th>settled after</th></tr>%s</table><h3>Request-path calibration "
+                "(TC-CAL-01)</h3><p class='small'>The round trip of a trivial request to each system, before the "
+                "timed tests.</p><table><tr><th>system</th><th>p50 ms</th><th>p90 ms</th><th>p99 ms</th>"
+                "<th>requests</th></tr>%s</table>" % ("".join(rows), "".join(cal)))
 
     # -- query sets ----------------------------------------------------------
     def sets(self, pfx):
@@ -376,15 +455,20 @@ class Page:
             22 * len(vals), 22 * len(vals), e("; ".join("%s %s" % (NAME[s], unit_fn(v) if v else "not measured")
                                                        for s, v in vals.items())), "".join(out))
 
-    def _ratios(self, pfx, tag, vals, lower_better=True):
+    def _ratios(self, pfx, tag, vals, word_lo, word_hi):
+        """Each pair of systems: the ratio of their values and which side is better by how much."""
         ks = list(vals)
         rows = []
         for i, a in enumerate(ks):
             for b in ks[i + 1:]:
                 if vals[a] and vals[b]:
                     r = vals[a] / vals[b]
-                    rows.append("<li>%s / %s: %s</li>" % (sysname(a), sysname(b),
-                                                          self.x("%s|%s|r|%s|%s" % (pfx, tag, a, b), r)))
+                    best = (b if r > 1 else a) if word_lo else (a if r > 1 else b)
+                    rows.append("<li>%s vs %s: %s / %s = %s, %s %s on %s</li>" % (
+                        sysname(a), sysname(b), e(SHORT[a]), e(SHORT[b]),
+                        self.x("%s|%s|r|%s|%s" % (pfx, tag, a, b), r),
+                        self.x("%s|%s|x|%s|%s" % (pfx, tag, a, b), max(r, 1 / r)), e(word_lo or word_hi),
+                        sysname(best)))
         return "<ul class='small'>%s</ul>" % "".join(rows)
 
     def storage(self, pfx, full=False):
@@ -411,7 +495,7 @@ class Page:
             return ("%s%s<p class='small'>Total on disk (TC-STO-01), lower is smaller. Ratios of the totals:</p>%s"
                     "<table>%s%s</table>" % (
                         same, self._hbars(pfx, vals, None, lambda b: "%s GB" % rhu(b / 1e9, 2)),
-                        self._ratios(pfx, "sto|" + v, vals), head, rows))
+                        self._ratios(pfx, "sto|" + v, vals, "smaller", None), head, rows))
         return self.tabs(pfx + "-sto", view)
 
     def load(self, pfx):
@@ -432,7 +516,7 @@ class Page:
                     "<th>rows/s</th></tr>%s</table>" % (
                         self._hbars(pfx, {s: x for s, x in vals.items()}, None,
                                     lambda r: "{:,} rows/s".format(int(rhu(r, 0)))),
-                        self._ratios(pfx, "ld|" + v, {s: x for s, x in vals.items()}), rows))
+                        self._ratios(pfx, "ld|" + v, {s: x for s, x in vals.items()}, None, "faster load"), rows))
         return self.tabs(pfx + "-ld", view) + self.load_errors(pfx)
 
     def load_errors(self, pfx):
@@ -717,7 +801,7 @@ def render(M) -> tuple:
     """({concise, full} pages, the numbers written) of a three-system model."""
     pages = {}
     kv = []
-    title = "%s %s: ClickHouse, OS-OPT and OS-GEN" % (M["campaign"] or "", M["groups"]["opt"])
+    title = "%s-3SYS: ClickHouse, OS-OPT and OS-GEN" % M["groups"]["opt"]
     for view in ("concise", "full"):
         P = Page(M)
         full = view == "full"
@@ -736,10 +820,11 @@ def render(M) -> tuple:
                 P.legend(), CHECK_MARK,
                 '<h2 id="summary">Summary</h2>', P.headline(pfx),
                 '<h2 id="latency">Latency per query (TC-SER-01)</h2>', P.latency(pfx, full),
+                P.detail(pfx) if full else "",
                 '<h2 id="sets">Which queries count</h2>', P.sets(pfx),
                 '<h2 id="first">First run (TC-SER-02)</h2>', P.first_run(pfx, full),
                 '<h2 id="storage">Storage (TC-STO-01)</h2>', P.storage(pfx, full),
-                '<h2 id="load">Load (TC-ING-01)</h2>', P.load(pfx),
+                '<h2 id="load">Load (TC-ING-01)</h2>', P.load(pfx), P.ingest_detail(pfx) if full else "",
                 '<h2 id="window">Time-range scaling (TC-WIN-01)</h2>', P.window(pfx, full),
                 '<h2 id="answers">Answer checks (TC-VAL-01, TC-VAL-02)</h2>', P.answers(pfx),
                 '<h2 id="settings">OpenSearch cluster settings</h2>', P.settings(pfx, full),
