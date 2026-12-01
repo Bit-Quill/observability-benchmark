@@ -635,6 +635,8 @@ def test_shown_numbers_are_p95_and_verdicts_stay_on_medians(three_sys):
     assert M["pairs"]["gen_opt"]["p95"]["geo"] == pytest.approx(
         float(np.exp(np.mean([np.log(M["queries"][q]["cmp"]["gen_opt"]["p95"]["ratio"]) for q in g]))), rel=1e-12)
     assert 'data-k="c|gm|gen"' in pages["concise"] and M["gm95"]["gen"] > 0
+
+
 def test_d446_bulk_size_index_settings_and_append_only_in_both_views(three_sys, tmp_path):
     import shutil
     a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
