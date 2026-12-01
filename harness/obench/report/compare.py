@@ -160,7 +160,6 @@ def _name(system) -> str:
     return os_names()[0] if system == "os" else NAME.get(system, system)
 
 
-
 ALSO = "; also "          # D-208: obench.report.campaign joins an answer-gate and a D-184 reason with it
 
 
