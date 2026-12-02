@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-452: the W2 half of the four-system run (campaigns/p1-os39-gen2.yaml has the W1 half and the design): the three
+# kept W2 stacks, each with job 1 on OS-OPT and ClickHouse, job 2 on the stack's or2.4xlarge OS-GEN domain
+# (`params.os_domain: gen`, `params.os_w2_layout: gen`, D-416; plans/w2-gen-<tier>.yaml: only OpenSearch loaded, every
+# other test on OS-GEN and on ClickHouse again) and job 3 the same on its r8g.4xlarge OS-GEN domain (`params.os_domain:
+# gen8`). W2 S and M start their first job after W2 XS has passed and the operator signal gen2-w2-go is given, as in
+# the published run.
+schema: obench-campaign/1
+name: p1-os39-gen2-w2
+topology: headline-v2-euw1
+region: eu-west-1
+# estimates: job 1 as the published run (XS 0.5 h, S 1.5 h, M 6.5 h), jobs 2 and 3 at 1.6x their job 1; M after XS
+# is the critical path
+estimate_h: 27.8
+pins:
+  az_id: euw1-az2
+  az_choice: "all three stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
+  os_engine_version: OpenSearch_3.9
+  os_label: OS 3.9
+  # the domains' service software build (deploy/os-update.sh); G-01 rejects a stack on any other build, also a new
+  # stack whose domain comes up on another build (D-343)
+  os_service_software: OpenSearch_3_9_R20261119-P2
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, os_gen8: r8g.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az2: [WX, WS, WM]
+dataset:
+  tier: M
+  # the W1 datasets of campaigns/p1-os39-np2.yaml; a W2 job installs none of them (D-311)
+  tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42, M: datasets/v5/M/42}
+  pins:
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  # W2 (`obgen w2-generate --tier <tier> --seed 42`): XS 1,000,000 rows in 4 files (205,189,754 bytes of Parquet), S
+  # 100,000,000 rows in 100 files (20.43 GB of Parquet), M 1,000,000,000 rows in 100 files of 10M rows (203.96 GB of
+  # Parquet). The XS pin is the SHA-256 of samples/w2/XS.manifest.json.
+  w2_tiers: {XS: datasets/w2/v3/XS/42, S: datasets/w2/v3/S/42, M: datasets/w2/v3/M/42}
+  w2_pins:
+    XS: 389d5261c46e9e035dcb578070397fb2b5591fdd3e73f189ff6b8271d3189edc
+    S: 2defc60e55c5a3ef903ddbddab50716ae10335f995b65b90a87e4605b4859765
+    M: a2cd5b78e0af981d94513550d8b9a66f5f48cb752880f4f6acc9e438539a4633
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+jobs:
+  # ---------------- XS: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
+  - {id: p1-gen2-w2-xs, kind: round, stack: WX, plan: plans/w2-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.5, teardown: false,
+      params: {os_system: OS-OPT, tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
+        os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9 Optimized engine}}
+  - {id: p1-gen2-w2-xs-gen, kind: round, stack: WX, plan: plans/w2-gen-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.8,
+      teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: XS-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-xs]}
+  - {id: p1-gen2-w2-xs-gen8, kind: round, stack: WX, plan: plans/w2-gen-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.8,
+      teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: XS-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-xs-gen]}
+  # ---------------- S: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
+  - {id: p1-gen2-w2-s, kind: round, stack: WS, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep], run_needs: [p1-gen2-w2-xs],
+      estimate_h: 1.5, teardown: false, params: {os_system: OS-OPT, tiers: [S], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
+          use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU},
+        os_label: OS 3.9 Optimized engine}}
+  - {id: p1-gen2-w2-s-gen, kind: round, stack: WS, plan: plans/w2-gen-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
+      teardown: false, params: {tiers: [S], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: S-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-s]}
+  - {id: p1-gen2-w2-s-gen8, kind: round, stack: WS, plan: plans/w2-gen-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
+      teardown: false, params: {tiers: [S], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: S-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-s-gen]}
+  # ---------------- M: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
+  - {id: p1-gen2-w2-m, kind: round, stack: WM, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep], run_needs: [p1-gen2-w2-xs],
+      estimate_h: 6.5, teardown: false, params: {os_system: OS-OPT, tiers: [M], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
+          use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU},
+        os_label: OS 3.9 Optimized engine}}
+  - {id: p1-gen2-w2-m-gen, kind: round, stack: WM, plan: plans/w2-gen-M.yaml, round: 1, loader_from: [sweep], estimate_h: 10.4,
+      teardown: false, params: {tiers: [M], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: M-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-m]}
+
+  - {id: p1-gen2-w2-m-gen8, kind: round, stack: WM, plan: plans/w2-gen-M.yaml, round: 1, loader_from: [sweep], estimate_h: 10.4,
+      teardown: false, params: {tiers: [M], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
+          enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: M-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-m-gen]}

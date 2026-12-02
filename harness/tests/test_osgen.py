@@ -521,3 +521,32 @@ def test_d452_job_env_and_type_pin_of_a_second_gen_domain():
     del e["os_gen8"]["endpoint"]
     with pytest.raises(ValueError, match="--key os_gen8"):
         eng_mod.job_env(J("gen8"), e)
+
+
+@pytest.mark.parametrize("new,old", [("p1-os39-gen2", "p1-os39-gen1"), ("p1-os39-gen2-w2", "p1-os39-gen1-w2")])
+def test_d452_each_stack_runs_the_three_system_jobs_then_its_r8g_job(new, old):
+    s, p = load_spec(str(ROOT / "campaigns" / (new + ".yaml"))), load_spec(str(ROOT / "campaigns" / (old + ".yaml")))
+    pins = dict(s.doc["pins"])
+    assert pins["types"].pop("os_gen8") == "r8g.4xlarge.search"
+    assert pins == p.doc["pins"]
+    assert {k: v for k, v in s.doc.items() if k not in ("name", "jobs", "estimate_h", "pins")} == \
+        {k: v for k, v in p.doc.items() if k not in ("name", "jobs", "estimate_h", "pins")}
+    by = {j.id: j for j in s.jobs}
+    assert len(s.jobs) == 3 * len(p.jobs) // 2
+    sig = lambda x: (x.replace("gen1-w2-go", "gen2-w2-go") if isinstance(x, str) else x)
+    for pj in p.jobs:
+        j = by[pj.id.replace("p1-gen1", "p1-gen2")]
+        assert (j.stack, j.plan, j.loader_from, j.estimate_h, j.needs) == \
+            (pj.stack, pj.plan, pj.loader_from, pj.estimate_h, [x.replace("p1-gen1", "p1-gen2") for x in pj.needs])
+        assert j.run_needs == [x.replace("p1-gen1", "p1-gen2") for x in pj.run_needs]
+        want = {k: sig(v) for k, v in pj.params.items()}
+        want["os_system"] = "OS-GEN (or2.4xlarge)" if pj.params.get("os_domain") == "gen" else "OS-OPT"
+        assert j.params == want
+        if pj.params.get("os_domain") != "gen":
+            continue
+        j8 = by[j.id + "8"]
+        assert j8.stack == j.stack and j8.needs == [j.id] and not j8.run_needs and not j8.teardown
+        assert (j8.plan, j8.loader_from, j8.estimate_h, j8.round) == (j.plan, j.loader_from, j.estimate_h, j.round)
+        assert j8.params == dict(j.params, os_domain="gen8", os_system="OS-GEN (r8g.4xlarge)",
+                                 report_group=j.params["report_group"] + "8",
+                                 os_label=j.params["os_label"].replace("general engine", "general engine r8g.4xlarge"))
