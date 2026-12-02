@@ -237,10 +237,19 @@ def sub95(x) -> str:
     return "%s/%s%s" % (fms(x["o"]), fms(x["c"]), nmk(min(ns)) if ns else "")
 
 
+def p95_other(a) -> bool:
+    """D-459: the run's overall P95 ratio favours the system its median headline does not (the rule of dfx)."""
+    r, g = a["head"]["geomean"], a.get("ov95")
+    return bool(g) and (g["geo"] >= 1) != (r >= 1)
+
+
 def head_text(a) -> str:
-    """A run's overall result as the page states it: the side decided on the median headline, the P95 ratio."""
+    """A run's overall result as the page states it: the side decided on the median headline, the P95 ratio; when the
+    P95 ratio favours the other system both are named (D-459)."""
     r = a["head"]["geomean"]
     g = a.get("ov95")
+    if p95_other(a):
+        return "%s faster on medians; %s lower at P95, %s" % (who(r), who(g["geo"]), fx(g["geo"]))
     return "%s faster, %s %s" % (who(r), "P95" if g else "median", dfx(g["geo"] if g else r, r >= 1))
 
 
@@ -733,7 +742,8 @@ class Page:
                   '%s</span><span>median %s · p90 %s · p99 %s · first %s</span></div><div class="vbw"><div class="vb">%s'
                   '</div><div class="vbl">%s</div></div></div>' % (
                       a["key"], e(a["wl"]), e(a["label"]), rowsfmt(a["rows"]), len(a["sc"]), "".join(tr), col,
-                      e(head_text(a)), lower(v), "P95" if g else "the median", ci, side(r), side(a["pct"]["p90"]),
+                      e(head_text(a)), (who(v) + " " if p95_other(a) else "") + lower(v), "P95" if g else "the median",
+                      ci, side(r), side(a["pct"]["p90"]),
                       side(a["pct"]["p99"]), side(a["first"]), seg, " · ".join(notes)))
         w("</div>")
         w('<p class="small">The median, percentile and first-run values are in the direction of the overall result '

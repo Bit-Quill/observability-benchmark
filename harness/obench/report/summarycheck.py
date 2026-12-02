@@ -125,8 +125,16 @@ def t_sub(y):
     return "%s/%s%s" % (tms(y["o"]), tms(y["c"]), t_n(min(ns)) if ns else "")
 
 
+def t_other(a):
+    """D-459: the overall P95 ratio favours the system the median headline does not."""
+    r, g = a["head"], a["ov95"]
+    return bool(g) and (g[0] >= 1) != (r >= 1)
+
+
 def t_head(a):
     r, g = a["head"], a["ov95"]
+    if t_other(a):
+        return "%s faster on medians; %s lower at P95, %s" % (who(r), who(g[0]), tx(g[0]))
     return "%s faster, %s %s" % (who(r), "P95" if g else "median", t_dir(g[0] if g else r, r >= 1))
 
 
@@ -319,7 +327,8 @@ class Checker:
             g = a["ov95"]
             v, lo, hi = g if g else (r, a["lo"], a["hi"])
             self.eq("ov text %s" % k, ("|%s|" % t_head(a)) in body, True)
-            self.eq("ov lower %s" % k, ("%s lower latency at %s" % (tlow(v), "P95" if g else "the median")) in body, True)
+            self.eq("ov lower %s" % k, ("%s%s lower latency at %s" % ((who(v) + " ") if t_other(a) else "", tlow(v),
+                                                                       "P95" if g else "the median")) in body, True)
             ci = "[%.2f, %.2f]" % (lo, hi) if lo is not None else "interval not recorded"
             self.eq("ov ci %s" % k, ci in body, True)
             self.eq("ov median %s" % k, ("median %s" % self.side_txt(r, r)) in body, True)

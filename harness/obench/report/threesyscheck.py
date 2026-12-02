@@ -228,6 +228,21 @@ class Truth:
         return self.d[j]["tests"]["per_test"].get(t) or {}
 
     # ------------------------------------------------------------------ key -> (value, text)
+    def sides(self, pk):
+        """D-459: (median-lower system, P95-lower system, called) of a pair; a P95 ratio of exactly 1 favours
+        neither."""
+        a, b = self.pairs[pk]
+        g, lo, hi = self.ov[pk]
+        g5 = self.o95[pk][0]
+        if g is None or g5 is None:
+            return None, None, False
+        s50 = b if g >= 1 else a
+        s95 = a if g5 < 1 else b if g5 > 1 else s50
+        return s50, s95, bool(lo > 1 or hi < 1)
+
+    def po_sides(self, v):
+        return self.sides(v)[:2]
+
     def value(self, parts):
         p0 = parts[0]
         if p0 == "mx":
@@ -241,7 +256,11 @@ class Truth:
                 g, g5, lo, hi = 1 / g, 1 / g5, 1 / hi, 1 / lo
             if what == "x":
                 v = g5 if g >= 1 else 1 / g5
-                return v, t_x(v)
+                return (v, t_x(v)) if v >= 1 else (1 / v, t_x(1 / v))      # D-459: the P95-lower system's ratio
+            if what in ("side50", "side95"):           # D-459: shown only where P95 favours the other system
+                s50 = c if g >= 1 else r
+                s95 = r if g5 < 1 else c if g5 > 1 else s50
+                return (s50 if what == "side50" else s95), None
             if what in ("geo", "lo", "hi"):
                 v = {"geo": g5, "lo": lo, "hi": hi}[what]
                 return v, t_x(v)
@@ -308,6 +327,8 @@ class Truth:
             v, what = parts[1], parts[2]
             if what == "n":
                 return len(self.pq[v]), t_int(len(self.pq[v]))
+            if what in ("side50", "side95"):           # D-459
+                return self.po_sides(v)[0 if what == "side50" else 1], None
             x = dict(zip(("geo", "lo", "hi"), self.o95[v]))[what]
             return x, t_x(x)
         if p0 == "sc":
@@ -663,6 +684,26 @@ def check(pages: dict, f1: str, f2: str, *more: str) -> dict:
             if html.unescape(text) != want:
                 diffs.append({"page": name, "key": k, "page_text": html.unescape(text), "recomputed_text": want})
     diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
+    # D-459: where a pair's P95 ratio favours the system its medians do not, the matrix cell and the overall line
+    # that show it name both systems
+    for name, page in pages.items():
+        shown = {html.unescape(k) for k, _, _ in SPAN.findall(page)}
+        for k in shown:
+            parts = k.split("|")
+            if len(parts) == 5 and parts[1] == "mx" and parts[4] == "x":
+                pk = "%s_%s" % (parts[2], parts[3]) if "%s_%s" % (parts[2], parts[3]) in T.ov else \
+                    "%s_%s" % (parts[3], parts[2])
+            elif len(parts) == 4 and parts[1] == "po" and parts[3] == "geo" and parts[2] in T.pairs:
+                pk = parts[2]
+            else:
+                continue
+            s50, s95, called = T.sides(pk)
+            if called and s50 != s95:
+                for w in ("side50", "side95"):
+                    kw = "|".join(parts[:-1] + [w])
+                    if kw not in shown:
+                        diffs.append({"page": name, "key": kw, "missing": "P95 and medians disagree and the page "
+                                                                          "does not say so"})
     # D-436: every system with failed timed executions of a query shows them in its lane and in the detail view
     for name, page in pages.items():
         pfx = "f" if name == "full" else "c"

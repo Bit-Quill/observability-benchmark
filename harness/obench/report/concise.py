@@ -135,6 +135,22 @@ def _r95(q, extra=True) -> str:
 P95_NOTE = ("Numbers shown are P95; which system is lower and the no-difference band are decided on medians (D-441).")
 
 
+def p95_against(med, p95):
+    """D-459: the system lower at P95 when the P95 ratio (OS-OPT / CH) points away from the median one, else None.
+    The median ratio decides the side as the tiles do (below 1: OS-OPT lower, else CH); a P95 ratio of exactly 1
+    favours neither system."""
+    if not med or not p95 or med <= 0 or p95 <= 0:
+        return None
+    if 0 < med < 1:
+        return "ch" if p95 > 1 else None
+    return "os" if p95 < 1 else None
+
+
+def _pd(k: str, s: str, text: str) -> str:
+    """D-459: a statement of which system is lower (data-v os or ch) the independent check recomputes."""
+    return '<span class="pd" data-k="%s" data-v="%s">%s</span>' % (escape(k), s, text)
+
+
 SPREAD_FLAG = 1.5          # D-183: rounds whose medians differ by this factor or more are listed above the latency table
 
 
@@ -771,12 +787,29 @@ def kpis(doc: dict, qs: list, units: list, P=None) -> str:
     pint = (' (95%% interval %s&ndash;%s)' % (_pv("t|ov|lead|lo", plo, _x(plo)), _pv("t|ov|lead|hi", phi, _x(phi)))
             ) if pg and plo else ""
     per95 = [x for x in po.get("per_stack") or [] if x]
+    w95 = p95_against(g, po.get("geo"))
+    if w95:
+        # D-459: P95 favours the other system, so the tile names both sides; the P95 ratio is the one of the system
+        # lower at P95 (at least 1) and never sits under the median leader's name
+        r9, l9, h9 = (po["geo"], po["lo"], po["hi"]) if w95 == "ch" else (1 / po["geo"], 1 / po["hi"], 1 / po["lo"])
+        lead_tile = (
+            '<div class="k big"><div class="v">%s</div><div class="l">at P95 %s is lower: %s P95 ratio, geometric '
+            'mean over the %d queries every round scored (95%% interval %s&ndash;%s)%s; on medians, which decide, %s '
+            'has the lower hot latency (median ratio %s %s)</div></div>' % (
+                _pv("t|ov|lead95", r9, _x(r9)), _pd("t|ov|side95", w95, NAME[w95]),
+                "OS-OPT / CH" if w95 == "ch" else "CH / OS-OPT", o.get("n") or len(sc),
+                _pv("t|ov|lead95|lo", l9, _x(l9)) if l9 else "-", _pv("t|ov|lead95|hi", h9, _x(h9)) if h9 else "-",
+                mf_mark(doc), _pd("t|ov|side50", "os" if os_leads else "ch", lead),
+                "CH / OS-OPT" if os_leads else "OS-OPT / CH", _x(1 / g if os_leads else g)))
+    else:
+        lead_tile = (
+            '<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: %s, %s, '
+            'geometric mean over the %d queries every round scored%s%s; decided on medians%s</div></div>' % (
+                pval, lead, ratio_label, "P95 ratio" if pg else "median ratio (no execution lists recorded)",
+                o.get("n") or len(sc), pint, mf_mark(doc), (" (median ratio %s)" % _x(1 / g if os_leads else g)) if pg
+                else ""))
     tiles = [
-        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: %s, %s, '
-         'geometric mean over the %d queries every round scored%s%s; decided on medians%s</div></div>' % (
-             pval, lead, ratio_label, "P95 ratio" if pg else "median ratio (no execution lists recorded)",
-             o.get("n") or len(sc), pint, mf_mark(doc), (" (median ratio %s)" % _x(1 / g if os_leads else g)) if pg
-             else "")),
+        lead_tile,
         ('<div class="k"><div class="v">%d / %d</div><div class="l">queries lower on CH in every round%s</div></div>' % (
             ch_all, len(sc), ("; %d lower on OS-OPT" % os_all) if os_all else "")),
         ('<div class="k"><div class="v">%s</div><div class="l">%s OS-OPT / CH per round (%d rounds, one fresh '

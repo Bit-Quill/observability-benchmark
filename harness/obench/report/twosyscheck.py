@@ -25,6 +25,7 @@ from .. import stats
 from . import categories as CATS
 
 SPAN = re.compile(r'<span class="pv" data-k="([^"]*)" data-v="([^"]*)">(.*?)</span>', re.S)
+PD = re.compile(r'<span class="pd" data-k="([^"]*)" data-v="([^"]*)">(.*?)</span>', re.S)
 B = 10_000
 
 
@@ -107,8 +108,18 @@ def expected(doc: dict, ids: list | None = None) -> dict:
             E["t|ov|per|min"], E["t|ov|per|max"] = (min(pv), "%.2f" % min(pv)), (max(pv), "%.2f" % max(pv))
         med = (mg.get("overall") or {}).get("geomean")
         flip = med is not None and 0 < med < 1          # the leader is decided on the median headline
-        for k, v in (("", 1 / g if flip else g), ("|lo", 1 / hi if flip else lo), ("|hi", 1 / lo if flip else hi)):
-            E["t|ov|lead" + k] = (v, t_x(v))
+        # D-459: the system lower at P95, by this check's own P95 ratio; when it is not the median's side the pages
+        # state both and show the P95-lower system's ratio (lead95) instead of the leader's (lead)
+        s50 = "os" if flip else "ch"
+        s95 = "ch" if g > 1 else "os" if g < 1 else s50
+        E["t|ov|side50"], E["t|ov|side95"] = (s50, None), (s95, None)
+        if med is not None and med > 0 and s95 != s50:
+            for k, v in (("", g if s95 == "ch" else 1 / g), ("|lo", lo if s95 == "ch" else 1 / hi),
+                         ("|hi", hi if s95 == "ch" else 1 / lo)):
+                E["t|ov|lead95" + k] = (v, t_x(v))
+        else:
+            for k, v in (("", 1 / g if flip else g), ("|lo", 1 / hi if flip else lo), ("|hi", 1 / lo if flip else hi)):
+                E["t|ov|lead" + k] = (v, t_x(v))
         for k in CATS.keys():
             m = [q for q in CATS.members(CATS.scored_only(ids), k) if q in ids]
             if m:
@@ -141,6 +152,23 @@ def check(pages: dict, doc: dict) -> dict:
                 k = "t|q|%s|r95" % q
                 if k in E and k not in seen:
                     diffs.append({"view": view, "key": k, "why": "not shown"})
+        # D-459: every statement of which system is lower, and a page that shows the overall P95 while P95 and the
+        # medians point different ways must say so
+        sides = set()
+        for k, v, t in PD.findall(page or ""):
+            k, t = html.unescape(k), html.unescape(re.sub(r"<[^>]+>", "", t)).strip()
+            n += 1
+            sides.add(k)
+            want = (E.get(k) or (None,))[0]
+            if want is None:
+                diffs.append({"view": view, "key": k, "why": "unknown key"})
+            elif v != want or not (t == "CH" if want == "ch" else (t.startswith("OS") and t != "CH")):
+                diffs.append({"view": view, "key": k, "page": [v, t], "check": want})
+        if "t|ov|lead95" in E and seen & {"t|ov|r95", "t|ov|lead95", "t|ov|lead"}:
+            for k in ("t|ov|side50", "t|ov|side95"):
+                if k not in sides:
+                    diffs.append({"view": view, "key": k, "why": "P95 and medians disagree and the page does not "
+                                                                  "say so"})
     return {"values": n, "differences": len(diffs), "diffs": diffs[:50]}
 
 

@@ -1526,9 +1526,15 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                     "knees": "throughput"}
     glance = reused_mod.html(doc.get("reused_data")) + ex.glance(deviation)       # D-294: the rerun's scope first
     if P95["overall"]["geo"]:          # D-442: the P95 reading of the headline, which stays on medians
+        w95 = concise.p95_against(mg["overall"].get("geomean"), P95["overall"]["geo"])
         glance += ('<p class="note" id="p95-glance">P95: OS-OPT/CH P95 ratio, geometric mean over the %d queries of the '
-                   'headline, %s; per round %s. %s</p>' % (P95["overall"]["n"], p95ov(), ", ".join(
+                   'headline, %s; per round %s.%s %s</p>' % (P95["overall"]["n"], p95ov(), ", ".join(
                        pv("t|ov|r95|%d" % i, x, px(x)) for i, x in enumerate(P95["overall"]["per_stack"]) if x),
+                       # D-459: said plainly when P95 favours the system the medians do not
+                       (" The two point different ways: on medians, which decide, %s has the lower hot latency; at "
+                        "P95 %s is lower." % (concise._pd("t|ov|side50", "ch" if w95 == "os" else "os",
+                                                          concise.NAME["ch" if w95 == "os" else "os"]),
+                                              concise._pd("t|ov|side95", w95, concise.NAME[w95]))) if w95 else "",
                        concise.P95_NOTE))
     add_readings(secs, ex)
     body = "".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (

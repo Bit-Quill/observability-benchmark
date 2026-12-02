@@ -220,9 +220,16 @@ class Page:
                 g5 = 1 / q5["geo"] if inv else q5["geo"]
                 lo5, hi5 = (1 / q5["hi"], 1 / q5["lo"]) if inv else (q5["lo"], q5["hi"])
                 kk = "%s|mx|%s|%s" % (pfx, r, c)
-                big = ('%s <span class="small">%s</span>' % (self.N(kk + "|x", g5 if g >= 1 else 1 / g5, fx2(
-                    g5 if g >= 1 else 1 / g5)), "lower on " + sysname(c if g >= 1 else r)) if called else
-                       '<span class="small">no measurable difference</span>')
+                x5 = g5 if g >= 1 else 1 / g5                        # the P95 ratio of the median's lower system
+                if called and x5 < 1:
+                    # D-459: P95 favours the other system: both named, the P95 ratio the P95-lower system's (>= 1)
+                    big = ('<span class="small">on medians lower on %s; at P95 lower on %s:</span> %s' % (
+                        self.N(kk + "|side50", c if g >= 1 else r, SHORT[c if g >= 1 else r]),
+                        self.N(kk + "|side95", r if g >= 1 else c, SHORT[r if g >= 1 else c]),
+                        self.N(kk + "|x", 1 / x5, fx2(1 / x5))))
+                else:
+                    big = ('%s <span class="small">%s</span>' % (self.N(kk + "|x", x5, fx2(x5)), "lower on " + sysname(
+                        c if g >= 1 else r)) if called else '<span class="small">no measurable difference</span>')
                 cnt = " &middot; ".join("%s %s" % (self.i("%s|n|%s" % (kk, v), p["count"][v]),
                                                    ("lower on " + SHORT[v]) if v != "nd" else "no diff.")
                                         for v in (r, c, "nd"))
@@ -463,13 +470,19 @@ class Page:
             right = '&rarr; %s faster' % sysname(bb)
             P5 = P["p95"]
             med_called = P["n"] and (P["lo"] > 1 or P["hi"] < 1)
+            # D-459: the side the median rule finds lower, and the P95 side when it is the other one
+            s50 = bb if P["n"] and P["geo"] >= 1 else a
+            s95 = (a if P5["geo"] < 1 else bb) if P["n"] and P5.get("geo") and P5["geo"] != 1 else s50
             ov = ("Overall: P95 ratio %s / %s = %s (geometric mean, 95%% interval %s&ndash;%s) over %s queries; by "
-                  "the median rule %s." % (
+                  "the median rule %s%s." % (
                       e(SHORT[a]), e(SHORT[bb]), self.x("%s|po|%s|geo" % (pfx, v), P5["geo"]),
                       self.x("%s|po|%s|lo" % (pfx, v), P5["lo"]), self.x("%s|po|%s|hi" % (pfx, v), P5["hi"]),
                       self.i("%s|po|%s|n" % (pfx, v), P["n"]),
-                      ("lower on " + e(SHORT[bb] if P["geo"] >= 1 else SHORT[a])) if med_called else
-                      "no measurable difference")) if P["n"] else "No query is paired."
+                      ("lower on " + e(SHORT[bb] if P["geo"] >= 1 else SHORT[a])) if med_called and s95 == s50 else
+                      ("lower on " + self.N("%s|po|%s|side50" % (pfx, v), s50, SHORT[s50])) if med_called else
+                      "no measurable difference",
+                      ("; at P95 lower on %s" % self.N("%s|po|%s|side95" % (pfx, v), s95, SHORT[s95]))
+                      if med_called and s95 != s50 else "")) if P["n"] else "No query is paired."
             return ('<p>%s</p><p class="small">%s. Bars: the P95 ratio %s / %s on a log axis centred on 1 (%s %s), '
                     'clipped at %s&times;; the thin line is its 95%% interval; the bar takes the colour of the system '
                     'the median rule finds faster, grey when there is no measurable difference.</p><table><tr>'
