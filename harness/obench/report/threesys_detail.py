@@ -23,6 +23,7 @@ from html import escape as e
 
 from .combined.fmt import fms, rhu
 from .threesys import JOB, LONG, NAME, OUT_TEXT, SHORT
+from . import nsys
 
 STATS = ("n", "min", "p50", "p90", "p95", "p99", "max", "mean", "sd", "cv")
 LANES = ("ch", "opt", "gen")
@@ -100,7 +101,9 @@ def qlink(q, text=None) -> str:
 
 
 def shape(s, xx, y, r=4.6, cls=None, extra=""):
-    c = cls or "m-" + ("ch" if s == "ch2" else s)
+    c = cls or "m-" + CLS[s]
+    if s not in ("ch", "ch2", "opt", "gen"):
+        return nsys.shape_svg(SHAPE[s], c, xx, y, r, extra)
     if s in ("ch", "ch2"):
         return '<rect class="%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f"%s/>' % (
             c, xx - r * .87, y - r * .87, r * 1.74, r * 1.74, extra)
@@ -121,6 +124,36 @@ LANE_C = {"ch": 8, "opt": 22, "gen": 36}       # lane centres: 10 px lanes, 4 px
 H_L = 44
 LABEL_W = 6.0                                  # upper bound of one 10 px axis label character's width
 DOCSYS = {"ch": "ch", "opt": "os", "gen": "os", "ch2": "ch"}
+# D-453: the tables of the model being written (configure, from threesys_page.configure); these are two jobs'
+SYS4, OS, CTL, NJ = ("ch", "opt", "gen", "ch2"), ("opt", "gen"), ("ch2",), 2
+PKEYS = ("opt_ch", "gen_ch", "gen_opt")
+SIDES = {"opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
+CLS = {"ch": "ch", "ch2": "ch", "opt": "opt", "gen": "gen"}
+SHAPE = {"ch": "square", "ch2": "hsquare", "opt": "circle", "gen": "tri"}
+MARK = {"ch": "\u25a0", "opt": "\u25cf", "gen": "\u25b2", "ch2": "\u25a1"}
+GROUPS = {}
+
+
+def configure(T: dict) -> None:
+    """D-453: the lanes, names, markers and pairs of the model's systems (nsys.tables)."""
+    g = globals()
+    for k in ("SYS4", "OS", "CTL", "JOB", "NAME", "SHORT", "LONG", "DOCSYS", "PKEYS", "SIDES", "CLS", "SHAPE",
+              "MARK", "GROUPS"):
+        g[k] = T[k]
+    g["NJ"] = T["N"]
+    g["LANES"] = T["SYS"]
+    g["DIST"] = T["SYS4"]
+    g["LANE_C"] = {s: 8 + 14 * i for i, s in enumerate(T["SYS"])}
+    g["LANE_Y"] = {s: 8 + 13 * i for i, s in enumerate(T["SYS"])}
+    g["H_L"] = 8 + 14 * (len(T["SYS"]) - 1) + 8
+
+
+def _os(j):
+    return {1: "opt", 2: "gen"}.get(j, "os%d" % j)
+
+
+def _ch(j):
+    return "ch" if j == 1 else "ch%d" % j
 
 
 def lxp(v, lo, hi):
@@ -185,7 +218,7 @@ def fail_label(f, timeout_s) -> str:
 def censored(s, xx, y, r=4.4) -> str:
     """A failed or timed-out execution: the system's marker hollow, with an arrow to the right (the time is at least
     this)."""
-    c = "ch" if s == "ch2" else s
+    c = CLS[s]
     return (shape(s, xx, y, r, "cz cz-%s" % c) + '<path class="ca ca-%s" d="M%.1f %.1f H%.1f M%.1f %.1f L%.1f %.1f '
             'L%.1f %.1f"/>' % (c, xx + r + 1, y, xx + r + 9, xx + r + 6, y - 3, xx + r + 9, y, xx + r + 6, y + 3))
 
@@ -211,8 +244,9 @@ def lanes(P, pfx, q, lo, hi) -> str:
         fl = hot_failures(M, q, s)
         if st:
             x10, x50, x90, x99 = (lxp(st[k], lo, hi) for k in ("p10", "p50", "p90", "p99"))
-            inner = ('<line class="rb rb-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x10, max(x90, x10 + 1), y, y)
-                     + '<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (s, x99, x99, y - 4, y + 4)
+            c = CLS[s]
+            inner = ('<line class="rb rb-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (c, x10, max(x90, x10 + 1), y, y)
+                     + '<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%d" y2="%d"/>' % (c, x99, x99, y - 4, y + 4)
                      + shape(s, x50, y, 4.4))
             out.append(tipped(P, "%s|mk|%s|%s" % (pfx, q, s), tip_lane(s, st), inner))
         if fl:
@@ -244,12 +278,12 @@ def lanes_legend() -> str:
          '<line class="grid" x1="40" x2="40" y1="13" y2="%d"/><line class="grid" x1="190" x2="190" y1="13" y2="%d"/>'
          '%s<text class="axl" x="345" y="%d">failed or timed out</text></svg>' % (
              y - 5, y, y, y - 4, y + 4, shape("opt", 110, y, 4.4), y - 3, y - 3, censored("gen", 320, y), y + 4))
-    return ('<div class="small lg">%s<p>The key: one lane per system (CH, OS-OPT, OS-GEN, top to bottom) on one shared '
-            'log axis, with gridlines at 1 ms, 10 ms, 100 ms, 1 s and 10 s. The marker is the median (p50) of the '
+    return ('<div class="small lg">%s<p>The key: one lane per system (%s, top to bottom) on one shared log axis, '
+            'with gridlines at 1 ms, 10 ms, 100 ms, 1 s and 10 s. The marker is the median (p50) of the '
             'timed executions, the pale bar runs from p10 to p90 and the tick is the p99 (from the execution list the '
             'merged report keeps); a hollow marker with an arrow is an execution that failed or timed out, drawn at '
             'the client timeout. Point at a lane for its exact values; click a query for every execution and the '
-            'details.</p></div>' % s)
+            'details.</p></div>' % (s, ", ".join(SHORT[x] for x in LANES)))
 
 
 # ------------------------------------------------------------------ the detail view
@@ -303,7 +337,7 @@ def dist_svg(P, pfx, q) -> str:
     for i, s in enumerate(DIST):
         y = top + H * i + H / 2
         out.append('<text class="ql" x="4" y="%.1f"><tspan class="m-%s">%s</tspan> %s</text>' % (
-            y + 4, "ch" if s == "ch2" else s, "\u25a0\u25cf\u25b2\u25a1"[i], e(SHORT[s])))
+            y + 4, CLS[s], MARK[s], e(SHORT[s])))
         xs = ms.get(s) or []
         st = qstats(xs)
         fl = fails[s]
@@ -321,7 +355,7 @@ def dist_svg(P, pfx, q) -> str:
                 why = OUT_TEXT.get((Q.get("out") or {}).get(s, ""), "no timed execution")
                 out.append('<text class="nt" x="%d" y="%.1f">%s</text>' % (X0_D, y + 4, e(why)))
             continue
-        c = "ch" if s == "ch2" else s
+        c = CLS[s]
         out.append('<rect class="bx bx-%s" x="%.1f" y="%.1f" width="%.1f" height="18"/>' % (
             c, xp(st["p25"]), y - 9, max(xp(st["p75"]) - xp(st["p25"]), 1)))
         out.append('<line class="tk tk-%s" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>' % (
@@ -338,8 +372,9 @@ def dist_svg(P, pfx, q) -> str:
         '<p class="small">Every timed execution (TC-SER-01) as a mark, spread up and down so equal times stay '
         'visible; the shaded box is p25-p75, the line p10-p90 and the tall stroke the median, on a log axis. A '
         'hollow marker with an arrow stands for the executions that failed or timed out, at the client timeout '
-        '(%g s): their time is at least that. ClickHouse of job 2 is the control. Point at a mark for its time.</p>'
-        % (to / 1000) + ecdf_svg(M, q, ms, fails, xp, lo, hi))
+        '(%g s): their time is at least that. %s. Point at a mark for its time.</p>'
+        % (to / 1000, "ClickHouse of job 2 is the control" if NJ == 2 else
+           "ClickHouse of each later job is a control") + ecdf_svg(M, q, ms, fails, xp, lo, hi))
 
 
 def ecdf_svg(M, q, ms, fails, xp, lo, hi) -> str:
@@ -366,12 +401,12 @@ def ecdf_svg(M, q, ms, fails, xp, lo, hi) -> str:
         n = len(xs) + (fl["failed"] if fl else 0)
         if not xs:
             continue
-        c = "ch" if s == "ch2" else s
+        c = CLS[s]
         d = ["M%.1f %.1f" % (xp(xs[0]), yp(0))]
         for i, v in enumerate(xs):
             d.append("H%.1f V%.1f" % (xp(v), yp((i + 1) / n)))
         d.append("H%d" % X1_D)
-        out.append('<path class="ec tk-%s%s" d="%s"/>' % (c, " ec-ch2" if s == "ch2" else "", " ".join(d)))
+        out.append('<path class="ec tk-%s%s" d="%s"/>' % (c, " ec-ch2" if s in CTL else "", " ".join(d)))
         k = (n + 1) // 2 - 1                      # the median crossing, when it is reached
         if k < len(xs):
             out.append(shape(s, xp(xs[k]), yp((k + 1) / n), 3.6))
@@ -380,7 +415,8 @@ def ecdf_svg(M, q, ms, fails, xp, lo, hi) -> str:
     return ('<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">%s</svg>' % (
         W_D, y0 + 20, W_D, y0 + 20, e("%s: the share of executions at or below each time" % q), "".join(out)) +
         '<p class="small">The same executions as a cumulative distribution: the share at or below each time, one step '
-        'line per system (CH job 2 dotted), its marker where it crosses 50%%. Failed executions count in the total, '
+        'line per system (' + ("CH job 2" if NJ == 2 else "each later job's CH") + ' dotted), its marker where '
+        'it crosses 50%%. Failed executions count in the total, '
         'so a system with failures stays below 100%%%s.</p>' % (("; " + "; ".join(notes)) if notes else ""))
 
 
@@ -409,7 +445,7 @@ def detail(P, pfx, q, prev, nxt) -> str:
     notes = []
     if Q.get("unscored"):
         notes.append("an unscored catalog query: shown, never in a score")
-    for s in ("ch", "opt", "gen", "ch2"):
+    for s in SYS4:
         lo = (M["left"].get(s) or {}).get(q)
         if lo:
             notes.append("not scored on %s (job %d): %s%s" % (SHORT[s], JOB[s], OUT_TEXT[lo[0]],
@@ -420,7 +456,7 @@ def detail(P, pfx, q, prev, nxt) -> str:
     out.append("<h3>Timed executions</h3>" + dist_svg(P, pfx, q))
     rows = []
     first = M.get("first") or {}
-    for s in ("ch", "opt", "gen", "ch2"):
+    for s in SYS4:
         st = qstats((Q.get("ms") or {}).get(s)) or {}
         rr = (Q.get("rounds") or {}).get(s) or {}
         fr = (first.get(s) or {}).get(q)
@@ -438,9 +474,9 @@ def detail(P, pfx, q, prev, nxt) -> str:
                'population standard deviation, CV = sd / mean; the A/A drift p90 is the job\'s TC-AA-01 figure for '
                'that system.</p>' % "".join(rows))
     fails = []
-    for j in (1, 2):
+    for j in range(1, NJ + 1):
         for f in (M["serial_failures"][j].get(q) or []):
-            s = {("os", 1): "opt", ("os", 2): "gen", ("ch", 1): "ch", ("ch", 2): "ch2"}.get((f.get("system"), j))
+            s = {"os": _os(j), "ch": _ch(j)}.get(f.get("system"))
             fails.append("<tr><td>%s</td><td>%s</td><td class=n>%s / %s</td><td>%s</td><td>%s</td><td>%s</td>"
                          "</tr>" % (sysname(s) if s else e(str(f.get("system"))), e(str(f.get("test"))),
                                     e(str(f.get("failed"))), e(str(f.get("total"))),
@@ -452,7 +488,7 @@ def detail(P, pfx, q, prev, nxt) -> str:
                    "<th>kinds</th><th>HTTP status</th><th>as the client recorded it</th></tr>%s</table>" % "".join(
                        fails))
     pr = []
-    for pk, (a, b) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch2")), ("gen_opt", ("gen", "opt"))):
+    for pk, (a, b) in ((k, SIDES[k]) for k in PKEYS):
         c = Q["cmp"].get(pk)
         if not c:
             pr.append("<tr><td>%s / %s</td><td colspan=6 class=small>not paired: the query is not scored on both"
@@ -482,7 +518,8 @@ def detail(P, pfx, q, prev, nxt) -> str:
                    "test did not run at this tier.</p>")
     con = [t for t in ("TC-CON-01", "TC-MIX-01") if t in (M.get("notrun") or {}).get(1, [])]
     out.append("<h3>Concurrency and throughput</h3><p class=small>%s</p>" % (
-        "Not run at this tier (%s are not in either job's plan)." % e(", ".join(con)) if con else
+        ("Not run at this tier (%s are not in either job's plan)." if NJ == 2 else
+         "Not run at this tier (%s are not in any job's plan).") % e(", ".join(con)) if con else
         "See each job's two-system report for the concurrency tests."))
     out.append(answers(P, k, q))
     out.append("</div></section>")
@@ -500,10 +537,10 @@ def answers(P, k, q) -> str:
     M = P.M
     out = ["<h3>Exact texts sent and the answers</h3>"]
     seen_ch = None
-    for j, s in ((1, "opt"), (2, "gen")):
+    for j, s in enumerate(OS, 1):
         ev = (M["evidence"].get(j) or {}).get(q) or []
         raw = (M["raw_pages"].get(j) or {}).get(q)
-        grp = M["groups"]["opt" if j == 1 else "gen"]
+        grp = M["groups"][s]
         link = (' <a href="../%s/%s">raw response bodies of job %d</a> (beside report %s)' % (
             e(grp), e(raw), j, e(grp))) if raw else ""
         if not ev:
@@ -517,7 +554,7 @@ def answers(P, k, q) -> str:
                                                                                "not recorded")))
         if t0["texts"].get("ch") != seen_ch:
             out.append("<p class=small>%s (SQL)%s</p><pre>%s</pre>" % (
-                sysname("ch" if j == 1 else "ch2"), " differs from job 1's" if seen_ch else "",
+                sysname(_ch(j)), " differs from job 1's" if seen_ch else "",
                 e(t0["texts"].get("ch") or "not recorded")))
             seen_ch = t0["texts"].get("ch")
         rows = []
@@ -571,9 +608,9 @@ def appendix(P, pfx) -> str:
     from .threesys_page import sysname
     M = P.M
     A = M["appendix"]["jobs"]
-    J = {1: A.get(1) or A.get("1") or {}, 2: A.get(2) or A.get("2") or {}}
+    J = {j: A.get(j) or A.get(str(j)) or {} for j in range(1, NJ + 1)}
     cols = []
-    for s, j in (("opt", 1), ("gen", 2), ("ch", 1)):
+    for s, j in [(s, i) for i, s in enumerate(OS, 1)] + [("ch", 1)]:
         a = J[j]
         v, idn, hw = a.get("versions") or {}, a.get("identity") or {}, a.get("hardware") or {}
         ds = a.get("dataset") or {}
@@ -582,7 +619,7 @@ def appendix(P, pfx) -> str:
             ("plan", e(json.dumps(a.get("plan")))),
             ("dataset", e("manifest %s, %s %s, seed %s" % (ds.get("manifest_sha256"), ds.get("generator"),
                                                            ds.get("generator_version"), ds.get("seed"))))]
-        if s in ("opt", "gen"):
+        if s in OS:
             dc = hw.get("os", {}).get("domain_config") or {}
             dom = a.get("domain") or {}
             rows = [("OpenSearch", e("%s (GET /), %s" % (v.get("os_version_number"), v.get("os_engine_version")))),

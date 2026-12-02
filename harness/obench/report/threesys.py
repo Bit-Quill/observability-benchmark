@@ -60,6 +60,79 @@ OUT_TEXT = {"failed": "a scored execution failed", "no_timing": "the job's merge
             "unscored": "unscored catalog query"}
 
 
+# ------------------------------------------------------------------ D-453: N systems
+#
+# A stack's systems are its jobs in spec order: job 1 gives ClickHouse (`ch`) and its OpenSearch system (`opt`), job 2
+# one more OpenSearch system (`gen`) and its ClickHouse (`ch2`), each later job k another (`os<k>`, `ch<k>`). Job k's
+# ClickHouse is the stability control of job 1's (job k / job 1). The keys of jobs 1 and 2 are the three-system
+# report's, so a stack of two jobs gives the same model and pages as before.
+
+def os_key(j: int) -> str:
+    return {1: "opt", 2: "gen"}.get(j, "os%d" % j)
+
+
+def ch_key(j: int) -> str:
+    return "ch" if j == 1 else "ch%d" % j
+
+
+def layout(n: int) -> dict:
+    """The system keys of a stack of n jobs: {sys (compared: ClickHouse of job 1, then each OpenSearch system),
+    sys4 (sys and the ClickHouse controls), os, ctl (the controls), job {key: job}, ch_of {OpenSearch key: its job's
+    ClickHouse}, docsys {key: the system key in the job's own document}, pairs [(a, b)]: each OpenSearch system
+    against ClickHouse in job order, then each pair of OpenSearch systems, the later job first}."""
+    oss = [os_key(j) for j in range(1, n + 1)]
+    ctl = [ch_key(j) for j in range(2, n + 1)]
+    job = {os_key(j): j for j in range(1, n + 1)}
+    job.update({ch_key(j): j for j in range(1, n + 1)})
+    pairs = [(s, "ch") for s in oss] + [(oss[k], oss[i]) for i in range(n) for k in range(i + 1, n)]
+    pairs = pairs[:n] + sorted(pairs[n:], key=lambda p: (job[p[1]], job[p[0]]))
+    return {"sys": ["ch"] + oss, "sys4": ["ch"] + oss + ctl, "os": oss, "ctl": ctl, "job": job,
+            "ch_of": {os_key(j): ch_key(j) for j in range(1, n + 1)},
+            "docsys": {k: ("ch" if k in ["ch"] + ctl else "os") for k in job}, "pairs": pairs}
+
+
+def os_system(doc: dict) -> str | None:
+    """D-453: the short name of a job's OpenSearch system as its merged report records it (`systems.os_system`, by
+    run: the campaign job's `params.os_system`), else None."""
+    rec = ((doc or {}).get("systems") or {}).get("os_system") or {}
+    rs = [r.get("run_id") for r in (doc or {}).get("runs") or []]
+    names = sorted({str(rec[r]) for r in rs if rec.get(r)})
+    return names[0] if len(names) == 1 else None
+
+
+def names(docs: list, modes: dict) -> dict:
+    """{key: {name, short, long}} of every system. An OpenSearch system is named by its os_system when its job
+    records one, else as today (jobs 1 and 2: OS-OPT, OS-GEN; a later job by its engine and job number)."""
+    n = len(docs)
+    L = layout(n)
+    out = {}
+    for j, d in enumerate(docs, 1):
+        k = os_key(j)
+        nm = os_system(d)
+        gen = modes.get(k) == GENERAL
+        if nm is None:
+            out[k] = {"name": NAME.get(k) or "%s (job %d)" % ("OS-GEN" if gen else "OS-OPT", j),
+                      "short": SHORT.get(k) or "%s job %d" % ("OS-GEN" if gen else "OS-OPT", j),
+                      "long": LONG.get(k) or "OpenSearch 3.9, %s engine (%s, job %d)" % (
+                          "general" if gen else "Optimized", "OS-GEN" if gen else "OS-OPT", j)}
+        else:
+            out[k] = {"name": nm, "short": nm, "long": "OpenSearch 3.9, %s engine (%s)" % (
+                "general" if gen else "Optimized", nm)}
+            if nm == NAME.get(k):
+                out[k]["long"] = LONG[k]
+        c = ch_key(j)
+        out[c] = {"name": NAME.get(c) or "ClickHouse (job %d)" % j, "short": SHORT.get(c) or "CH job %d" % j,
+                  "long": LONG.get(c) or "ClickHouse, measured again in job %d" % j}
+    seen = {}
+    for k in L["os"]:
+        seen.setdefault(out[k]["short"], []).append(k)
+    for nm, ks in seen.items():
+        if len(ks) > 1:
+            raise ValueError("two OpenSearch systems of the stack are both named %s (jobs %s)" % (
+                nm, ", ".join(str(L["job"][k]) for k in ks)))
+    return out
+
+
 def _rj(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -92,31 +165,44 @@ def _workload(doc):
     return (w[0] if w else (doc.get("workload") or {}).get("id") or "w1").upper()
 
 
-def validate(d1: dict, d2: dict) -> dict:
-    """The facts both documents must share; ValueError naming every one that differs."""
+def validate(d1: dict, d2: dict, *more: dict) -> dict:
+    """The facts every document must share; ValueError naming every one that differs. Job 1 ran the Optimized
+    engine, every later job the general engine."""
+    docs = [d1, d2] + list(more)
     problems = []
-    m1, m2 = doc_mode(d1), doc_mode(d2)
+    m1 = doc_mode(d1)
+    ms = [doc_mode(d) for d in docs]
     if m1 != OPTIMIZED:
         problems.append("the first document (job 1) ran engine mode %s, not OPTIMIZED" % m1)
-    if m2 != GENERAL:
-        problems.append("the second document (job 2) ran engine mode %s, not GENERAL" % m2)
-    r1, r2 = _run(d1), _run(d2)
-    if r1.get("stack") != r2.get("stack"):
-        problems.append("stacks %s and %s differ" % (r1.get("stack"), r2.get("stack")))
-    t1, t2 = sorted(_manifest(d1)), sorted(_manifest(d2))
-    if t1 != t2:
-        problems.append("tiers %s and %s differ" % (t1, t2))
-    elif _manifest(d1) != _manifest(d2):
-        problems.append("the dataset manifests differ (%s vs %s)" % (_manifest(d1), _manifest(d2)))
-    if _workload(d1) != _workload(d2):
-        problems.append("workloads %s and %s differ" % (_workload(d1), _workload(d2)))
-    n1, n2 = (r1.get("record") or {}).get("name"), (r2.get("record") or {}).get("name")
-    if n1 and n2 and n1 != n2:
-        problems.append("campaigns %s and %s differ" % (n1, n2))
+    for j, m in enumerate(ms[1:], 2):
+        if m != GENERAL:
+            problems.append("the %s document (job %d) ran engine mode %s, not GENERAL" % (
+                {2: "second", 3: "third", 4: "fourth"}.get(j, "job %d's" % j), j, m))
+    r1 = _run(d1)
+    t1 = sorted(_manifest(d1))
+    for d in docs[1:]:
+        r2 = _run(d)
+        if r1.get("stack") != r2.get("stack"):
+            problems.append("stacks %s and %s differ" % (r1.get("stack"), r2.get("stack")))
+        t2 = sorted(_manifest(d))
+        if t1 != t2:
+            problems.append("tiers %s and %s differ" % (t1, t2))
+        elif _manifest(d1) != _manifest(d):
+            problems.append("the dataset manifests differ (%s vs %s)" % (_manifest(d1), _manifest(d)))
+        if _workload(d1) != _workload(d):
+            problems.append("workloads %s and %s differ" % (_workload(d1), _workload(d)))
+    ns = [(_run(d).get("record") or {}).get("name") for d in docs]
+    n1 = ns[0]
+    for n2 in ns[1:]:
+        if n1 and n2 and n1 != n2:
+            problems.append("campaigns %s and %s differ" % (n1, n2))
     if problems:
-        raise ValueError("not one OPTIMIZED and one GENERAL run of the same stack data: " + "; ".join(problems))
-    return {"tier": t1[0] if t1 else None, "stack": r1.get("stack"), "wl": _workload(d1), "campaign": n1 or n2,
-            "manifest": _manifest(d1), "modes": {"opt": m1, "gen": m2}}
+        raise ValueError(("not one OPTIMIZED and one GENERAL run of the same stack data: " if len(docs) == 2 else
+                          "not one OPTIMIZED and %d GENERAL runs of the same stack data: " % (len(docs) - 1))
+                         + "; ".join(problems))
+    return {"tier": t1[0] if t1 else None, "stack": r1.get("stack"), "wl": _workload(d1),
+            "campaign": n1 or next((n for n in ns if n), None), "manifest": _manifest(d1),
+            "modes": {os_key(j): m for j, m in enumerate(ms, 1)}}
 
 
 def qkey(q):
@@ -149,11 +235,12 @@ def _failed_on(r: dict) -> dict:
     return out
 
 
-def _job_side(doc: dict, s: str) -> dict:
-    """One system of one job: medians, execution lists, failures, scoring and drift, from its document."""
+def _job_side(doc: dict, s: str, ds: str | None = None) -> dict:
+    """One system of one job: medians, execution lists, failures, scoring and drift, from its document. `ds`: the
+    system key in the document (os or ch), by default the three-system key's."""
     r = _run(doc)
     run = r["run_id"]
-    ds = DOCSYS[s]
+    ds = ds or DOCSYS[s]
     mq = (doc.get("merged") or {}).get("queries") or {}
     ser = ((doc.get("tests") or {}).get("per_test") or {}).get("TC-SER-01") or {}
     med = {q: v.get(ds + "_ms") for q, v in mq.items() if v.get(ds + "_ms") is not None}
@@ -197,15 +284,17 @@ def boot_ratio(num, den, seed):
     return stats.boot_medians([list(num)], B, rng) / stats.boot_medians([list(den)], B, rng)
 
 
-def cross_pair(gen: dict, opt: dict, q: str, run2: str, thr: float) -> dict:
-    """OS-GEN vs OS-OPT for one query: the compare_query rule with the D-418 seed."""
-    seed = zlib.crc32(("%s:%s:%s" % ("gen_opt", run2, q)).encode())
+def cross_pair(gen: dict, opt: dict, q: str, run2: str, thr: float, k: str = "gen_opt",
+               ab: tuple = ("gen", "opt")) -> dict:
+    """One OpenSearch system against another (the later job's first; OS-GEN vs OS-OPT by default) for one query: the
+    compare_query rule with the D-418 seed crc32('<pair>:<job 2 run>:<query>')."""
+    seed = zlib.crc32(("%s:%s:%s" % (k, run2, q)).encode())
     r = boot_ratio(gen["ms"][q], opt["ms"][q], seed)
     ratio = gen["med"][q] / opt["med"][q]
     lo, hi = float(np.percentile(r, 2.5)), float(np.percentile(r, 97.5))
     called = (lo > 1.0 or hi < 1.0) and abs(ratio - 1.0) > thr
     return {"ratio": ratio, "lo": lo, "hi": hi, "thr": thr, "seed": seed,
-            "faster": ("gen" if ratio < 1 else "opt") if called else "nd", "_boot": r}
+            "faster": (ab[0] if ratio < 1 else ab[1]) if called else "nd", "_boot": r}
 
 
 def _own_pair(doc: dict, a: str, b: str, qs: list) -> tuple:
@@ -227,14 +316,15 @@ def _pertest(doc, t):
     return (((doc.get("tests") or {}).get("per_test") or {}).get(t)) or {}
 
 
-def _sections(d1, d2, run1, run2) -> dict:
-    """The sections beside latency, per system, from the job each system ran in."""
-    docs = {"ch": d1, "opt": d1, "gen": d2, "ch2": d2}
+def _sections(dl: list, rl: list, L: dict) -> dict:
+    """The sections beside latency, per system, from the job each system ran in (dl, rl: each job's document and
+    run, in job order; L: layout())."""
+    docs = {s: dl[L["job"][s] - 1] for s in L["sys4"]}
     out = {"storage": {}, "load": {}, "load_errors": {}, "first": {}, "window": {}, "answers": {}, "settings": {}, "hw": {},
            "versions": {}, "cost": {}, "attempts": {}, "notrun": {}, "cal": {}, "gates": {}, "warmup": {},
            "serial_failures": {}, "superseded": {}, "compression": {}, "parquet": None}
-    for s in SYS4:
-        d, ds = docs[s], DOCSYS[s]
+    for s in L["sys4"]:
+        d, ds = docs[s], L["docsys"][s]
         sto = _pertest(d, "TC-STO-01")
         out["storage"][s] = {k.split("/", 1)[1]: (v.get("rounds") or {}).get("1") for k, v in sto.items()
                              if k.startswith(ds + "/") and (v.get("rounds") or {}).get("1")}
@@ -244,7 +334,7 @@ def _sections(d1, d2, run1, run2) -> dict:
         if any(x[0] == ds for x in sto.get("append_only") or []):     # D-446: an append-only load of this system
             out["storage"][s]["append_only"] = sorted(int(x[1]) for x in sto["append_only"] if x[0] == ds)
         comp = (summ.get("compression") or {}).get(ds)
-        if comp is not None and s in ("ch", "opt", "gen"):
+        if comp is not None and s in L["sys"]:
             out["compression"][s] = comp
         if out["parquet"] is None and (summ.get("bytes") or {}).get("parquet"):
             out["parquet"] = summ["bytes"]["parquet"]
@@ -271,7 +361,7 @@ def _sections(d1, d2, run1, run2) -> dict:
                             if ((v or {}).get(ds) or {}).get("1")}
         cal = (_pertest(d, "TC-CAL-01").get(ds) or {}).get("rounds", {}).get("1")
         out["cal"][s] = {k: cal.get(k) for k in ("p50", "p90", "p99", "n")} if cal else None
-    for j, d, run in ((1, d1, run1), (2, d2, run2)):
+    for j, (d, run) in enumerate(zip(dl, rl), 1):
         r = _run(d)
         sysd = d.get("systems") or {}
         out["answers"][j] = {t: (_pertest(d, t).get("1") or None) for t in ("TC-VAL-01", "TC-VAL-02")}
@@ -396,9 +486,9 @@ def schema_files(docs: dict) -> list:
     return out
 
 
-def appendix(R1: dict, R2: dict) -> dict:
+def appendix(R1: dict, R2: dict, *more: dict) -> dict:
     """D-431: the versions and the configuration of each system as each job's merged report recorded them."""
-    docs = {1: R1["doc"], 2: R2["doc"]}
+    docs = {j: R["doc"] for j, R in enumerate([R1, R2] + list(more), 1)}
     out = {"jobs": {}, "schema_files": schema_files(docs)}
     for j, d in docs.items():
         r0 = _run(d)
@@ -440,14 +530,21 @@ def appendix(R1: dict, R2: dict) -> dict:
     return out
 
 
-def _spread95(Q, cand) -> dict:
-    """D-441: the ClickHouse control on P95: job 2 / job 1 per query, as the median control is."""
-    sp = [q for q in cand if Q[q].get("spread95") is not None]
-    lrs = sorted(abs(math.log(Q[q]["spread95"])) for q in sp)
-    worst = max(sp, key=lambda q: abs(math.log(Q[q]["spread95"]))) if sp else None
-    return {"n": len(sp), "geo": geo([Q[q]["spread95"] for q in sp]), "worst": worst,
-            "max": Q[worst]["spread95"] if worst else None,
+def _spread_of(vals: dict) -> dict:
+    """A ClickHouse control over its queries {query: job k / job 1}: count, geometric mean, the largest change and
+    its query, the median change."""
+    sp = list(vals)
+    lrs = sorted(abs(math.log(vals[q])) for q in sp)
+    worst = max(sp, key=lambda q: abs(math.log(vals[q]))) if sp else None
+    return {"n": len(sp), "geo": geo([vals[q] for q in sp]), "worst": worst,
+            "max": vals[worst] if worst else None,
             "med_change": (math.exp(float(np.median(lrs))) - 1) if lrs else None}
+
+
+def _spread95(Q, cand, c="ch2") -> dict:
+    """D-441: the ClickHouse control on P95: job k / job 1 per query, as the median control is."""
+    f = "spread95" if c == "ch2" else "spread95_" + c
+    return _spread_of({q: Q[q][f] for q in cand if Q[q].get(f) is not None})
 
 
 PAIR_SIDES = {"opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
@@ -458,7 +555,7 @@ def p95_seed(k: str, run2: str, q: str) -> int:
     return zlib.crc32(("p95:%s:%s:%s" % (k, run2, q)).encode())
 
 
-def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2: str) -> None:
+def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2: str, sides=None, ctl=("ch2",)) -> None:
     """D-441: the numbers the pages show. Per query and system the P95 of its timed executions (obench.stats.p95)
     and their count; per pair and query the P95 ratio (first system over second, ClickHouse of job 2 in OS-GEN vs
     CH) with a 95% interval from B bootstrap replicates of each side's P95 (obench.stats.boot_quantile, numerator
@@ -470,7 +567,7 @@ def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2:
         x["p95"] = {s: (stats.p95(v) if v else None) for s, v in x["ms"].items()}
         x["nx"] = {s: len(v or []) for s, v in x["ms"].items()}
     for k, P in pairs.items():
-        a, b = PAIR_SIDES[k]
+        a, b = (sides or PAIR_SIDES)[k]
         logs = []
         for q in P["queries"]:
             num, den = Q[q]["ms"].get(a), Q[q]["ms"].get(b)
@@ -489,34 +586,42 @@ def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2:
         else:
             P["p95"] = {"geo": None, "lo": None, "hi": None}
     for q, x in Q.items():
-        if x.get("spread") is not None:
-            x["spread95"] = x["p95"]["ch2"] / x["p95"]["ch"]
+        for c in ctl:
+            f = "spread" if c == "ch2" else "spread_" + c
+            if x.get(f) is not None:
+                x[f.replace("spread", "spread95")] = x["p95"][c] / x["p95"]["ch"]
 
 
-def build_model(R1: dict, R2: dict) -> dict:
-    """Every figure of the three-system report, from the two loaded documents (load())."""
-    d1, d2 = R1["doc"], R2["doc"]
-    meta = validate(d1, d2)
-    r1, r2 = _run(d1), _run(d2)
-    run1, run2 = r1["run_id"], r2["run_id"]
-    X = {"ch": _job_side(d1, "ch"), "opt": _job_side(d1, "opt"), "gen": _job_side(d2, "gen"),
-         "ch2": _job_side(d2, "ch2")}
-    cat = d1.get("catalog") or {}
-    unsc = set(cat.get("unscored") or {}) | set((d2.get("catalog") or {}).get("unscored") or {})
+def build_model(R1: dict, R2: dict, *more: dict) -> dict:
+    """Every figure of the N-system report, from the stack's loaded documents in job order (load())."""
+    Rs = [R1, R2] + list(more)
+    dl = [R["doc"] for R in Rs]
+    n = len(Rs)
+    L = layout(n)
+    meta = validate(*dl)
+    rl = [_run(d)["run_id"] for d in dl]
+    run1, run2 = rl[0], rl[1]
+    J = L["job"]
+    X = {s: _job_side(dl[J[s] - 1], s, L["docsys"][s]) for s in L["sys4"]}
+    cat = dl[0].get("catalog") or {}
+    unsc = set()
+    for d in dl:
+        unsc |= set((d.get("catalog") or {}).get("unscored") or {})
     allq = set()
-    for s in SYS4:
+    for s in L["sys4"]:
         allq |= set(X[s]["med"]) | set(X[s]["ms"]) | set(X[s]["failed"])
     allq = sorted(allq, key=qkey)
     cand = [q for q in allq if q not in unsc]
-    left = {s: {} for s in SYS4}
-    for s in SYS4:
+    left = {s: {} for s in L["sys4"]}
+    for s in L["sys4"]:
         for q in cand:
-            lo = leftout(X[s], q, s in ("opt", "gen"))
+            lo = leftout(X[s], q, s in L["os"])
             if lo:
                 left[s][q] = list(lo)
-    scored = {s: [q for q in cand if q not in left[s]] for s in SYS4}
+    scored = {s: [q for q in cand if q not in left[s]] for s in L["sys4"]}
     # each job's own pair set is its document's: check that the rule above gives it
-    for j, (a, b), d in ((1, ("opt", "ch"), d1), (2, ("gen", "ch2"), d2)):
+    for j, d in enumerate(dl, 1):
+        a, b = os_key(j), ch_key(j)
         r = _run(d)
         own = [q for q in (r.get("scored_ids") or []) if q not in unsc
                and q not in set((r.get("excluded") or {}).get("failed") or [])
@@ -525,118 +630,135 @@ def build_model(R1: dict, R2: dict) -> dict:
         if sorted(own, key=qkey) != mine:
             raise ValueError("job %d: the pair's queries %s differ from the document's scored set %s" % (
                 j, mine, sorted(own, key=qkey)))
-    pq = {"opt_ch": [q for q in cand if q in scored["opt"] and q in scored["ch"]],
-          "gen_ch": [q for q in cand if q in scored["gen"] and q in scored["ch2"]],
-          "gen_opt": [q for q in cand if q in scored["gen"] and q in scored["opt"]]}
-    three = [q for q in cand if all(q in scored[s] for s in SYS)]
-    per = {}
-    per["opt_ch"], ov_oc = _own_pair(d1, "opt", "ch", pq["opt_ch"])
-    per["gen_ch"], ov_gc = _own_pair(d2, "gen", "ch", pq["gen_ch"])
-    thr_go = max([stats.TIE_MIN] + [x for x in (X["gen"]["aa"], X["opt"]["aa"]) if x is not None])
-    missing = [q for q in pq["gen_opt"] if not X["gen"]["ms"].get(q) or not X["opt"]["ms"].get(q)]
-    if missing:
-        raise ValueError("no execution list in TC-SER-01 round 1 for %s" % missing)
-    per["gen_opt"] = {q: cross_pair(X["gen"], X["opt"], q, run2, thr_go) for q in pq["gen_opt"]}
+    # a pair (a, b) and the systems it compares: an OpenSearch system against its own job's ClickHouse
+    sides = {pkey((a, b)): (a, L["ch_of"][a] if b == "ch" else b) for a, b in L["pairs"]}
+    pq = {k: [q for q in cand if q in scored[a] and q in scored[b]] for k, (a, b) in sides.items()}
+    three = [q for q in cand if all(q in scored[s] for s in L["sys"])]
+    per, own_ov = {}, {}
+    for j, d in enumerate(dl, 1):
+        k = pkey((os_key(j), "ch"))
+        per[k], own_ov[k] = _own_pair(d, os_key(j), "ch", pq[k])
+    for a, b in L["pairs"]:
+        k = pkey((a, b))
+        if b == "ch":
+            continue
+        thr = max([stats.TIE_MIN] + [x for x in (X[a]["aa"], X[b]["aa"]) if x is not None])
+        missing = [q for q in pq[k] if not X[a]["ms"].get(q) or not X[b]["ms"].get(q)]
+        if missing:
+            raise ValueError("no execution list in TC-SER-01 round 1 for %s" % missing)
+        per[k] = {q: cross_pair(X[a], X[b], q, run2, thr, k, (a, b)) for q in pq[k]}
     pairs = {}
-    for (a, b) in PAIRS:
+    for (a, b) in L["pairs"]:
         k = pkey((a, b))
         qs = pq[k]
         P = {"a": a, "b": b, "n": len(qs), "queries": qs, "geo": geo([per[k][q]["ratio"] for q in qs]),
              "count": {v: sum(1 for q in qs if per[k][q]["faster"] == v) for v in (a, b, "nd")}}
-        if k == "opt_ch":
-            P.update(lo=ov_oc["lo"], hi=ov_oc["hi"], thr=max([stats.TIE_MIN] + [x for x in (X["opt"]["aa"],
-                     X["ch"]["aa"]) if x is not None]), source="job 1's own scoring (report G)")
-            if ov_oc["n"] != len(qs) or abs(P["geo"] - ov_oc["geo"]) > 1e-9 * ov_oc["geo"]:
-                raise ValueError("OS-OPT vs ClickHouse: %d queries, %s; job 1's overall %s over %s" % (
-                    len(qs), P["geo"], ov_oc["geo"], ov_oc["n"]))
-            P["geo"] = ov_oc["geo"]            # the document's own figure (equal to the recomputed one)
-        elif k == "gen_ch":
-            P.update(lo=ov_gc["lo"], hi=ov_gc["hi"], thr=max([stats.TIE_MIN] + [x for x in (X["gen"]["aa"],
-                     X["ch2"]["aa"]) if x is not None]), source="job 2's own scoring (report G-GEN)")
-            if ov_gc["n"] != len(qs) or abs(P["geo"] - ov_gc["geo"]) > 1e-9 * ov_gc["geo"]:
-                raise ValueError("OS-GEN vs ClickHouse: %d queries, %s; job 2's overall %s over %s" % (
-                    len(qs), P["geo"], ov_gc["geo"], ov_gc["n"]))
-            P["geo"] = ov_gc["geo"]            # the document's own figure (equal to the recomputed one)
+        if b == "ch":
+            j = J[a]
+            ov = own_ov[k]
+            bb = sides[k][1]
+            nm = "OS-OPT" if j == 1 else ("OS-GEN" if j == 2 else a)
+            P.update(lo=ov["lo"], hi=ov["hi"], thr=max([stats.TIE_MIN] + [x for x in (X[a]["aa"], X[bb]["aa"])
+                                                                           if x is not None]),
+                     source="job %d's own scoring (report %s)" % (j, "G" if j == 1 else (
+                         "G-GEN" if j == 2 else Rs[j - 1]["group"])))
+            if ov["n"] != len(qs) or abs(P["geo"] - ov["geo"]) > 1e-9 * ov["geo"]:
+                raise ValueError("%s vs ClickHouse: %d queries, %s; job %d's overall %s over %s" % (
+                    nm, len(qs), P["geo"], j, ov["geo"], ov["n"]))
+            P["geo"] = ov["geo"]               # the document's own figure (equal to the recomputed one)
         else:
             if qs:
                 gb = np.exp(np.vstack([np.log(per[k][q]["_boot"]) for q in qs]).mean(axis=0))
                 P.update(lo=float(np.percentile(gb, 2.5)), hi=float(np.percentile(gb, 97.5)))
             else:
                 P.update(lo=None, hi=None)
-            P.update(thr=thr_go, source="across the two jobs (the D-418 rule and seeds)")
+            P.update(thr=max([stats.TIE_MIN] + [x for x in (X[a]["aa"], X[b]["aa"]) if x is not None]),
+                     source="across the two jobs (the D-418 rule and seeds)" if (a, b) == ("gen", "opt") else
+                     "across jobs %d and %d (the D-418 rule, seeds of job 2's run)" % (J[b], J[a]))
         pairs[k] = P
-    for q in per["gen_opt"]:
-        per["gen_opt"][q].pop("_boot")
+    for a, b in L["pairs"]:
+        if b != "ch":
+            for q in per[pkey((a, b))]:
+                per[pkey((a, b))][q].pop("_boot")
     cats = cat.get("categories") or {}
     titles = cat.get("titles") or {}
     Q = {}
     for q in allq:
         Q[q] = {"q": q, "title": titles.get(q), "cats": list(cats.get(q) or []), "unscored": q in unsc,
-                "med": {s: X[s]["med"].get(q) for s in SYS4},
-                "rounds": {s: X[s]["rounds"].get(q) for s in SYS4},
-                "ms": {s: X[s]["ms"].get(q) for s in SYS4},                # D-432: every timed execution
-                "out": {s: left[s][q][0] for s in SYS4 if q in left[s]},
+                "med": {s: X[s]["med"].get(q) for s in L["sys4"]},
+                "rounds": {s: X[s]["rounds"].get(q) for s in L["sys4"]},
+                "ms": {s: X[s]["ms"].get(q) for s in L["sys4"]},                # D-432: every timed execution
+                "out": {s: left[s][q][0] for s in L["sys4"] if q in left[s]},
                 "cmp": {k: per[k][q] for k in per if q in per[k]}}
-        if q in scored["ch"] and q in scored["ch2"]:
-            Q[q]["spread"] = X["ch2"]["med"][q] / X["ch"]["med"][q]
-    sp = [q for q in cand if Q[q].get("spread") is not None]
-    lrs = sorted(abs(math.log(Q[q]["spread"])) for q in sp)
-    worst = max(sp, key=lambda q: abs(math.log(Q[q]["spread"]))) if sp else None
-    spread = {"n": len(sp), "geo": geo([Q[q]["spread"] for q in sp]), "worst": worst,
-              "max": Q[worst]["spread"] if worst else None,
-              "med_change": (math.exp(float(np.median(lrs))) - 1) if lrs else None}
-    p95_block(Q, pairs, cand, scored, three, run2)                       # D-441: the numbers the pages show
+        for c in L["ctl"]:
+            if q in scored["ch"] and q in scored[c]:
+                Q[q]["spread" if c == "ch2" else "spread_" + c] = X[c]["med"][q] / X["ch"]["med"][q]
+    spreads = {c: _spread_of({q: Q[q]["spread" if c == "ch2" else "spread_" + c] for q in cand
+                              if Q[q].get("spread" if c == "ch2" else "spread_" + c) is not None})
+               for c in L["ctl"]}
+    p95_block(Q, pairs, cand, scored, three, run2, sides, L["ctl"])   # D-441: the numbers the pages show
     level = [c for c in (cat.get("order") or []) if c.startswith("lvl")]
-    M = {"version": 1, "kind": "three-system-round", **meta, "runs": {"opt": run1, "gen": run2},
-         "groups": {"opt": R1["group"], "gen": R2["group"]},
-         "inputs": [{"job": 1, "group": R1["group"], "file": os.path.basename(R1["file"]), "sha256": R1["sha256"],
-                     "run": run1, "engine_mode": meta["modes"]["opt"]},
-                    {"job": 2, "group": R2["group"], "file": os.path.basename(R2["file"]), "sha256": R2["sha256"],
-                     "run": run2, "engine_mode": meta["modes"]["gen"]}],
-         "labels": {"opt": ((d1.get("systems") or {}).get("hardware") or {}).get(run1, {}).get("os", {}).get("label"),
-                    "gen": ((d2.get("systems") or {}).get("hardware") or {}).get(run2, {}).get("os", {}).get("label")},
-         "plans": {"opt": r1.get("plan"), "gen": r2.get("plan")},
+    nms = names(dl, meta["modes"])
+    M = {"version": 1, "kind": "three-system-round" if n == 2 else "multi-system-round", **meta,
+         "runs": {os_key(j): r for j, r in enumerate(rl, 1)},
+         "groups": {os_key(j): R["group"] for j, R in enumerate(Rs, 1)},
+         "inputs": [{"job": j, "group": R["group"], "file": os.path.basename(R["file"]), "sha256": R["sha256"],
+                     "run": rl[j - 1], "engine_mode": meta["modes"][os_key(j)]} for j, R in enumerate(Rs, 1)],
+         "labels": {os_key(j): ((d.get("systems") or {}).get("hardware") or {}).get(rl[j - 1], {}).get(
+             "os", {}).get("label") for j, d in enumerate(dl, 1)},
+         "plans": {os_key(j): _run(d).get("plan") for j, d in enumerate(dl, 1)},
          "queries": Q, "order": allq, "cand": cand, "scored": scored, "three": three, "pairs": pairs,
-         "left": left, "aa": {s: X[s]["aa"] for s in SYS4},
-         "gm": {s: geo([X[s]["med"][q] for q in three]) for s in SYS},
-         "gm95": {s: geo([Q[q]["p95"][s] for q in three]) for s in SYS},                    # D-441
+         "left": left, "aa": {s: X[s]["aa"] for s in L["sys4"]},
+         "gm": {s: geo([X[s]["med"][q] for q in three]) for s in L["sys"]},
+         "gm95": {s: geo([Q[q]["p95"][s] for q in three]) for s in L["sys"]},                    # D-441
          "spread95": _spread95(Q, cand),
-         "spread": spread, "levels": [[c, (cat.get("labels") or {}).get(c, c)] for c in level],
+         "spread": spreads.get("ch2"), "levels": [[c, (cat.get("labels") or {}).get(c, c)] for c in level],
          "unscored": sorted(unsc, key=qkey),
-         "serial_params": ((d1.get("tests") or {}).get("serial_params"))}
-    M.update(_sections(d1, d2, run1, run2))
-    M["evidence"] = {1: evidence(R1), 2: evidence(R2)}                    # D-432
-    M["raw_pages"] = {1: raw_pages(R1), 2: raw_pages(R2)}
-    M["appendix"] = appendix(R1, R2)                                       # D-431
+         "serial_params": ((dl[0].get("tests") or {}).get("serial_params"))}
+    if n > 2:                                  # D-453: the stack's systems, their names and pairs
+        M.update(nsys=n + 1, systems=L, names=nms, sides={k: list(v) for k, v in sides.items()},
+                 spreads=spreads, spreads95={c: _spread95(Q, cand, c) for c in L["ctl"]})
+    elif any(nms[k]["short"] != SHORT[k] for k in L["os"]):
+        M["names"] = nms                       # D-453: a two-job stack whose jobs record os_system names
+    M.update(_sections(dl, rl, L))
+    M["evidence"] = {j: evidence(R) for j, R in enumerate(Rs, 1)}          # D-432
+    M["raw_pages"] = {j: raw_pages(R) for j, R in enumerate(Rs, 1)}
+    M["appendix"] = appendix(*Rs)                                          # D-431
     M["builder"] = builder_version()                                       # D-434
     json.dumps(M)
     return M
 
 
-def write(g_dir: str, gen_dir: str, out: str, log=print) -> int:
-    """Build, check and write both views; 0 when written, 2 when the check found a difference (nothing written)."""
+def model_file(M: dict) -> str:
+    """The model file of a report: report-3sys.json for three systems, report-<N>sys.json for N."""
+    return "report-%dsys.json" % int(M.get("nsys") or 3)
+
+
+def write(g_dir: str, gen_dir: str, out: str, log=print, more=()) -> int:
+    """Build, check and write both views; 0 when written, 2 when the check found a difference (nothing written).
+    `more`: the merged report directories of the stack's later jobs (job 3, ...), in job order."""
     from . import threesys_page, threesyscheck
     import datetime as _dt
-    R1, R2 = load(g_dir), load(gen_dir)
-    M = build_model(R1, R2)
+    Rs = [load(g_dir), load(gen_dir)] + [load(x) for x in more]
+    M = build_model(*Rs)
     built = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     M["built"] = built
     pages, kv = threesys_page.render(M)
-    res = threesyscheck.check(pages, R1["file"], R2["file"])
+    res = threesyscheck.check(pages, *[R["file"] for R in Rs])
     if res["differences"]:
         for d in res["diffs"][:50]:
             log("three-system check: DIFF %s" % (d,))
         log("three-system check: %d values checked, %d differ; nothing written" % (res["values"],
                                                                                   res["differences"]))
         return 2
-    note = threesys_page.check_note(res, built)
+    note = threesys_page.check_note(res, built, len(Rs))
     os.makedirs(out, exist_ok=True)
     M["check"] = {"values": res["values"], "differences": res["differences"], "at": built,
                   "by": "obench.report.threesyscheck"}
     M["numbers"] = kv
     for name, body in (("concise.html", pages["concise"].replace(threesys_page.CHECK_MARK, note)),
                        ("index.html", pages["full"].replace(threesys_page.CHECK_MARK, note)),
-                       ("report-3sys.json", json.dumps(M, indent=1, sort_keys=True, default=str) + "\n"),
+                       (model_file(M), json.dumps(M, indent=1, sort_keys=True, default=str) + "\n"),
                        ("check.json", json.dumps(res, indent=1, default=str) + "\n")):
         tmp = os.path.join(out, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
@@ -647,15 +769,25 @@ def write(g_dir: str, gen_dir: str, out: str, log=print) -> int:
     return 0
 
 
+def write_n(dirs: list, out: str, log=print) -> int:
+    """D-453: the report of a stack of len(dirs) jobs (merged report directories in job order)."""
+    if len(dirs) < 2:
+        raise ValueError("a multi-system report needs at least two jobs, got %d" % len(dirs))
+    return write(dirs[0], dirs[1], out, log=log, more=tuple(dirs[2:]))
+
+
 def main(argv) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="obench report --three-system",
-                                 description="three-system round report of one stack from its G and G-GEN reports")
-    ap.add_argument("--three-system", nargs=2, required=True, metavar=("G_DIR", "G_GEN_DIR"))
+                                 description="multi-system round report of one stack from its merged reports "
+                                             "(G, G-GEN, then each later job's), in job order")
+    ap.add_argument("--three-system", nargs="+", required=True, metavar="G_DIR")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
-        return write(a.three_system[0], a.three_system[1], a.out)
+        if len(a.three_system) < 2:
+            ap.error("--three-system needs the merged reports of at least two jobs")
+        return write_n(a.three_system, a.out)
     except ValueError as ex:
         print("obench report --three-system: %s" % ex)
         return 2

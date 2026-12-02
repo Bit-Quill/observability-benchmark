@@ -1397,8 +1397,10 @@ def _relabel_external(run_path: str, outs: list) -> None:
     (nothing else changes); any other run is left as written."""
     from . import extos
     from ..systems import os_mode
+    from . import ossystem
     env = extos.env_of(run_path)
-    lab = extos.label(env)
+    lab = ossystem.label(ossystem.of_runs([{"path": run_path, "run_id": os.path.basename(
+        os.path.normpath(str(run_path)))}])) or extos.label(env)    # D-453: the job's os_system first
     if not lab:
         _relabel_engine(outs, os_mode())
         return

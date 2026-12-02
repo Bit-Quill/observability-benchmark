@@ -1527,9 +1527,12 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                          ('<p class="note" id="workload"><b>%s</b></p>' % escape(doc["workload"]["note"])
                           if doc.get("workload") else ""), comparison_banner(out_dir),
                          panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
-    from . import extos
+    from . import extos, ossystem
     ext_label = extos.label_of_runs(run_paths)          # D-171: None unless a round ran on an external domain or
     ext = extos.external_of_runs(run_paths)             # its spec pins a label (then only the name changes)
+    oss = ossystem.of_runs(runs)                        # D-453: the job's os_system names the system instead
+    if ossystem.label(oss):
+        ext_label = ossystem.label(oss)
     if ext_label:
         html = extos.relabel(html, ext_label, ext)
         if ext:
@@ -1545,6 +1548,10 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
         txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label, ext), indent=1, default=str)
     if is_general():       # D-417: and the general engine's names; an OPTIMIZED job's JSON is written as before
         txt = json.dumps(osengine.relabel_obj(json.loads(txt), os_mode()), indent=1, default=str)
+    if oss:                # D-453: the record of each round's os_system, kept as written (no relabelling)
+        _d = json.loads(txt)
+        _d.setdefault("systems", {})["os_system"] = oss
+        txt = json.dumps(_d, indent=1, default=str)
     known = account_fills(run_paths)            # D-203: values recorded as <account>, filled from the stack's env
     txt = fill_accounts(txt, known)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:

@@ -27,6 +27,31 @@ NM = {"ch": "CH", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "CH job 2"}
 VSYS = {"all": ("ch", "opt", "gen"), "opt_ch": ("opt", "ch"), "gen_ch": ("gen", "ch2"), "gen_opt": ("gen", "opt")}
 
 
+def _oskey(j):
+    return {1: "opt", 2: "gen"}.get(j, "os%d" % j)
+
+
+def _chkey(j):
+    return "ch" if j == 1 else "ch%d" % j
+
+
+def _general(d):
+    """Whether every round of a document ran the general engine, from its own hardware records."""
+    hw = (d.get("systems") or {}).get("hardware") or {}
+    ms = []
+    for r in d.get("runs") or []:
+        o = (hw.get(r.get("run_id")) or {}).get("os") or {}
+        ms.append(str(o.get("engine_mode") or (o.get("domain_config") or {}).get("engine_mode") or "").upper())
+    return bool(ms) and all(m == "GENERAL" for m in ms)
+
+
+def _named(d):
+    """D-453: the os_system a document records for its rounds (one name), else None."""
+    rec = ((d.get("systems") or {}).get("os_system")) or {}
+    ns = {str(rec[r["run_id"]]) for r in d.get("runs") or [] if rec.get(r.get("run_id"))}
+    return ns.pop() if len(ns) == 1 else None
+
+
 def _r(v, nd):
     return Decimal(v).quantize(Decimal(1).scaleb(-nd), rounding=ROUND_HALF_UP)
 
@@ -60,14 +85,42 @@ def _qk(q):
 class Truth:
     """Every figure, recomputed from the two documents."""
 
-    def __init__(self, d1, d2, dirs=None):
-        self.d = {1: d1, 2: d2}
+    def __init__(self, d1, d2, dirs=None, more=()):
+        ds = [d1, d2] + list(more)
+        self.n = len(ds)
+        JJ = range(1, self.n + 1)
+        self.d = {j: d for j, d in zip(JJ, ds)}
         self.dirs = dirs or {}
         self._ev = {}
-        self.run = {1: d1["runs"][0], 2: d2["runs"][0]}
-        self.rid = {j: self.run[j]["run_id"] for j in (1, 2)}
+        self.run = {j: self.d[j]["runs"][0] for j in JJ}
+        self.rid = {j: self.run[j]["run_id"] for j in JJ}
         self.where = {"ch": (1, "ch"), "opt": (1, "os"), "gen": (2, "os"), "ch2": (2, "ch")}
-        un = set((d1.get("catalog") or {}).get("unscored") or {}) | set((d2.get("catalog") or {}).get("unscored") or {})
+        for j in JJ:
+            self.where[_oskey(j)] = (j, "os")
+            self.where[_chkey(j)] = (j, "ch")
+        self.oss = [_oskey(j) for j in JJ]
+        self.ctl = [_chkey(j) for j in JJ if j > 1]
+        self.S = ["ch"] + self.oss
+        # the names the pages give each system: short (verdicts) and long (tooltips)
+        self.nm = dict(NM)
+        self.name = {"ch": "ClickHouse", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "ClickHouse (job 2)"}
+        for j in JJ:
+            o, c = _oskey(j), _chkey(j)
+            if j > 2:
+                base = "OS-GEN" if _general(self.d[j]) else "OS-OPT"
+                self.nm[o], self.name[o] = "%s job %d" % (base, j), "%s (job %d)" % (base, j)
+                self.nm[c], self.name[c] = "CH job %d" % j, "ClickHouse (job %d)" % j
+            if _named(self.d[j]):
+                self.nm[o] = self.name[o] = _named(self.d[j])
+        # every pair: each OpenSearch system against its own job's ClickHouse, then each pair of OpenSearch systems
+        self.pairs = {"%s_ch" % o: (o, _chkey(j)) for j, o in zip(JJ, self.oss)}
+        for i in range(self.n):
+            for k in range(i + 1, self.n):
+                self.pairs["%s_%s" % (self.oss[k], self.oss[i])] = (self.oss[k], self.oss[i])
+        self.vsys = dict({"all": tuple(self.S)}, **self.pairs)
+        un = set()
+        for d in ds:
+            un |= set((d.get("catalog") or {}).get("unscored") or {})
         self.med, self.ms, self.fail = {}, {}, {}
         for s, (j, k) in self.where.items():
             d = self.d[j]
@@ -96,14 +149,12 @@ class Truth:
                     continue
                 out.append(q)
             self.sc[s] = out
-        self.three = [q for q in self.cand if all(q in self.sc[s] for s in ("ch", "opt", "gen"))]
-        self.pq = {"opt_ch": [q for q in self.cand if q in self.sc["opt"] and q in self.sc["ch"]],
-                   "gen_ch": [q for q in self.cand if q in self.sc["gen"] and q in self.sc["ch2"]],
-                   "gen_opt": [q for q in self.cand if q in self.sc["gen"] and q in self.sc["opt"]]}
+        self.three = [q for q in self.cand if all(q in self.sc[s] for s in self.S)]
+        self.pq = {k: [q for q in self.cand if q in self.sc[a] and q in self.sc[b]] for k, (a, b) in self.pairs.items()}
         self.aa = {s: (((self.d[j].get("summary") or {}).get("runs") or {}).get(self.rid[j]) or {}).get(
             "aa_drift_p90", {}).get(k) for s, (j, k) in self.where.items()}
         self.cmp, self.ov = {}, {}
-        for key, j, a, b in (("opt_ch", 1, "opt", "ch"), ("gen_ch", 2, "gen", "ch")):
+        for key, j, a, b in (("%s_ch" % o, j, o, "ch") for j, o in zip(JJ, self.oss)):
             sq = self.d[j]["summary"]["runs"][self.rid[j]]["queries"]
             self.cmp[key] = {}
             for q in self.pq[key]:
@@ -112,30 +163,32 @@ class Truth:
                 self.cmp[key][q] = (c["ratio"], c["lo"], c["hi"], f)
             o = self.run[j]["overall"]
             self.ov[key] = (o["geomean"], o["lo"], o["hi"])
-        thr = max([0.05] + [x for x in (self.aa["gen"], self.aa["opt"]) if x is not None])
-        self.cmp["gen_opt"], logs = {}, []
-        for q in self.pq["gen_opt"]:
-            rng = np.random.default_rng(zlib.crc32(("gen_opt:%s:%s" % (self.rid[2], q)).encode()))
-            num = stats.boot_medians([list(self.ms["gen"][q])], 10000, rng)
-            den = stats.boot_medians([list(self.ms["opt"][q])], 10000, rng)
-            rr = num / den
-            ratio = self.med["gen"][q] / self.med["opt"][q]
-            lo, hi = float(np.percentile(rr, 2.5)), float(np.percentile(rr, 97.5))
-            f = ("gen" if ratio < 1 else "opt") if ((lo > 1 or hi < 1) and abs(ratio - 1) > thr) else "nd"
-            self.cmp["gen_opt"][q] = (ratio, lo, hi, f)
-            logs.append(np.log(rr))
-        if logs:
-            g = np.exp(np.mean(np.vstack(logs), axis=0))
-            self.ov["gen_opt"] = (_gm([self.cmp["gen_opt"][q][0] for q in self.pq["gen_opt"]]),
-                                  float(np.percentile(g, 2.5)), float(np.percentile(g, 97.5)))
-        else:
-            self.ov["gen_opt"] = (None, None, None)
-        self.thr = {"opt_ch": max([0.05] + [x for x in (self.aa["opt"], self.aa["ch"]) if x is not None]),
-                    "gen_ch": max([0.05] + [x for x in (self.aa["gen"], self.aa["ch2"]) if x is not None]),
-                    "gen_opt": thr}
+        self.thr = {}
+        for pk, (a, b) in self.pairs.items():
+            thr = max([0.05] + [x for x in (self.aa[a], self.aa[b]) if x is not None])
+            self.thr[pk] = thr
+            if pk.endswith("_ch"):
+                continue
+            self.cmp[pk], logs = {}, []
+            for q in self.pq[pk]:
+                rng = np.random.default_rng(zlib.crc32(("%s:%s:%s" % (pk, self.rid[2], q)).encode()))
+                num = stats.boot_medians([list(self.ms[a][q])], 10000, rng)
+                den = stats.boot_medians([list(self.ms[b][q])], 10000, rng)
+                rr = num / den
+                ratio = self.med[a][q] / self.med[b][q]
+                lo, hi = float(np.percentile(rr, 2.5)), float(np.percentile(rr, 97.5))
+                f = (a if ratio < 1 else b) if ((lo > 1 or hi < 1) and abs(ratio - 1) > thr) else "nd"
+                self.cmp[pk][q] = (ratio, lo, hi, f)
+                logs.append(np.log(rr))
+            if logs:
+                g = np.exp(np.mean(np.vstack(logs), axis=0))
+                self.ov[pk] = (_gm([self.cmp[pk][q][0] for q in self.pq[pk]]),
+                               float(np.percentile(g, 2.5)), float(np.percentile(g, 97.5)))
+            else:
+                self.ov[pk] = (None, None, None)
         # D-441: the P95 figures, recomputed with this module's own percentile and the shared bootstrap primitive
         self.c95, self.o95 = {}, {}
-        for k, (a, b) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch2")), ("gen_opt", ("gen", "opt"))):
+        for k, (a, b) in self.pairs.items():
             self.c95[k], logs5 = {}, []
             for q in self.pq[k]:
                 xa, xb = self.execs(a, q), self.execs(b, q)
@@ -157,9 +210,9 @@ class Truth:
             raise ValueError("no executions of %s on %s" % (q, s))
         return self.pctl(xs, 95)
 
-    def sp95(self):
-        sp = [q for q in self.cand if q in self.sc["ch"] and q in self.sc["ch2"]]
-        return sp, [self.p95("ch2", q) / self.p95("ch", q) for q in sp]
+    def sp95(self, c="ch2"):
+        sp = [q for q in self.cand if q in self.sc["ch"] and q in self.sc[c]]
+        return sp, [self.p95(c, q) / self.p95("ch", q) for q in sp]
 
     def p95cell(self, s, q, tail):
         """A P95 cell (tail []) or its count (tail ['n'], shown under 20 executions only)."""
@@ -204,7 +257,11 @@ class Truth:
         if p0 == "three":
             return len(self.three), t_int(len(self.three))
         if p0 == "sp":
-            sp, rs = self.sp95()
+            if parts[1] in self.ctl:                   # D-453: a later job's ClickHouse control
+                c, parts = parts[1], parts[1:]
+            else:
+                c = "ch2"
+            sp, rs = self.sp95(c)
             if parts[1] == "n":
                 return len(sp), t_int(len(sp))
             if parts[1] == "geo":
@@ -226,24 +283,25 @@ class Truth:
             if parts[2] == "p95":
                 return self.p95cell(parts[3], q, parts[4:])
             if parts[2] == "sp95":
-                if q not in self.sc["ch"] or q not in self.sc["ch2"]:
+                c = parts[3] if len(parts) > 3 else "ch2"
+                if c not in self.ctl or q not in self.sc["ch"] or q not in self.sc[c]:
                     raise ValueError("no control ratio for %s" % q)
-                x = self.p95("ch2", q) / self.p95("ch", q)
+                x = self.p95(c, q) / self.p95("ch", q)
                 return x, t_x(x)
             c = self.cmp[parts[2]][q]
             if parts[3] == "r95":
                 x = self.c95[parts[2]][q][0]
                 return x, t_x(x)
             if parts[3] == "v":
-                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+                return c[3], "no diff." if c[3] == "nd" else self.nm[c[3]]
         if p0 == "p":
             v, q, what = parts[1], parts[2], parts[3]
             c = self.cmp[v][q]
-            a, b = VSYS[v]
+            a, b = self.vsys[v]
             if what in ("a", "b"):
                 return self.p95cell(a if what == "a" else b, q, parts[4:])
             if what == "v":
-                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+                return c[3], "no diff." if c[3] == "nd" else self.nm[c[3]]
             x = dict(zip(("r95", "lo95", "hi95"), self.c95[v][q]))[what]
             return x, t_x(x)
         if p0 == "po":
@@ -302,7 +360,7 @@ class Truth:
             return rq["count"] or 0, t_int(rq["count"] or 0)
         if p0 == "fr":
             v = parts[1]
-            ss = VSYS[v]
+            ss = self.vsys[v]
             F = {s: self._first(s) for s in ss}
             order = sorted(set().union(*[set(F[s]) for s in ss]), key=_qk)
             qs = [q for q in order if all(F[s].get(q) is not None for s in ss)]
@@ -347,11 +405,12 @@ class Truth:
             x = self.pt(j, t)["1"]["counts"][k]
             return x, t_int(x)
         if p0 == "set":
-            a, b = self._settings(1), self._settings(2)
-            keys = set(a) | set(b)
+            SS = [self._settings(j) for j in sorted(self.d)]
+            keys = set().union(*SS)
             if parts[1] == "n":
                 return len(keys), t_int(len(keys))
-            n = sum(1 for k in keys if (a.get(k) or {}).get("value") != (b.get(k) or {}).get("value"))
+            n = sum(1 for k in keys if any((d.get(k) or {}).get("value") != (SS[0].get(k) or {}).get("value")
+                                           for d in SS[1:]))
             return n, t_int(n)
         if p0 == "cost":
             c = self.d[int(parts[1])]["tests"]["cost"]["1"]
@@ -443,12 +502,12 @@ class Truth:
                 v = dict(zip(("r95", "lo95", "hi95"), self.c95[pk][q]))[what]
                 return v, t_x(v)
             if what == "v":
-                return c[3], "no diff." if c[3] == "nd" else NM[c[3]]
+                return c[3], "no diff." if c[3] == "nd" else self.nm[c[3]]
             if what == "thr":
-                if pk == "gen_opt":
+                if not pk.endswith("_ch"):
                     v = self.thr[pk]
                 else:
-                    j = 1 if pk == "opt_ch" else 2
+                    j = self.where[pk[:-3]][0]
                     v = self.d[j]["summary"]["runs"][self.rid[j]]["queries"][q]["threshold"]
                 return v, "%s%%" % _r(v * 100, 1)
             v = {"ratio": c[0], "lo": c[1], "hi": c[2]}[what]
@@ -479,7 +538,7 @@ class Truth:
         root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
                                             "schemas"))
         seen, out = set(), []
-        for j in (1, 2):
+        for j in sorted(self.d):
             files = (((self.d[j].get("systems") or {}).get("schemas") or {}).get("run_schema_files") or {}).get(
                 "files") or {}
             for p, h in files.items():
@@ -497,7 +556,7 @@ class Truth:
     def tip(self, parts):
         """The text of a tooltip (data-t key), recomputed."""
         kind, q, s = parts[0], parts[1], parts[2]
-        name = {"ch": "ClickHouse", "opt": "OS-OPT", "gen": "OS-GEN", "ch2": "ClickHouse (job 2)"}[s]
+        name = self.name[s]
         if kind in ("fl", "fz"):                       # D-436: the failed timed executions
             j, k = self.where[s]
             recs = [f for f in (self.run[j].get("serial_failures") or {}).get(q) or []
@@ -528,6 +587,8 @@ class Truth:
         """The count key of every error group and failed request of every load attempt both documents hold."""
         out = []
         for s, (j, k) in self.where.items():
+            if j > self.n:
+                continue
             ing = self.pt(j, "TC-ING-01").get(k) or {}
             loads = [("%s|le|%s|%s" % (pfx, s, r), v) for r, v in (ing.get("load_errors") or {}).items()]
             loads += [("%s|lee|%s|%s|%s" % (pfx, s, r, x.get("attempt")), x)
@@ -563,10 +624,12 @@ def _close(a, b):
 TIP = re.compile(r'data-t="([^"]*)"><title>([^<]*)</title>')
 
 
-def check(pages: dict, f1: str, f2: str) -> dict:
+def check(pages: dict, f1: str, f2: str, *more: str) -> dict:
     """Compare every number span and every tooltip of the pages ({name: html}) with the figures recomputed from the
-    two files and the files beside them (the answer evidence)."""
-    T = Truth(_jl(f1), _jl(f2), {1: os.path.dirname(os.path.abspath(f1)), 2: os.path.dirname(os.path.abspath(f2))})
+    files (job 1, job 2, then each later job's) and the files beside them (the answer evidence)."""
+    fs = [f1, f2] + list(more)
+    T = Truth(_jl(f1), _jl(f2), {j: os.path.dirname(os.path.abspath(f)) for j, f in enumerate(fs, 1)},
+              [_jl(f) for f in more])
     n, diffs, unknown = 0, [], []
     for name, page in pages.items():
         for k, v, text in SPAN.findall(page):
@@ -583,7 +646,7 @@ def check(pages: dict, f1: str, f2: str) -> dict:
             if not _close(got, want):
                 diffs.append({"page": name, "key": k, "page_value": v, "recomputed": want})
             elif isinstance(want, str):
-                lab = "no diff." if want == "nd" else NM[want]
+                lab = "no diff." if want == "nd" else T.nm[want]
                 if lab not in shown:
                     diffs.append({"page": name, "key": k, "page_text": shown, "recomputed_text": lab})
             elif shown != wtext:
@@ -605,9 +668,11 @@ def check(pages: dict, f1: str, f2: str) -> dict:
         pfx = "f" if name == "full" else "c"
         tk = {html.unescape(k) for k, _ in TIP.findall(page)}
         for s, (j, k) in T.where.items():
+            if j > T.n:
+                continue
             for q, recs in (T.run[j].get("serial_failures") or {}).items():
                 if any(f.get("system") == k and f.get("test") == "TC-SER-01" for f in recs):
-                    for kind in (("fz",) if s == "ch2" else ("fl", "fz")):
+                    for kind in (("fz",) if s in T.ctl else ("fl", "fz")):
                         if "%s|%s|%s|%s" % (pfx, kind, q, s) not in tk:
                             diffs.append({"page": name, "key": "%s|%s|%s|%s" % (pfx, kind, q, s),
                                           "missing": "failed executions not drawn"})
