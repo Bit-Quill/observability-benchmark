@@ -25,6 +25,45 @@ OUT = {"failed": "failed executions", "no_timing": "no timed result", "answers":
 SYS4 = ("ch", "opt", "gen", "ch2")
 
 
+# D-454: a stack's systems and pairs (a stack of two jobs: SYSTEMS, SYS4, PAIRS)
+def bsys(b):
+    return tuple(b.get("systems") or SYSTEMS)
+
+
+def ball(b):
+    return tuple(b.get("all_systems") or SYS4)
+
+
+def bpairs(b):
+    return tuple((b["pairs"][k]["a"], b["pairs"][k]["b"]) for k in b["pair_keys"]) if b.get("pair_keys") else PAIRS
+
+
+def bctl(b):
+    return tuple(b.get("controls") or ("ch2",))
+
+
+def bos(b):
+    return tuple(s for s in bsys(b) if s != "ch")
+
+
+def job_of(s):
+    """The job of a system key: opt and ch 1, gen and ch2 2, os<k> and ch<k> k."""
+    return {"ch": 1, "opt": 1, "gen": 2}.get(s) or int(s[2:])
+
+
+def union(seqs):
+    out = []
+    for xs in seqs:
+        for x in xs:
+            if x not in out:
+                out.append(x)
+    return tuple(out)
+
+
+def vmark(v):
+    return VMARK.get(v) or v.upper()
+
+
 def chgp(x):
     """An unsigned change, exp-free: x as a percent by the page's rounding rule."""
     return fpct(1 + x).lstrip("+")
@@ -45,6 +84,19 @@ class R3:
         self.N = self.nb.n
         self.blocks = M["blocks"]
         self.wls = list(dict.fromkeys(b["wl"] for b in self.blocks))
+        self.multi = any(b.get("n_jobs") for b in self.blocks)      # D-454: a stack of more than two jobs
+        self.name = dict(NAME)
+        for b in self.blocks:
+            for s in ball(b):
+                if s not in self.name:
+                    self.name[s] = ("ClickHouse (job %d)" % job_of(s)) if s.startswith("ch") else \
+                        "OS-GEN (job %d)" % job_of(s)
+        named = set()
+        for b in self.blocks:                                      # D-453: the jobs' os_system names (first wins)
+            for s, nm in (b.get("names") or {}).items():
+                if s not in named:
+                    self.name[s] = nm
+                    named.add(s)
 
     def k(self, b, *p):
         return "|".join([b["wl"], b["label"]] + [str(x) for x in p])
@@ -65,18 +117,24 @@ class R3:
             if n < 20 else "", self.ms(b, q, s))
 
     def sysname(self, s):
-        return '<span class="sys-%s">%s</span>' % (s if s != "ch2" else "ch", NAME[s])
+        return '<span class="sys-%s">%s</span>' % (s if not s.startswith("ch") else "ch", self.name[s])
 
 
 def answer_wl(R, wl):
     bs = [b for b in R.blocks if b["wl"] == wl]
     N, k = R.N, R.k
+    WS = union(bsys(b) for b in bs)                    # D-454: every system and pair of the workload's stacks
+    WP = union(bpairs(b) for b in bs)
     rows = ""
     for b in bs:
-        cells = "".join("<td class=num>%s</td>" % (N(k(b, "gm95", s), b["gm95"][s], fmsU(b["gm95"][s]))
-                                                    if b["gm95"][s] is not None else "\u2013") for s in SYSTEMS)
+        cells = "".join(("<td class=num>%s</td>" % (N(k(b, "gm95", s), b["gm95"][s], fmsU(b["gm95"][s]))
+                                                     if b["gm95"][s] is not None else "\u2013")) if s in bsys(b) else
+                        "<td class=ns>not measured</td>" for s in WS)
         pc = ""
-        for p in PAIRS:
+        for p in WP:
+            if p not in bpairs(b):
+                pc += "<td class=ns>not measured</td>"
+                continue
             P = b["pairs"][pkey(p)]
             P9 = P["p95"]
             pc += "<td class=num>%s<br><span class=iv>%s to %s</span><br><span class=iv>%s queries; median %s</span></td>" % (
@@ -87,14 +145,15 @@ def answer_wl(R, wl):
                 N(k(b, "pair", pkey(p), "geo"), P["geo"], fpct(P["geo"])) if P["geo"] is not None else "\u2013")
         rows += "<tr><th scope=row class=nw>%s</th><td class=nw>%s</td><td class=num>%s</td>%s%s</tr>" % (
             e(b["label"]), frows_short(b["rows"]), N(k(b, "n3"), len(b["three"]), str(len(b["three"]))), cells, pc)
-    head = ("<tr><th scope=col>Stack</th><th scope=col>Rows</th><th scope=col class=num>Queries on all three</th>%s%s"
-            "</tr>") % ("".join("<th scope=col class=num>Typical query, %s</th>" % R.sysname(s) for s in SYSTEMS),
+    head = ("<tr><th scope=col>Stack</th><th scope=col>Rows</th><th scope=col class=num>Queries on all %s</th>%s%s"
+            "</tr>") % ("three" if not R.multi else "systems",
+                        "".join("<th scope=col class=num>Typical query, %s</th>" % R.sysname(s) for s in WS),
                         "".join("<th scope=col class=num>%s / %s</th>" % (R.sysname(a), R.sysname(b_))
-                                for a, b_ in PAIRS))
+                                for a, b_ in WP))
     t1 = '<div class=tw><table class="t"><thead>%s</thead><tbody>%s</tbody></table></div>' % (head, rows)
     vr = ""
     for b in bs:
-        for p in PAIRS:
+        for p in bpairs(b):
             P = b["pairs"][pkey(p)]
             a, c = p
             vr += ("<tr><th scope=row class=nw>%s</th><td>%s / %s</td><td class=num>%s</td><td class=num>%s</td>"
@@ -121,28 +180,28 @@ def queries_block(R, b):
     rows = ""
     for q in sorted(b["queries"], key=qkey):
         x = b["queries"][q]
-        cells = "".join("<td class=num>%s</td>" % R.ms95(b, q, s) for s in SYSTEMS)
+        cells = "".join("<td class=num>%s</td>" % R.ms95(b, q, s) for s in bsys(b))
         pc = ""
-        for p in PAIRS:
+        for p in bpairs(b):
             kk = pkey(p)
             c = x["cmp"].get(kk)
             if not c:
                 why = [s for s in p if s in x["out"]]
                 pc += "<td class=ns>%s</td>" % ("unscored catalog query" if x["unscored"] else
-                                               "not scored on %s" % " and ".join(NAME[s] for s in why))
+                                               "not scored on %s" % " and ".join(R.name[s] for s in why))
                 continue
             c9 = c["p95"]
             pc += ('<td class=num>%s %s<br><span class=iv>%s to %s</span><br><span class=iv>median %s</span></td>') % (
                 N(k(b, q, "r95", kk), c9["ratio"], fpct(c9["ratio"])),
                 '<span class="vd vd-%s">%s</span>' % (c["faster"], N(k(b, q, "v", kk), c["faster"],
-                                                                     VMARK[c["faster"]])),
+                                                                     vmark(c["faster"]))),
                 N(k(b, q, "lo95", kk), c9["lo"], fpct(c9["lo"])), N(k(b, q, "hi95", kk), c9["hi"], fpct(c9["hi"])),
                 N(k(b, q, "r", kk), c["ratio"], fpct(c["ratio"])))
         rows += "<tr><th scope=row class=nw>%s <span class=qt>%s</span></th>%s%s</tr>" % (
             e(q), e(x.get("title") or ""), cells, pc)
     head = "<tr><th scope=col>Query</th>%s%s</tr>" % (
-        "".join("<th scope=col class=num>%s</th>" % R.sysname(s) for s in SYSTEMS),
-        "".join("<th scope=col class=num>%s / %s</th>" % (R.sysname(a), R.sysname(c)) for a, c in PAIRS))
+        "".join("<th scope=col class=num>%s</th>" % R.sysname(s) for s in bsys(b)),
+        "".join("<th scope=col class=num>%s / %s</th>" % (R.sysname(a), R.sysname(c)) for a, c in bpairs(b)))
     return ('<h3>%s %s (%s)</h3><p class=cap>Per query: each system\'s P95 of its timed executions (n=N when fewer '
             'than 20) with its median below; per pair the P95 ratio with its 95%% interval, the verdict (decided on the '
             'medians) and the ratio of the medians.</p><div class=tw><table class="t small"><thead>%s</thead><tbody>%s'
@@ -152,7 +211,7 @@ def queries_block(R, b):
 def leftout_block(R, b):
     N, k = R.N, R.k
     items = []
-    for s in SYSTEMS:
+    for s in bsys(b):
         L = b["left"][s]
         if not L:
             items.append("<li>%s: every query is scored (%s).</li>" % (
@@ -174,34 +233,53 @@ def leftout_block(R, b):
 
 
 def spread_block(R, b):
-    N, k = R.N, R.k
-    S = b["spread"]
+    if b.get("controls"):                              # D-454: one control per later job
+        return "\n".join(spread_one(R, b, c) for c in bctl(b))
+    return spread_one(R, b, "ch2")
+
+
+def spread_one(R, b, c):
+    N = R.N
+    j = job_of(c)
+    if c == "ch2":
+        k = R.k
+        S = b["spread"]
+        f = "spread"
+    else:
+        def k(b_, *p):
+            return R.k(b_, *(((p[0], "spread", c) + p[2:]) if len(p) > 1 and p[1] == "spread" else
+                              (("spread", c) + p[1:]) if p and p[0] == "spread" else p))
+        S = b["spreads"][c]
+        f = "spread_" + c
     if not S["n"]:
-        return "<h3>%s %s</h3><p>No query has ClickHouse timings in both jobs.</p>" % (e(b["wl"]), e(b["label"]))
+        return "<h3>%s %s</h3><p>No query has ClickHouse timings in both jobs%s.</p>" % (
+            e(b["wl"]), e(b["label"]), "" if c == "ch2" else " (1 and %d)" % j)
     rows = ""
     for q in sorted(b["queries"], key=qkey):
         x = b["queries"][q]
-        if x.get("spread") is None:
+        if x.get(f) is None:
             continue
         rows += "<tr><th scope=row class=nw>%s</th><td class=num>%s</td><td class=num>%s</td><td class=num>%s</td></tr>" % (
-            e(q), R.ms(b, q, "ch"), R.ms(b, q, "ch2"), N(k(b, q, "spread"), x["spread"], fpct(x["spread"])))
-    txt = ("Over %s queries, job 2's medians differ from job 1's by %s (geometric mean of the ratios); the typical "
-           "query moved by %s, nine in ten by %s or less, and %s the most (%s).") % (
+            e(q), R.ms(b, q, "ch"), R.ms(b, q, c), N(k(b, q, "spread"), x[f], fpct(x[f])))
+    txt = (("Over %s queries, job " + str(j) + "'s medians differ from job 1's by %s (geometric mean of the ratios); "
+            "the typical "
+           "query moved by %s, nine in ten by %s or less, and %s the most (%s).")) % (
         N(k(b, "spread", "n"), S["n"], str(S["n"])), N(k(b, "spread", "geo"), S["geo"], fpct(S["geo"])),
         N(k(b, "spread", "med_change"), S["med_change"], chgp(S["med_change"])),
         N(k(b, "spread", "p90_change"), S["p90_change"], chgp(S["p90_change"])),
         N(k(b, "spread", "worst"), S["worst"], S["worst"]), N(k(b, "spread", "max"), S["max"], fpct(S["max"])))
-    return ('<h3>%s %s</h3><p>%s</p><details><summary>Each query</summary><div class=tw><table class="t small"><thead>'
-            '<tr><th scope=col>Query</th><th scope=col class=num>ClickHouse, job 1</th><th scope=col class=num>'
-            'ClickHouse, job 2</th><th scope=col class=num>Job 2 / job 1</th></tr></thead><tbody>%s</tbody></table>'
-            '</div></details>') % (e(b["wl"]), e(b["label"]), txt, rows)
+    return ('<h3>%s %s%s</h3><p>%s</p><details><summary>Each query</summary><div class=tw><table class="t small">'
+            '<thead><tr><th scope=col>Query</th><th scope=col class=num>ClickHouse, job 1</th><th scope=col class=num>'
+            'ClickHouse, job %d</th><th scope=col class=num>Job %d / job 1</th></tr></thead><tbody>%s</tbody></table>'
+            '</div></details>') % (e(b["wl"]), e(b["label"]), "" if not b.get("controls") else ", job %d" % j, txt,
+                                   j, j, rows)
 
 
 def load_block(R, b):
     N, k = R.N, R.k
-    ts = sorted(set().union(*[set((b["sto"][s] or {}).get("targets") or {}) for s in SYSTEMS]))
+    ts = sorted(set().union(*[set((b["sto"][s] or {}).get("targets") or {}) for s in bsys(b)]))
     rows = ""
-    for s in SYSTEMS:
+    for s in bsys(b):
         sto, ing = b["sto"][s] or {}, b["ing"][s] or {}
         tcells = "".join("<td class=num>%s</td>" % (N(k(b, "sto", s, t), sto["targets"][t], fgb(sto["targets"][t]))
                                                     if (sto.get("targets") or {}).get(t) is not None else "\u2013")
@@ -217,10 +295,11 @@ def load_block(R, b):
             N(k(b, "sto", s), sto["total"], fgb(sto["total"])) if sto.get("total") else "\u2013", tcells,
             ratio or "\u2013")
     pq = sum(v or 0 for v in b["parquet"].values())
-    ch2 = (b["sto"].get("ch2") or {}).get("total")
     note = ""
-    if ch2:
-        note = " ClickHouse read again in job 2: %s." % N(k(b, "sto", "ch2"), ch2, fgb(ch2))
+    for c in bctl(b):
+        ch2 = (b["sto"].get(c) or {}).get("total")
+        if ch2:
+            note += " ClickHouse read again in job %d: %s." % (job_of(c), N(k(b, "sto", c), ch2, fgb(ch2)))
     return ('<h3>%s %s</h3><div class=tw><table class="t"><thead><tr><th scope=col>System</th><th scope=col class=num>'
             'Rows/s</th><th scope=col class=num>Rows loaded</th><th scope=col class=num>Disk</th>%s<th scope=col '
             'class=num>Disk / ClickHouse</th></tr></thead><tbody>%s</tbody></table></div><p class=cap>Parquet source: '
@@ -231,7 +310,7 @@ def load_block(R, b):
 def checks_block(R, b):
     N, k = R.N, R.k
     rows = ""
-    for s, job in (("opt", "job 1"), ("gen", "job 2")):
+    for s, job in ((s, "job %d" % job_of(s)) for s in bos(b)):
         cells = ""
         for t in ("TC-VAL-01", "TC-VAL-02"):
             c = b["val"][s].get(t) or {}
@@ -248,7 +327,7 @@ def checks_block(R, b):
 
 def errors_block(R, b):
     rows = ""
-    for s in SYS4:
+    for s in ball(b):
         for q in sorted(b["left"][s], key=qkey):
             code, det = b["left"][s][q]
             if code != "failed":
@@ -276,11 +355,11 @@ def domains_block(R, b):
     info = "".join("<tr><th scope=row>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (
         R.sysname(s), N(k(b, "dom", s, "mode"), str(D[s]["mode"]), str(D[s]["mode"])),
         N(k(b, "dom", s, "version"), str(D[s]["version"]), str(D[s]["version"])),
-        N(k(b, "dom", s, "sw"), str(D[s]["sw"]), str(D[s]["sw"]))) for s in ("opt", "gen"))
+        N(k(b, "dom", s, "sw"), str(D[s]["sw"]), str(D[s]["sw"]))) for s in bos(b))
     srows = ""
     for key in b["set_keys"]:
         cells = ""
-        for s in ("opt", "gen"):
+        for s in bos(b):
             v = D[s]["settings"].get(key)
             t = "%s (%s)" % (v[0], v[1]) if v else "not recorded"
             cells += "<td>%s</td>" % N(k(b, "set", s, key), t, t)
@@ -290,10 +369,10 @@ def domains_block(R, b):
     return ('<h3>%s %s</h3><div class=tw><table class="t"><thead><tr><th scope=col>Domain</th><th scope=col>Engine '
             'mode</th><th scope=col>Version</th><th scope=col>Service software</th></tr></thead><tbody>%s</tbody>'
             '</table></div><div class=tw><table class="t small"><thead><tr><th scope=col>Tracked cluster setting</th>'
-            '<th scope=col>%s</th><th scope=col>%s</th></tr></thead><tbody>%s</tbody></table></div><p class=cap>%s '
-            'of the tracked settings differ between the two domains%s.</p>') % (
-        e(b["wl"]), e(b["label"]), info, R.sysname("opt"), R.sysname("gen"), srows,
-        N(k(b, "set_diff"), nd, str(nd)), " (shaded)" if nd else "")
+            '%s</tr></thead><tbody>%s</tbody></table></div><p class=cap>%s '
+            'of the tracked settings differ between the %s domains%s.</p>') % (
+        e(b["wl"]), e(b["label"]), info, "".join("<th scope=col>%s</th>" % R.sysname(s) for s in bos(b)), srows,
+        N(k(b, "set_diff"), nd, str(nd)), "two" if len(bos(b)) == 2 else str(len(bos(b))), " (shaded)" if nd else "")
 
 
 def setup_text(M):
@@ -322,15 +401,24 @@ def render3(M, runs_uri="", built="", title=None):
     scope = ("Three systems on the same data: ClickHouse, OpenSearch on the Optimized engine (OS-OPT) and OpenSearch on "
              "the general engine (OS-GEN). Each stack ran two jobs one after the other: job 1 loaded OS-OPT and "
              "ClickHouse and timed both; job 2 loaded a second OpenSearch domain on the general engine and timed it "
-             "and ClickHouse again, on ClickHouse's data of job 1. Lower latency is better.")
+             "and ClickHouse again, on ClickHouse's data of job 1. Lower latency is better.") if not R.multi else (
+        "Every system of each stack on the same data: ClickHouse and one OpenSearch system per job (%s). Each stack "
+        "ran its jobs one after the other: job 1 loaded its OpenSearch domain (Optimized engine) and ClickHouse and "
+        "timed both; each later job loaded another OpenSearch domain on the general engine and timed it and "
+        "ClickHouse again, on ClickHouse's data of job 1. Lower latency is better." % e(", ".join(
+            R.name[s] for s in union(bos(b) for b in R.blocks))))
     dl = []
     for wl in R.wls:
         bs = [b for b in R.blocks if b["wl"] == wl]
         dl.append("    <dt>Workload %s</dt><dd>%s. Stacks: %s.</dd>" % (
-            e(wl), e(WL_DESC.get(wl, wl)), words_list(["%s (%s rows; groups %s and %s of %s)" % (
-                e(b["label"]), frows_short(b["rows"]), e(b["label"]), e(b["label_gen"]), e(b["campaign"]))
+            e(wl), e(WL_DESC.get(wl, wl)), words_list(["%s (%s rows; groups %s of %s)" % (
+                e(b["label"]), frows_short(b["rows"]), words_list([e(b["label"])] + [e(x["label"]) for x in (
+                    b.get("later") or [{"label": b["label_gen"]}])]), e(b["campaign"]))
                 for b in bs])))
-    dl.append("    <dt>Systems</dt><dd>%s</dd>" % "; ".join(e(LONG[s]) for s in SYSTEMS))
+    WS = union(bsys(b) for b in R.blocks)
+    dl.append("    <dt>Systems</dt><dd>%s</dd>" % "; ".join(
+        e(LONG[s] if s in LONG and R.name[s] == NAME[s] else "%s (job %d)" % (R.name[s], job_of(s)) if s != "ch"
+          else LONG[s]) for s in WS))
     dl.append("    <dt>Set-up</dt><dd>%s</dd>" % setup_text(M))
     answers = "".join(answer_wl(R, wl) for wl in R.wls)
     sp = M.get("serial_params") or {}
@@ -362,8 +450,8 @@ def render3(M, runs_uri="", built="", title=None):
                       "numerator's replicates first, then the denominator's, from one generator seeded "
                       "crc32('&lt;pair&gt;:&lt;job 2 run&gt;:&lt;query&gt;')."),
         ("Drift", "; ".join("%s: %s" % ("%s %s" % (e(b["wl"]), e(b["label"])), ", ".join(
-            "%s %s" % (NAME[s], R.N(R.k(b, "aa", s), b["aa"][s], lim(b["aa"][s])) if b["aa"][s] is not None
-                       else "%s not measured" % NAME[s]) for s in SYSTEMS)) for b in R.blocks) + "."),
+            "%s %s" % (R.name[s], R.N(R.k(b, "aa", s), b["aa"][s], lim(b["aa"][s])) if b["aa"][s] is not None
+                       else "%s not measured" % R.name[s]) for s in bsys(b))) for b in R.blocks) + "."),
         ("Run-to-run spread", "Per query, ClickHouse's job 2 median divided by its job 1 median, for the queries "
                               "ClickHouse scores in job 1 and that have no failed execution in job 2. The typical "
                               "change is the median of |log ratio| as a percent; \"nine in ten\" its 90th percentile."),
@@ -384,10 +472,11 @@ def render3(M, runs_uri="", built="", title=None):
     emb = {"blocks": [{kk: vv for kk, vv in b.items() if kk not in ("left",)} for b in M["blocks"]],
            "catalog": M.get("catalog")}
     model = json.dumps(emb, separators=(",", ":"), sort_keys=True).replace("</", "<\\/")
-    sets = json.dumps({"systems": {s: {"name": NAME[s], "long": LONG[s]} for s in SYSTEMS},
-                       "pairs": [{"key": pkey(p), "a": p[0], "b": p[1]} for p in PAIRS],
+    sets = json.dumps({"systems": {s: {"name": R.name[s], "long": LONG.get(s) if R.name[s] == NAME.get(s) else
+                                       "%s (job %d)" % (R.name[s], job_of(s))} for s in WS},
+                       "pairs": [{"key": pkey(p), "a": p[0], "b": p[1]} for p in union(bpairs(b) for b in R.blocks)],
                        "blocks": ["%s|%s" % (b["wl"], b["label"]) for b in R.blocks],
-                       "modes": {"%s|%s" % (b["wl"], b["label"]): {s: b["dom"][s]["mode"] for s in ("opt", "gen")}
+                       "modes": {"%s|%s" % (b["wl"], b["label"]): {s: b["dom"][s]["mode"] for s in bos(b)}
                                  for b in R.blocks}}, separators=(",", ":"), sort_keys=True).replace("</", "<\\/")
     # the blocks come before the method so that every key is written in page order
     queries = "\n".join(queries_block(R, b) for b in R.blocks)

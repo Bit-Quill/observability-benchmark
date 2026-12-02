@@ -251,3 +251,69 @@ def test_a_merged_report_names_its_system_by_os_system_with_the_same_numbers(tmp
     jn = dict(_leaves(dn))
     assert sorted(v for v in jn.values() if isinstance(v, (int, float))) == sorted(
         v for v in jg.values() if isinstance(v, (int, float)))
+
+
+# ------------------------------------------------------------------ D-454: the combined page of any number of systems
+
+@pytest.fixture(scope="module")
+def multi_page(tmp_path_factory):
+    """Stack XS with three jobs (job 3: job 2's OpenSearch times F, its own ClickHouse control, named by os_system)
+    and stack S-A with two, built with --multi from the raw records."""
+    import test_combined_three as T
+    from obench.report.combined import three
+    tmp = tmp_path_factory.mktemp("multi")
+    raw = tmp / "raw"
+    data = {"XS": T._stack(tmp, raw, "st1", "XS", "XS", 1, True), "S-A": T._stack(tmp, raw, "st2", "S-A", "S", 2, False)}
+    d = data["XS"]
+    g8 = {q: [float(round(v * F, 3)) for v in d["gen"][q]] for q in T.QS}
+    ch3 = {q: [float(round(v * 1.01, 3)) for v in d["ch"][q]] for q in T.QS}
+    first = lambda h: {q: float(round(max(h[q]) * 1.5, 3)) for q in T.QS}  # noqa: E731
+    run3 = "st1-r3"
+    sto3 = {"os": (3500, 2200), "ch": (1000, 900)}
+    T._run(raw, "st1", run3, {"os": g8, "ch": ch3}, {"os": {}, "ch": {}}, {"os": first(g8), "ch": first(ch3)},
+           {"os": 0.05, "ch": 0.04}, sto3, {"os": 90.0, "ch": 900.0}, "GENERAL", ch_units=False)
+    p3 = tmp / "home" / "www" / "reports" / "camp-xs-gen8" / "campaign-report.json"
+    T._report(p3, run3, "st1", "XS", {"os": g8, "ch": ch3}, {"os": {}, "ch": {}}, {"os": first(g8), "ch": first(ch3)},
+              {"os": 0.05, "ch": 0.04}, sto3, {"os": 90.0, "ch": 900.0}, "GENERAL", ["Q5"])
+    reps = dict(d["reps"], **{"XS-GEN8": (run3, p3)})
+    for g, (run, p) in reps.items():                   # D-453: every job of XS names its system
+        doc = json.loads(p.read_text())
+        doc.setdefault("systems", {})["os_system"] = {run: {"XS": NAMES[1], "XS-GEN": NAMES[2],
+                                                            "XS-GEN8": NAMES[3]}[g]}
+        p.write_text(json.dumps(doc))
+    state = {"campaign_reports": {}, "jobs": {}}
+    for label, reps_ in (("XS", reps), ("S-A", data["S-A"]["reps"])):
+        for g, (run, p) in reps_.items():
+            jid = "job-" + g.lower()
+            state["campaign_reports"][g] = {"state": "ready", "dir": p.parent.name, "built_from": {jid: {"run": run}}}
+            state["jobs"][jid] = {"run": "st1" if label == "XS" else "st2"}
+    (tmp / "home" / "state").mkdir(parents=True)
+    (tmp / "home" / "state" / "campaign-state.json").write_text(json.dumps(state))
+    logs = []
+    rc = three.write3(["camp-a"], {"camp-a": str(tmp / "home")}, str(tmp / "out"), raw_dir=str(raw), fetch=False,
+                      bucket="b", log=logs.append)
+    return {"rc": rc, "logs": logs, "out": tmp / "out", "run3": run3}
+
+
+def test_the_combined_page_compares_every_system_and_is_checked(multi_page):
+    assert multi_page["rc"] == 0, multi_page["logs"][-5:]
+    chk = json.loads((multi_page["out"] / "check.json").read_text())
+    assert not chk["diffs"] and chk["checked"] > 1000
+    M = json.loads((multi_page["out"] / "model.json").read_text())
+    b = {x["label"]: x for x in M["blocks"]}
+    assert b["XS"]["n_jobs"] == 3 and b["XS"]["systems"] == ["ch", "opt", "gen", "os3"]
+    assert b["XS"]["pair_keys"] == ["opt_ch", "gen_ch", "os3_ch", "gen_opt", "os3_opt", "os3_gen"]
+    assert b["XS"]["later"][1]["run"] == multi_page["run3"] and b["XS"]["names"]["os3"] == NAMES[3]
+    assert "n_jobs" not in b["S-A"] and "names" not in b["S-A"]
+    for q, x in b["XS"]["queries"].items():
+        if "os3_gen" in x["cmp"]:
+            assert x["cmp"]["os3_gen"]["ratio"] == pytest.approx(F, rel=1e-3)
+    page = (multi_page["out"] / "summary.html").read_text()
+    assert NAMES[3] in page and "not measured" in page             # S-A did not run the third system
+    assert "ClickHouse, job 3" in page
+
+
+def test_multi_is_the_three_way_option(tmp_path):
+    from obench.report.combined import main
+    with pytest.raises(SystemExit):
+        main(["--combined", "x", "--multi", "--live", "--out", str(tmp_path)])

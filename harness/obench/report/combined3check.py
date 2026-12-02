@@ -176,28 +176,55 @@ def _bmed(rng, xs):
     return np.median(a[idx], axis=1)
 
 
+def _osk(j):
+    return {1: "opt", 2: "gen"}.get(j, "os%d" % j)
+
+
+def _chk(j):
+    return "ch" if j == 1 else "ch%d" % j
+
+
 class Stack:
     def __init__(self, raw_root, b):
         self.b = b
-        d1 = os.path.join(raw_root, b["stack"], "conductor", b["run"])
-        d2 = os.path.join(raw_root, b["stack"], "conductor", b["run_gen"])
-        self.S = {"opt": Side(d1, "os"), "ch": Side(d1, "cs"), "gen": Side(d2, "os"), "ch2": Side(d2, "cs")}
-        self.R1, self.R2 = _load(b["report"]), _load(b["report_gen"])
+        # D-454: job 1, job 2, then every later job of the stack (b["later"] lists job 2 onwards)
+        later = b.get("later") or [{"label": b.get("label_gen"), "run": b["run_gen"], "report": b["report_gen"]}]
+        self.n = 1 + len(later)
+        runs = [b["run"]] + [x["run"] for x in later]
+        dd = {j: os.path.join(raw_root, b["stack"], "conductor", r) for j, r in enumerate(runs, 1)}
+        self.S = {}
+        for j in dd:
+            self.S[_osk(j)] = Side(dd[j], "os")
+            self.S[_chk(j)] = Side(dd[j], "cs")
+        self.R = {1: _load(b["report"])}
+        for j, x in enumerate(later, 2):
+            self.R[j] = _load(x["report"])
+        self.R1, self.R2 = self.R[1], self.R[2]
+        self.runs = dict(enumerate(runs, 1))
+        self.oss = [_osk(j) for j in dd]
+        self.comp = ["ch"] + self.oss
+        self.ctl = [_chk(j) for j in dd if j > 1]
+        pp = [(s, "ch") for s in self.oss]
+        pp += sorted(((self.oss[k], self.oss[i]) for i in range(self.n) for k in range(i + 1, self.n)),
+                     key=lambda x: (self.oss.index(x[1]), self.oss.index(x[0])))
+        self.pairs = tuple(pp)
         self.env = {}
         self.val = {}
-        for s, d in (("opt", d1), ("gen", d2)):
+        for s, d in ((_osk(j), dd[j]) for j in dd):
             p = os.path.join(d, "env.redacted.json")
             self.env[s] = (_load(p).get("os") or {}) if os.path.exists(p) else {}
             self.val[s] = {t: _load(os.path.join(_att(d, "r1-%s-both" % t), "result.json")).get("counts") or {}
                            for t in ("TC-VAL-01", "TC-VAL-02")}
-        un = set((self.R1.get("catalog") or {}).get("unscored") or {}) | \
-            set((self.R2.get("catalog") or {}).get("unscored") or {})
+        un = set()
+        for R in self.R.values():
+            un |= set((R.get("catalog") or {}).get("unscored") or {})
         timed = set()
         for x in self.S.values():
             timed |= x.seen
         self.cand = sorted(q for q in timed if q not in un)
         self.out = {}
-        for s, R in (("opt", self.R1), ("ch", None), ("gen", self.R2), ("ch2", None)):
+        for s, R in [(s, (self.R[int(s[2:]) if s.startswith("os") else {"opt": 1, "gen": 2}[s]] if not
+                           s.startswith("ch") else None)) for s in self.S]:
             r0 = R["runs"][0] if R else {}
             ex = r0.get("excluded") or {}
             o = {}
@@ -211,12 +238,12 @@ class Stack:
                 elif R is not None and q not in (r0.get("scored_ids") or []) and q not in (ex.get("failed") or []):
                     o[q] = "other"
             self.out[s] = o
-        self.sc = {s: [q for q in self.cand if q not in self.out[s]] for s in ("ch", "opt", "gen")}
-        self.aa = {s: self.S[s].aa for s in ("ch", "opt", "gen")}
+        self.sc = {s: [q for q in self.cand if q not in self.out[s]] for s in self.comp}
+        self.aa = {s: self.S[s].aa for s in self.comp}
         blk = ((self.R1.get("summary") or {}).get("runs") or {}).get(b["run"], {}).get("queries") or {}
         self.rep = blk
         self.cmp = {}
-        for a, c in PAIRS:
+        for a, c in self.pairs:
             k = "%s_%s" % (a, c)
             self.cmp[k] = {}
             for q in self.cand:
@@ -234,10 +261,10 @@ class Stack:
                     t = self.thr(a, c)
                     v = (a if ratio < 1 else c) if ((lo > 1 or hi < 1) and abs(ratio - 1) > t) else "nd"
                 self.cmp[k][q] = {"r": ratio, "lo": lo, "hi": hi, "v": v}
-        self.three = [q for q in self.cand if all(q in self.sc[s] for s in ("ch", "opt", "gen"))]
+        self.three = [q for q in self.cand if all(q in self.sc[s] for s in self.comp)]
         # D-444: the P95 figures, seeds as the two-system report (OS-OPT/ClickHouse) and the three-system report
         self.c95, self.p95g = {}, {}
-        for a, c in PAIRS:
+        for a, c in self.pairs:
             k = "%s_%s" % (a, c)
             self.c95[k], lg = {}, []
             for q in self.cmp[k]:
@@ -252,8 +279,9 @@ class Stack:
                 g = np.exp(np.mean(np.vstack(lg), axis=0))
                 self.p95g[k] = {"geo": _geo(x["r"] for x in self.c95[k].values()),
                                 "lo": float(np.percentile(g, 2.5)), "hi": float(np.percentile(g, 97.5))}
-        self.spread = {q: _median(self.S["ch2"].hot[q]) / _median(self.S["ch"].hot[q]) for q in self.sc["ch"]
-                       if self.S["ch2"].hot.get(q) and q not in self.out["ch2"]}
+        self.spreads = {c: {q: _median(self.S[c].hot[q]) / _median(self.S["ch"].hot[q]) for q in self.sc["ch"]
+                            if self.S[c].hot.get(q) and q not in self.out[c]} for c in self.ctl}
+        self.spread = self.spreads["ch2"]
 
     def thr(self, a, c):
         return max([TIE] + [x for x in (self.aa[a], self.aa[c]) if x is not None])
@@ -261,8 +289,11 @@ class Stack:
     def med(self, s, q):
         return _median(self.S[s].hot[q])
 
+    def job(self, s):
+        return {"opt": 1, "gen": 2}.get(s) or int(s[2:])
+
     def dom(self, s, f):
-        R, run = (self.R1, self.b["run"]) if s == "opt" else (self.R2, self.b["run_gen"])
+        R, run = self.R[self.job(s)], self.runs[self.job(s)]
         if f == "mode":
             hw = ((R.get("systems") or {}).get("hardware") or {}).get(run) or {}
             return str(self.env[s].get("engine_mode") or ((hw.get("os") or {}).get("domain_config") or {})
@@ -272,7 +303,7 @@ class Stack:
         return str(R["runs"][0].get("service_software"))
 
     def settings(self, s):
-        R = self.R1 if s == "opt" else self.R2
+        R = self.R[self.job(s)]
         c = list(((R.get("systems") or {}).get("os_cluster_settings") or {}).values())
         st = ((c[0].get("timed") or {}).get("start") or {}) if len(c) == 1 else {}
         return {k: "%s (%s)" % (v.get("value"), v.get("source")) for k, v in st.items()}
@@ -305,6 +336,8 @@ def value(p, X):
         return X.aa[p[1]], "lim"
     if p[0] == "spread":
         sp = X.spread
+        if p[1] in X.ctl:                              # D-454: a later job's control
+            sp, p = X.spreads[p[1]], p[1:]
         lrs = sorted(abs(math.log(r)) for r in sp.values())
         worst = max(sorted(sp), key=lambda q: abs(math.log(sp[q])))
         return {"n": (len(sp), "int"), "geo": (_geo(sp.values()), "pct"),
@@ -328,8 +361,8 @@ def value(p, X):
     if p[0] == "set":
         return X.settings(p[1]).get("|".join(p[2:]), "not recorded"), "str"
     if p == ["set_diff"]:
-        a, c = X.settings("opt"), X.settings("gen")
-        return sum(1 for k in set(a) | set(c) if a.get(k) != c.get(k)), "int"
+        SS = [X.settings(s) for s in X.oss]
+        return sum(1 for k in set().union(*SS) if any(d.get(k) != SS[0].get(k) for d in SS[1:])), "int"
     if p[0] == "left":
         return len(X.out[p[1]]), "left"
     q = p[0]
@@ -353,6 +386,8 @@ def value(p, X):
         return fl[int(p[3])][1], "ms"
     if p[1] == "spread" and len(p) == 2:
         return X.spread[q], "pct"
+    if p[1] == "spread" and len(p) == 3 and p[2] in X.ctl:
+        return X.spreads[p[2]][q], "pct"
     raise KeyError("|".join(p))
 
 
@@ -385,7 +420,7 @@ def check(numbers, raw_root, blocks, files=None):
             continue
         n += 1
         if kind in ("str", "verdict", "out"):
-            want = {"verdict": VMARK, "out": OUT}.get(kind, {}).get(w, w)
+            want = {"verdict": VMARK, "out": OUT}.get(kind, {}).get(w, w.upper() if kind == "verdict" else w)
             if v != w or t != want:
                 diffs.append({"key": k, "page": v, "text": t, "recomputed": w, "expected": want})
             else:

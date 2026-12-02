@@ -3,7 +3,7 @@
 
     obench report --combined CAMPAIGN [CAMPAIGN ...] --out DIR [--live] [--publish NAME]
                   [--bindings B.yaml | --homes C=HOME ...] [--raw DIR] [--no-fetch] [--bucket B] [--live-file F]
-                  [--title T] [--three-way]
+                  [--title T] [--multi | --three-way]
 
 Run on the controller. For each campaign (found in the controller's campaign registry, `campaigns.json` in the home
 of --bindings, or given with --homes) it reads the instance state (`state/campaign-state.json`: each merged-report
@@ -25,6 +25,8 @@ campaign's row (D-366); nothing new is served.
 With --three-way (D-418, three.py) it builds the three-system page instead: ClickHouse, OS-OPT and OS-GEN, each
 merged-report group G (job 1: OS-OPT + ClickHouse) paired with the group G-GEN of the same stack (job 2: OS-GEN +
 ClickHouse on the same data), checked by obench.report.combined3check. Without it the page is the two-system page.
+--multi (D-454) is the same option for any number of systems: each group G with every later group of its stack
+(G-GEN, G-GEN8, ...), one OpenSearch system per job; a stack of two jobs gives the three-system page as before.
 """
 from __future__ import annotations
 
@@ -234,8 +236,9 @@ def main(argv=None) -> int:
     ap.add_argument("--live-file", help="use these re-read results (written by --live-only) instead of reading now")
     ap.add_argument("--live-only", metavar="F", help="only re-read the stacks and write the result to F")
     ap.add_argument("--title")
-    ap.add_argument("--three-way", action="store_true",
-                    help="D-418: the three-system page (ClickHouse, OS-OPT, OS-GEN): each group G with its group G-GEN")
+    ap.add_argument("--multi", "--three-way", dest="three_way", action="store_true",
+                    help="D-454: every system of each stack (ClickHouse and one OpenSearch system per job: each group G "
+                         "with its groups G-GEN, G-GEN8, ...); --three-way is the same option (D-418)")
     ap.add_argument("--publish", metavar="NAME", help="install it as <home>/www/summaries/NAME/ for Mission Control")
     ap.add_argument("--home", help="the controller's campaign home (with --publish; default the home of --bindings)")
     a = ap.parse_args(argv)
@@ -255,7 +258,7 @@ def main(argv=None) -> int:
         with open(a.bindings) as f:
             root = (yaml.safe_load(f) or {}).get("home")
     if a.three_way and (a.live or a.live_file or a.live_only):
-        ap.error("--three-way: --live, --live-file and --live-only are not supported")
+        ap.error("--multi (--three-way): --live, --live-file and --live-only are not supported")
     if a.live_only:
         from . import live as live_mod
         jobs, _ = resolve(a.combined, homes, a.bucket)
