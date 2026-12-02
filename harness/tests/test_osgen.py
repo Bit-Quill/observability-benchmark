@@ -550,3 +550,30 @@ def test_d452_each_stack_runs_the_three_system_jobs_then_its_r8g_job(new, old):
         assert j8.params == dict(j.params, os_domain="gen8", os_system="OS-GEN (r8g.4xlarge)",
                                  report_group=j.params["report_group"] + "8",
                                  os_label=j.params["os_label"].replace("general engine", "general engine r8g.4xlarge"))
+
+
+# ------------------------------------------------------------------ a job's own load override (D-455)
+def test_d455_a_job_override_is_checked_at_spec_load_and_lands_in_its_loader(tmp_path):
+    class J:
+        def __init__(self, p):
+            self.id, self.params = "j", p
+    base = {"os_procs": 96, "ch_procs": 12, "bulk_mb": 10.0}
+    assert eng_mod.job_loader(J({}), base) is base
+    ov = {"os_bulk_mb": 16, "os_index_settings": {"index.translog.batch_append.max_size": "16mb",
+                                                  "index.translog.batch_append.max_operations": 50000,
+                                                  "index.append_only.enabled": True}}
+    lo = eng_mod.job_loader(J({"loader_override": ov}), base)
+    assert lo["os_procs"] == 96 and lo["bulk_mb"] == 10.0 and lo["os_bulk_mb"] == 16
+    assert lo["os_index_settings"] == {"index.translog.batch_append.max_size": "16mb",
+                                       "index.translog.batch_append.max_operations": "50000",
+                                       "index.append_only.enabled": "true"}
+    doc = yaml.safe_load((ROOT / "campaigns" / "p1-os39-gen2-w2.yaml").read_text())
+    doc["jobs"][0]["params"]["loader_override"] = ov
+    p = tmp_path / "s.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    s = load_spec(str(p))
+    assert s.jobs[0].params["loader_override"]["os_index_settings"]["index.append_only.enabled"] == "true"
+    doc["jobs"][0]["params"]["loader_override"] = {"os_bulk_mb": 100}
+    p.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ValueError, match="p1-gen2-w2-xs: params.loader_override"):
+        load_spec(str(p))

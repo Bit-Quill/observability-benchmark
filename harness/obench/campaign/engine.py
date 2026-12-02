@@ -66,6 +66,19 @@ def os_gen_keys(env: dict) -> list:
     return sorted(k for k in env if OS_GEN_KEY_RE.fullmatch(k) and (env.get(k) or {}).get("domain"))
 
 
+def job_loader(job, loader: dict) -> dict:
+    """D-455: the run env `loader` of a round job: its frozen setting (Engine.loader_env) with the job's own
+    `params.loader_override` on top (the keys and checks of a rerun's override, D-437, D-446: OpenSearch bulk size,
+    whole-bulk re-send cap, index settings added at create), so every load of the job uses it from its first attempt.
+    The loads record it as a rerun's (loadoverride.of, D-447) and the reports name it applied only from the load's
+    own records (D-448). A job without one gets its frozen setting unchanged."""
+    lo = (job.params or {}).get("loader_override")
+    if not lo:
+        return loader
+    from ..loadoverride import check
+    return dict(loader, **check(lo))
+
+
 def os_type_pin(pins: dict, env: dict) -> str | None:
     """D-452: the data node type the guards expect of the job's domain: `pins.types.<env key>` when the job runs on
     one of the stack's general-engine domains and the spec pins that key (e.g. os_gen8), else `pins.types.os`."""
@@ -1764,7 +1777,7 @@ class Engine:
         else:
             cr = self.conductor_run_id(job, run)
             js["conductor_run"] = cr
-            loader = self.loader_env(job, frozen)
+            loader = job_loader(job, self.loader_env(job, frozen))      # D-455
             extra = {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]), "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),

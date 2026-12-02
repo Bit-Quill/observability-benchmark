@@ -118,6 +118,14 @@ def load_spec(path: str) -> Spec:
                 raise ValueError("job %s depends on unknown job %s" % (j.id, d))
             if d in hist:
                 raise ValueError("job %s depends on historical job %s, which never runs" % (j.id, d))
+    for j in jobs:
+        # D-455: a job's own load-setting override (the keys of a rerun's, D-437, D-446), checked when the spec loads
+        if j.params.get("loader_override") is not None:
+            from ..loadoverride import check as _check_override
+            try:
+                j.params["loader_override"] = _check_override(j.params["loader_override"])
+            except ValueError as e:
+                raise ValueError("job %s: params.loader_override: %s" % (j.id, e))
     _acyclic(jobs)
     placement_of(doc)                 # validates `placements`
     return Spec(path=path, hash=hashlib.sha256(raw).hexdigest(), doc=doc, jobs=jobs)
