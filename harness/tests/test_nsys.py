@@ -317,3 +317,29 @@ def test_multi_is_the_three_way_option(tmp_path):
     from obench.report.combined import main
     with pytest.raises(SystemExit):
         main(["--combined", "x", "--multi", "--live", "--out", str(tmp_path)])
+
+
+def test_the_publisher_publishes_an_n_system_report_and_relinks_its_job_pages(tmp_path, four_sys):
+    """D-457: Mission Control publishes <campaign>-<G>-<N>SYS with its report-<n>sys.json, as it does -3SYS."""
+    import shutil
+    from obench.mc import publish as P
+    from test_reports import home
+    b, h = home(tmp_path)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    shutil.copytree(four_sys["out"], h / "www" / "reports" / "c1-XS-4SYS")
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    camp = {"campaign": "c1", "jobs": []}
+    assert pub.publish_merged_reports(camp, st) == []
+    out = tmp_path / "out" / "reports"
+    assert (out / "merged-c1-XS-4SYS.html").is_file() and (out / "merged-c1-XS-4SYS--concise.html").is_file()
+    pubd, model = json.loads((out / "merged-c1-XS-4SYS.json").read_text()), _M(four_sys)
+    assert pubd.pop("builder") == "[redacted]"                 # a 64-hex id, redacted like every published report
+    model.pop("builder")
+    assert pubd == model
+    assert camp["merged_reports"][0]["dir"] == "c1-XS-4SYS"
+    assert P.Publisher.nsys_data("c1-XS-3SYS") == "report-3sys.json"
+    assert P.Publisher.nsys_data("c1-XS-12SYS") == "report-12sys.json"
+    assert P.Publisher.nsys_data("c1-XS") is None and P.Publisher.nsys_data("c1-XS-1SYS") is None
+    txt = '<a href="../c1-XS-GEN8/raw-Q38.html">x</a>'
+    assert P.Publisher.sibling_relink(txt, "c1-XS-4SYS") == '<a href="merged-c1-XS-GEN8--raw-Q38.html">x</a>'
+    assert P.Publisher.sibling_relink(txt, "c1-XS-GEN8") == txt

@@ -1054,6 +1054,14 @@ class Publisher:
 
     MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
     THREESYS = "-3SYS"            # D-429: the engine's three-system round reports beside the merged reports
+    NSYS = re.compile(r"-([2-9]|[1-9][0-9])SYS$")   # D-457: a stack's N-system report (D-453), -3SYS included
+
+    @classmethod
+    def nsys_data(cls, d: str) -> str | None:
+        """D-457: the data file of an N-system report directory <campaign>-<G>-<N>SYS (report-<n>sys.json), or None
+        for any other directory."""
+        m = cls.NSYS.search(d)
+        return "report-%ssys.json" % m.group(1) if m else None
     campaign_ids: tuple = ()      # every registered campaign id, set by MultiPublisher each cycle
     key: str | None = None        # the campaign's key in the dashboard (hub: <deployment>-<campaign>), set by MultiPublisher
     deployment: str | None = None  # the deployment the campaign belongs to (hub mode)
@@ -1157,8 +1165,8 @@ class Publisher:
             # D-121: the answer evidence (an index and one file per round), when the report has it
             ev = [("json", f.name, "application/json", "-" + f.name[:-5]) for f in sorted(x["path"].glob(
                 "evidence*.json")) if self.EVIDENCE_FILE.match(f.name)]
-            # D-429: a three-system round report (<campaign>-<G>-3SYS) carries report-3sys.json, not a merged report
-            data = "report-3sys.json" if x["dir"].endswith(self.THREESYS) else "campaign-report.json"
+            # D-429, D-457: an N-system report (<campaign>-<G>-<N>SYS) carries report-<n>sys.json, not a merged report
+            data = self.nsys_data(x["dir"]) or "campaign-report.json"
             for ext, src, ctype, tag in [("html", "index.html", "text/html; charset=utf-8", ""),
                                          ("json", data, "application/json", "")] + ev:
                 f = "merged-%s%s.%s" % (x["dir"], tag, ext)
@@ -1321,7 +1329,7 @@ class Publisher:
         """D-432: a three-system report (-3SYS) links the raw-response pages of its two merged reports as
         ../<merged dir>/raw-<qid>.html (their place beside it); published, they are merged-<dir>--raw-<qid>.html.
         Any other report is returned unchanged."""
-        if not d.endswith(cls.THREESYS):
+        if not cls.NSYS.search(d):     # D-457: any N-system report, -3SYS included
             return txt
         return cls.SIBLING_RAW_HREF.sub(lambda m: 'href="merged-%s--%s' % (m.group(1), m.group(2)), txt)
 
