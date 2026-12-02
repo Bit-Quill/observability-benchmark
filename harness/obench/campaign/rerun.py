@@ -236,7 +236,7 @@ def request(eng, job, js, sig) -> bool:
                     return refuse("copy of the code tree failed: %s" % r.stderr[-200:])
             code = CODE.format(n=n, tag=h[:16])
             install = {"hash": h, "files": nfiles, "was": js.get("code_hash")}
-    if env.get("os_gen"):
+    if any(k.startswith("os_gen") and (env.get(k) or {}).get("domain") for k in env):     # D-415, D-452
         # D-415: the shared run env names this job's domain before its units run again (a job of the same stack may
         # have written the other domain's record since)
         try:

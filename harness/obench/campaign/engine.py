@@ -57,25 +57,41 @@ FAILED_UNITS_HALT = re.compile(r"^\d+ failed units?$")
 HOME_ACCT_PROFILE = None
 
 
-OS_DOMAINS = ("own", "gen")
+OS_DOMAIN_RE = re.compile(r"gen[a-z0-9]*")         # D-452: gen, gen8, ...: the env record os_<name> (obench.osgen)
+OS_GEN_KEY_RE = re.compile(r"os_gen[a-z0-9]*")
+
+
+def os_gen_keys(env: dict) -> list:
+    """D-452: the env keys of the stack's general-engine domains (os_gen, os_gen8, ...) that name a domain."""
+    return sorted(k for k in env if OS_GEN_KEY_RE.fullmatch(k) and (env.get(k) or {}).get("domain"))
+
+
+def os_type_pin(pins: dict, env: dict) -> str | None:
+    """D-452: the data node type the guards expect of the job's domain: `pins.types.<env key>` when the job runs on
+    one of the stack's general-engine domains and the spec pins that key (e.g. os_gen8), else `pins.types.os`."""
+    types = (pins or {}).get("types") or {}
+    okey = next((k for k in os_gen_keys(env) if env[k]["domain"] == (env.get("os") or {}).get("domain")), "os")
+    return types.get(okey) or types.get("os")
 
 
 def job_env(job, env: dict | None) -> dict | None:
     """D-415: the stack env as a job sees it. A job with `params.os_domain: gen` runs on the stack's general-engine
     domain (obench.osgen, env `os_gen`): its env's `os` is that record, so the guards, the run env and every record
-    of the job name that domain. Any other job sees the stack env unchanged."""
+    of the job name that domain. Any other job sees the stack env unchanged. D-452: `params.os_domain: <name>` for
+    any name gen followed by letters or digits runs on env `os_<name>` the same way (e.g. gen8, env `os_gen8`)."""
     if env is None:
         return None
     dom = str((job.params or {}).get("os_domain") or "own")
-    if dom not in OS_DOMAINS:
-        raise ValueError("job %s: params.os_domain %r (one of %s)" % (job.id, dom, ", ".join(OS_DOMAINS)))
+    if dom != "own" and not OS_DOMAIN_RE.fullmatch(dom):
+        raise ValueError("job %s: params.os_domain %r (own, or gen followed by letters or digits)" % (job.id, dom))
     if dom == "own":
         return env
-    if not (env.get("os_gen") or {}).get("endpoint"):
-        raise ValueError("job %s runs on the general-engine domain, but stack %s has none (obench.osgen create)" % (
-            job.id, env.get("run_id")))
+    key = "os_" + dom
+    if not (env.get(key) or {}).get("endpoint"):
+        raise ValueError("job %s runs on the general-engine domain env.%s, but stack %s has none (obench.osgen "
+                         "create%s)" % (job.id, key, env.get("run_id"), "" if key == "os_gen" else " --key " + key))
     e = dict(env)
-    e["os"] = dict(env["os_gen"])
+    e["os"] = dict(env[key])
     return e
 
 
@@ -446,7 +462,10 @@ class Engine:
         ev = exp.get("os_engine_version")                     # D-276: the spec's engine version of our own domain
         if ev and ds.get("EngineVersion") and ds["EngineVersion"] != ev:
             problems.append("G-01: EngineVersion %s, not %s" % (ds["EngineVersion"], ev))
-        if exp.get("types", {}).get("os") and cc.get("InstanceType") and cc["InstanceType"] != exp["types"]["os"]:
+        # D-452: a job on one of the stack's general-engine domains (job_env) checks that domain's data node type
+        # against `pins.types.<its env key>` (e.g. os_gen8) when the spec pins one, else against `pins.types.os`
+        want_os = os_type_pin(exp, env)
+        if want_os and cc.get("InstanceType") and cc["InstanceType"] != want_os:
             problems.append("domain type %s" % cc.get("InstanceType"))
         sub_az = None
         try:
@@ -1552,7 +1571,7 @@ class Engine:
         tb, _h, _n = self.code_tarball()
         # D-415: a job on the general-engine domain loads only OpenSearch; its restart drops only that domain's
         # targets and keeps the ClickHouse tables the stack's first job loaded
-        systems = " --systems os" if (job.params.get("os_domain") or "own") == "gen" else ""
+        systems = " --systems os" if (job.params.get("os_domain") or "own") != "own" else ""          # D-452
         script = ABORT_SCRIPT.format(job=job.id, n=n, cr=cr, cli_b=cli_b, round=int(job.round or 1), tb=tb.name,
                                      systems=systems,
                                      wait_s=int(self.bind.get("restart_stop_wait_s", 120)), archive=info["archive"])
@@ -1777,7 +1796,7 @@ class Engine:
             # D-415: on a stack with a general-engine domain (env.os_gen), every round job writes the OpenSearch
             # record of its own domain (job_env), so the shared run env names the job's domain whichever job of the
             # stack wrote it last; a stack without one is unchanged
-            if env.get("os_gen"):
+            if os_gen_keys(env):                                    # D-452: any of them
                 extra["os"] = dict(env["os"])
                 if (job.params.get("workload") or "w1") == "w2":     # D-416: the W2 index layout of the job's domain
                     from .. import w2schema

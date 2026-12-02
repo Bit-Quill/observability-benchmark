@@ -12,6 +12,12 @@ OpenSearch system. Nothing of the stack's own domain, its ClickHouse hosts or it
 
 `create` is idempotent: a domain that exists is not created again (its engine mode must be GENERAL). `--dry-run`
 prints the calls without making them.
+
+D-452: `--instance-type T` gives the new domain data nodes of type T instead of the stack domain's (everything else
+as before), and `--key K` writes its record as `env.K` instead of `env.os_gen` (K is `os_gen` followed by letters or
+digits, e.g. `os_gen8`); a job with `params.os_domain: <K without os_>` runs on it. A stack can hold several such
+domains; the host role's policy covers each (`env.host_policy`). An existing domain of another data node type is
+refused, as one of another engine mode is.
 """
 from __future__ import annotations
 
@@ -20,9 +26,13 @@ import json
 import sys
 import time
 
+import re
+
 from .env import Aws, _domain_config, host_policy, load_env, save_env, tag_list
 
 SUFFIX = "g"
+KEY = "os_gen"
+KEY_RE = re.compile(r"os_gen[a-z0-9]*")
 ENGINE_MODE = "GENERAL"
 USE_CASE = "OBSERVABILITY"
 
@@ -31,11 +41,13 @@ def gen_name(env: dict, suffix: str = SUFFIX) -> str:
     return env["os"]["domain"] + suffix
 
 
-def create_args(env: dict, src: dict, name: str, use_case: str = USE_CASE) -> list:
+def create_args(env: dict, src: dict, name: str, use_case: str = USE_CASE, instance_type: str | None = None) -> list:
     """The create-domain arguments of the OS-GEN domain: everything as the stack's domain `src` (its describe-domain
-    DomainStatus) except the name, the engine mode and the tags."""
+    DomainStatus) except the name, the engine mode, the tags and, given `instance_type`, the data nodes' type
+    (D-452)."""
     cc = src["ClusterConfig"]
-    c = {"InstanceType": cc["InstanceType"], "InstanceCount": cc["InstanceCount"], "ZoneAwarenessEnabled": False,
+    c = {"InstanceType": instance_type or cc["InstanceType"], "InstanceCount": cc["InstanceCount"],
+         "ZoneAwarenessEnabled": False,
          "DedicatedMasterEnabled": bool(cc.get("DedicatedMasterEnabled")), "WarmEnabled": False,
          "MultiAZWithStandbyEnabled": False}
     if c["DedicatedMasterEnabled"]:
@@ -81,7 +93,9 @@ def os_record(env: dict, ds: dict) -> dict:
 
 
 def create(env_path: str, aws: Aws, suffix: str = SUFFIX, wait_s: int = 5400, poll_s: int = 60,
-           log=print) -> dict:
+           log=print, instance_type: str | None = None, key: str = KEY) -> dict:
+    if not KEY_RE.fullmatch(key):
+        raise SystemExit("--key %r: os_gen followed by lower-case letters or digits" % key)
     env = load_env(env_path)
     rd = Aws(aws.profile, aws.region, log=aws.log)        # describe calls are real, also in a dry run
     src = (rd.must("opensearch", "describe-domain", "--domain-name", env["os"]["domain"]) or {}).get("DomainStatus")
@@ -89,16 +103,25 @@ def create(env_path: str, aws: Aws, suffix: str = SUFFIX, wait_s: int = 5400, po
         raise SystemExit("cannot describe the stack's domain %s" % env["os"]["domain"])
     name = gen_name(env, suffix)
     have = rd.exists("opensearch", "describe-domain", "--domain-name", name)
+    want_type = instance_type or src["ClusterConfig"]["InstanceType"]
+    for k, rec in env.items():
+        if k != key and KEY_RE.fullmatch(k) and (rec or {}).get("domain") == name:
+            raise SystemExit("%s is already env.%s" % (name, k))
     if have is None:
-        log("creating %s (engine mode %s, use case %s) beside %s" % (name, ENGINE_MODE, USE_CASE, src["DomainName"]))
-        aws(*create_args(env, src, name))
+        log("creating %s (engine mode %s, use case %s, data nodes %s) beside %s" % (
+            name, ENGINE_MODE, USE_CASE, want_type, src["DomainName"]))
+        aws(*create_args(env, src, name, instance_type=instance_type))
     else:
-        mode = (have.get("DomainStatus") or {}).get("EngineMode")
+        hs = have.get("DomainStatus") or {}
+        mode = hs.get("EngineMode")
         if mode and mode != ENGINE_MODE:
             raise SystemExit("%s exists with engine mode %s, not %s" % (name, mode, ENGINE_MODE))
+        typ = (hs.get("ClusterConfig") or {}).get("InstanceType")
+        if typ and typ != want_type:
+            raise SystemExit("%s exists with data nodes %s, not %s" % (name, typ, want_type))
         log("%s exists: not created again" % name)
-    # the host role may call the new domain (host_policy covers env.os_gen once it names the domain)
-    env["os_gen"] = dict(env.get("os_gen") or {}, domain=name, role_arn=env["os"]["role_arn"])
+    # the host role may call the new domain (host_policy covers every env.os_gen* once it names the domain)
+    env[key] = dict(env.get(key) or {}, domain=name, role_arn=env["os"]["role_arn"])
     role = env["os"]["role_arn"].rsplit("/", 1)[-1]
     aws("iam", "put-role-policy", "--role-name", role, "--policy-name", role, "--policy-document",
         json.dumps(host_policy(env)))
@@ -115,28 +138,31 @@ def create(env_path: str, aws: Aws, suffix: str = SUFFIX, wait_s: int = 5400, po
             raise SystemExit("%s not active after %d s (processing %s, endpoint %s)" % (
                 name, wait_s, ds.get("Processing"), ep))
         time.sleep(poll_s)
-    env["os_gen"] = os_record(env, ds)
+    env[key] = os_record(env, ds)
     save_env(env, env_path)
-    log("%s active: %s, engine mode %s, service software %s" % (
-        name, env["os_gen"]["endpoint"], ds.get("EngineMode"),
+    log("%s active: %s, engine mode %s, data nodes %s, service software %s" % (
+        name, env[key]["endpoint"], ds.get("EngineMode"), env[key]["instance_type"],
         (ds.get("ServiceSoftwareOptions") or {}).get("CurrentVersion")))
-    return {"domain": name, "endpoint": env["os_gen"]["endpoint"], "engine_mode": ds.get("EngineMode"),
+    return {"domain": name, "key": key, "endpoint": env[key]["endpoint"], "engine_mode": ds.get("EngineMode"),
+            "instance_type": env[key]["instance_type"],
             "service_software": (ds.get("ServiceSoftwareOptions") or {}).get("CurrentVersion")}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="obench.osgen", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("create", help="create the stack's OS-GEN domain and write env.os_gen")
+    c = sub.add_parser("create", help="create the stack's OS-GEN domain and write env.os_gen (or env.<key>)")
     c.add_argument("--env", required=True)
     c.add_argument("--suffix", default=SUFFIX)
+    c.add_argument("--instance-type", help="the data nodes' type (default: the stack domain's), D-452")
+    c.add_argument("--key", default=KEY, help="the env record to write (default os_gen; e.g. os_gen8), D-452")
     c.add_argument("--profile")
     c.add_argument("--wait-s", type=int, default=5400)
     c.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     env = load_env(a.env)
     aws = Aws(a.profile, env["region"], dry_run=a.dry_run)
-    print(json.dumps(create(a.env, aws, a.suffix, a.wait_s), indent=1))
+    print(json.dumps(create(a.env, aws, a.suffix, a.wait_s, instance_type=a.instance_type, key=a.key), indent=1))
     return 0
 
 

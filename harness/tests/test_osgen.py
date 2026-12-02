@@ -435,3 +435,89 @@ def test_d440_a_reading_that_misses_rows_is_read_again_in_smaller_windows(monkey
     # a window still short at the smallest size is unreadable, never a wrong value
     with pytest.raises(rowcheck.RowCheckUnreadable, match="its reading"):
         rowcheck.read_os({"os": {"engine_mode": "GENERAL"}}, "ix", "spans", backend=_GenOs(rows, partial_over=0))
+
+
+# ------------------------------------------------------------------ several general-engine domains (D-452)
+def test_d452_host_policy_covers_every_gen_domain():
+    e = _stack_env()
+    e["os_gen"] = {"domain": "obench-p1xg"}
+    e["os_gen8"] = {"domain": "obench-p1xg8"}
+    e["os_genx"] = {}                                   # names no domain: not covered
+    q = envmod.host_policy(e)
+    res = q["Statement"][0]["Resource"]
+    assert res[2:] == ["arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg",
+                       "arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg/*",
+                       "arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg8",
+                       "arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg8/*"]
+    assert q["Statement"][1]["Resource"][1:] == ["arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg",
+                                                 "arn:aws:es:eu-west-1:111122223333:domain/obench-p1xg8"]
+
+
+def test_d452_a_gen_domain_of_another_data_node_type():
+    e = _stack_env()
+    src = _status("obench-p1x")
+    a = osgen.create_args(e, src, "obench-p1xg8", instance_type="r8g.4xlarge.search")
+    b = osgen.create_args(e, src, "obench-p1xg8")
+    cc_a = json.loads(a[a.index("--cluster-config") + 1])
+    cc_b = json.loads(b[b.index("--cluster-config") + 1])
+    assert cc_a["InstanceType"] == "r8g.4xlarge.search"
+    assert cc_b["InstanceType"] == src["ClusterConfig"]["InstanceType"]
+    assert {k: v for k, v in cc_a.items() if k != "InstanceType"} == {k: v for k, v in cc_b.items()
+                                                                       if k != "InstanceType"}
+    assert [x for x in a if x != a[a.index("--cluster-config") + 1]] == \
+        [x for x in b if x != b[b.index("--cluster-config") + 1]]
+
+
+def test_d452_create_refuses_a_bad_key_and_an_existing_domain_of_another_type(tmp_path):
+    with pytest.raises(SystemExit, match="os_gen followed by"):
+        osgen.create(str(tmp_path / "env.json"), None, key="os_other")
+    p = tmp_path / "env.json"
+    p.write_text(json.dumps(_stack_env()))
+
+    class Fake:
+        profile, region, log, dry_run, calls = None, "eu-west-1", None, False, []
+
+        def __init__(self, *a, **k):
+            pass
+
+        def must(self, *a):
+            return {"DomainStatus": _status("obench-p1x")}
+
+        def exists(self, *a):
+            s = _status("obench-p1xg8", mode="GENERAL")
+            s["ClusterConfig"]["InstanceType"] = "or2.4xlarge.search"
+            return {"DomainStatus": s}
+
+        def __call__(self, *a):
+            raise AssertionError("no call may be made")
+    import obench.osgen as og
+    old = og.Aws
+    og.Aws = Fake
+    try:
+        with pytest.raises(SystemExit, match="data nodes or2.4xlarge.search, not r8g.4xlarge.search"):
+            og.create(str(p), Fake(), suffix="g8", instance_type="r8g.4xlarge.search", key="os_gen8")
+    finally:
+        og.Aws = old
+
+
+def test_d452_job_env_and_type_pin_of_a_second_gen_domain():
+    class J:
+        def __init__(self, dom):
+            self.id, self.params = "j", ({"os_domain": dom} if dom else {})
+    e = _stack_env()
+    e["os_gen"] = {"domain": "obench-p1xg", "endpoint": "https://g", "instance_type": "or2.4xlarge.search"}
+    e["os_gen8"] = {"domain": "obench-p1xg8", "endpoint": "https://g8", "instance_type": "r8g.4xlarge.search"}
+    pins = {"types": {"os": "or2.4xlarge.search", "os_gen8": "r8g.4xlarge.search"}}
+    assert eng_mod.job_env(J(None), e) is e
+    assert eng_mod.job_env(J("gen"), e)["os"]["domain"] == "obench-p1xg"
+    j8 = eng_mod.job_env(J("gen8"), e)
+    assert j8["os"]["domain"] == "obench-p1xg8" and j8["os_gen8"] == e["os_gen8"]
+    assert eng_mod.os_type_pin(pins, e) == "or2.4xlarge.search"
+    assert eng_mod.os_type_pin(pins, eng_mod.job_env(J("gen"), e)) == "or2.4xlarge.search"
+    assert eng_mod.os_type_pin(pins, j8) == "r8g.4xlarge.search"
+    assert eng_mod.os_type_pin({"types": {"os": "or2.4xlarge.search"}}, j8) == "or2.4xlarge.search"
+    with pytest.raises(ValueError, match="own, or gen followed"):
+        eng_mod.job_env(J("other"), e)
+    del e["os_gen8"]["endpoint"]
+    with pytest.raises(ValueError, match="--key os_gen8"):
+        eng_mod.job_env(J("gen8"), e)

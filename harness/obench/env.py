@@ -290,9 +290,10 @@ def host_policy(env: dict) -> dict:
     a, r, run, b = env["account"], env["region"], env["run_id"], env["bucket"]
     db = env.get("data_bucket") or b
     doms = [f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"]
-    if (env.get("os_gen") or {}).get("domain"):
-        # D-415: the stack's general-engine domain (obench.osgen), beside its own
-        doms.append(f"arn:aws:es:{r}:{a}:domain/{env['os_gen']['domain']}")
+    for k in sorted(env):
+        # D-415, D-452: the stack's general-engine domains (obench.osgen: env.os_gen, env.os_gen8, ...), beside its own
+        if re.fullmatch(r"os_gen[a-z0-9]*", k) and (env.get(k) or {}).get("domain"):
+            doms.append(f"arn:aws:es:{r}:{a}:domain/{env[k]['domain']}")
     # D-171: an external domain is not in this account; the hosts get no OpenSearch permission at all
     es = [] if env["os"].get("external") else [
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
