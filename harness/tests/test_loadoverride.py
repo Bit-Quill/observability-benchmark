@@ -53,6 +53,18 @@ def test_the_override_keys_are_checked_and_normalised():
         loadoverride.check({"os_index_settings": {"index.number_of_shards": 3}})
 
 
+def test_d456_the_primary_shards_per_node_setting_is_checked_and_normalised():
+    k = "index.routing.allocation.total_primary_shards_per_node"
+    assert loadoverride.check({"os_index_settings": {k: 2}}) == {"os_index_settings": {k: "2"}}
+    assert loadoverride.check({"os_index_settings": {k: "2", **IS}})["os_index_settings"] == dict(IS, **{k: "2"})
+    for bad in (0, 1025, True, "two", 2.0, -1):
+        with pytest.raises(ValueError, match="total_primary_shards_per_node"):
+            loadoverride.check({"os_index_settings": {k: bad}})
+    # the layouts never set it themselves, so the load adds it on top of every layout body
+    env = _ov(W2, os_index_settings={k: 2})
+    assert _flat(os_bulk.index_body(env, "w2")["settings"])[k] == "2"
+
+
 def test_the_rerun_line_carries_every_key_at_once():
     from obench.campaign import rerun
     ov = loadoverride.check({"os_bulk_mb": 16, "os_bulk_resend_cap": 1000, "os_index_settings": dict(IS)})

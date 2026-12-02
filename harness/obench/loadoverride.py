@@ -8,7 +8,9 @@ import it).
   job's OpenSearch bulk size on the Parquet path and on the pre-built path, whose fixed bodies are then cut again into
   bulks of that size (obench.loaders.prebuilt.rechunk: the same documents in the same order, each exactly once).
 - `os_index_settings` (D-446): index settings added to the create body of every index the load creates (never a
-  cluster setting), only the keys in INDEX_SETTINGS: the translog batch-append sizes and the append-only index. The
+  cluster setting), only the keys in INDEX_SETTINGS: the translog batch-append sizes and the append-only index, and
+  (D-456) the most primary shards of the index on one node (`index.routing.allocation.total_primary_shards_per_node`,
+  1 to 1024; the service accepts it only on a remote-store domain and refuses the create otherwise). The
   layout's own settings are never removed, and a key the layout sets itself is refused (os_bulk.index_body). The
   created-indices check (D-390) reads them back: a setting the domain did not keep fails the load.
 
@@ -60,9 +62,16 @@ def _flag(v):
     raise ValueError("index.append_only.enabled must be true or false (a boolean or \"true\"/\"false\"), got %r" % (v,))
 
 
+def _per_node(v):
+    if isinstance(v, str) and re.fullmatch(r"\d+", v.strip()):
+        v = int(v.strip())
+    return str(_int(v, 1, 1024, "index.routing.allocation.total_primary_shards_per_node"))
+
+
 INDEX_SETTINGS = {"index.translog.batch_append.max_size": _size,
                   "index.translog.batch_append.max_operations": _ops,
-                  "index.append_only.enabled": _flag}
+                  "index.append_only.enabled": _flag,
+                  "index.routing.allocation.total_primary_shards_per_node": _per_node}     # D-456
 
 
 def _index_settings(v):

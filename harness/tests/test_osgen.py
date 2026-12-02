@@ -545,6 +545,8 @@ def test_d452_each_stack_runs_the_three_system_jobs_then_its_r8g_job(new, old):
         want["loader_override"] = {"os_bulk_mb": 16, "os_index_settings": {
             "index.translog.batch_append.max_size": "16mb", "index.translog.batch_append.max_operations": "50000",
             "index.append_only.enabled": "true"}}
+        if want["os_system"] == "OS-OPT":       # D-456: OS-OPT also spreads its 6 primaries 2 per data node
+            want["loader_override"]["os_index_settings"]["index.routing.allocation.total_primary_shards_per_node"] = "2"
         assert j.params == want
         if pj.params.get("os_domain") != "gen":
             continue
