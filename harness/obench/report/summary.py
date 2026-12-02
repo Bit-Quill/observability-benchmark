@@ -1373,9 +1373,18 @@ def build(paths: list, notes: str | None = None, title: str | None = None, left:
     return page, manifest
 
 
-def write(paths: list, out_dir: str, notes_path: str | None = None, title: str | None = None, log=print) -> int:
+def links_html(links: list) -> str:
+    """D-454: the line that links each stack's multi-system report ([(directory, label)], beside this page's)."""
+    return ('<p class="meta" id="multi">Each stack\'s report of all its systems: %s.</p>' % "; ".join(
+        '<a href="../%s/concise.html">%s</a> (<a href="../%s/index.html">full view</a>)' % (
+            e(d), e(lab or d), e(d)) for d, lab in links)) if links else ""
+
+
+def write(paths: list, out_dir: str, notes_path: str | None = None, title: str | None = None, log=print,
+          links: list | None = None) -> int:
     """Build, check, then write summary.html and summary.json. 0 when written; 2 when the check found a difference
-    (nothing is written)."""
+    (nothing is written). `links` (D-454): [(directory, label)] of the campaign's multi-system reports, linked under
+    the contents."""
     from . import summarycheck
     notes = None
     if notes_path:
@@ -1414,6 +1423,11 @@ def write(paths: list, out_dir: str, notes_path: str | None = None, title: str |
     page = page.replace(CHECK_MARK, e("Check: obench.report.summarycheck, %s: %d values on this page recomputed from "
                                       "the inputs below, 0 differences." % (man["built"].replace("T", " ")
                                                                           .replace("Z", " UTC"), res["checked"])))
+    if links:                              # D-454: the stacks' multi-system reports, under the contents
+        i = page.find("</nav>")
+        if i >= 0:
+            page = page[:i + 6] + links_html(links) + page[i + 6:]
+        man["multi_system"] = [{"dir": d, "label": lab} for d, lab in links]
     os.makedirs(out_dir, exist_ok=True)
     for name, body in ((FILE_HTML, page), (FILE_JSON, json.dumps(man, indent=1, sort_keys=True) + "\n")):
         tmp = os.path.join(out_dir, name + ".tmp")

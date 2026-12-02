@@ -747,7 +747,11 @@ def build_summary(eng) -> dict | None:
         if work.exists():
             shutil.rmtree(work)
         lines = []
-        rc = summary.write([str(www / d) for d in dirs], str(work), log=lines.append)
+        ms = eng.state.get("campaign_threesys") or {}          # D-454: each stack's multi-system report
+        links = [(r["dir"], "%s (%s)" % (g, r["dir"].rsplit("-", 1)[-1])) for g, r in ms.items()
+                 if isinstance(r, dict) and r.get("state") == "ready" and r.get("dir")
+                 and (www / r["dir"]).is_dir()]
+        rc = summary.write([str(www / d) for d in dirs], str(work), log=lines.append, links=links or None)
         for ln in lines[-20:]:
             eng.log("summary: %s" % ln)
         if rc != 0:
