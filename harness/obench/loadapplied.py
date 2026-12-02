@@ -144,9 +144,31 @@ def requested_of(result: dict | None, attempt: dict | None) -> dict:
     return got or dict((attempt or {}).get("loader_override") or {})
 
 
+def requested_for(system: str, result: dict | None, attempt: dict | None) -> dict:
+    """D-458: requested_of for one load unit: every key of LOADER_OVERRIDE is an OpenSearch loader setting, so a
+    load unit of another system (ClickHouse) never has a request, even when the job's run env `loader` holds such
+    keys and its load result's loader_setting copies them."""
+    return requested_of(result, attempt) if system == "os" else {}
+
+
+def source(run_dir: str, attempt: dict | None) -> str:
+    """D-458: where a load's override came from. `rerun` when the attempt record holds the override it ran with
+    (conductor.rerun writes it, D-437); `job` when it does not and the run's own env (env.redacted.json, written at
+    the run's start) holds override keys in its `loader`: the job's own `params.loader_override` (D-455), which
+    every load of the job runs with from its first attempt. Otherwise `rerun`, as every report named it before."""
+    if (attempt or {}).get("loader_override"):
+        return "rerun"
+    from .loadoverride import of
+    env = _rj(os.path.join(run_dir or "", "env.redacted.json"))
+    return "job" if isinstance(env, dict) and of(env) else "rerun"
+
+
 def not_applied_text(st: dict, override_text, name: str) -> str:
-    """The plain sentence of a request that did not reach the load (both views and the three-system page)."""
+    """The plain sentence of a request that did not reach the load (both views and the three-system page). D-458:
+    for a job's own override (`st["source"]` "job") it says the setting was set for the job, and that the load ran
+    with the frozen loader setting's bulk size."""
     na = st["not_applied"]
+    job = st.get("source") == "job"
     keys = set(na)
     why = []
     if keys & set(CLIENT_KEYS):
@@ -159,14 +181,15 @@ def not_applied_text(st: dict, override_text, name: str) -> str:
     if "os_bulk_resend_cap" in na:
         ran.append("the D-176 re-send rule (per client min(50, max(10, bulk requests / 100)))")
     if "os_bulk_mb" in na:
-        ran.append("the job's OpenSearch bulk size")
+        ran.append("the frozen loader setting's OpenSearch bulk size" if job else "the job's OpenSearch bulk size")
     if "os_index_settings" in na:
         ran.append("the layout's index settings")
     cl = "; ".join("client %s: %s whole-bulk re-sends of %s bulk requests (D-176 cap at that count: %d)" % (
         c, "{:,}".format(v["resent"]), "{:,}".format(v["requests"]), v["d176_cap"])
         for c, v in sorted((st.get("clients") or {}).items()))
-    return ("%s: %s was requested and not applied: %s. The load ran with %s instead%s. %s" % (
-        name, override_text(na), "; ".join(why), " and ".join(ran),
+    return ("%s: %s was %s and not applied: %s. The load ran with %s instead%s. %s" % (
+        name, override_text(na, "job") if job else override_text(na),
+        "set for the job (D-455)" if job else "requested", "; ".join(why), " and ".join(ran),
         " (the other settings of the override were applied)" if st.get("applied") else "",
         ("Whole-bulk re-sends the load records show: %s." % cl) if cl else
         "The attempt holds no request records of its load.")).rstrip()

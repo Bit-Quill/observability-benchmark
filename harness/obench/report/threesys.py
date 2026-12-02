@@ -333,6 +333,8 @@ def _sections(dl: list, rl: list, L: dict) -> dict:
         out["storage"][s] = {"targets": out["storage"][s], "total_bytes": tot}
         if any(x[0] == ds for x in sto.get("append_only") or []):     # D-446: an append-only load of this system
             out["storage"][s]["append_only"] = sorted(int(x[1]) for x in sto["append_only"] if x[0] == ds)
+        if any(x[0] == ds for x in sto.get("append_only_job") or []):     # D-458: the job's own setting (D-455)
+            out["storage"][s]["append_only_job"] = sorted(int(x[1]) for x in sto["append_only_job"] if x[0] == ds)
         comp = (summ.get("compression") or {}).get(ds)
         if comp is not None and s in L["sys"]:
             out["compression"][s] = comp
@@ -346,13 +348,18 @@ def _sections(dl: list, rl: list, L: dict) -> dict:
         # every load error of every attempt, read whether or not the load has a result (a failed load has none):
         # the current attempt's (D-176) and those of each earlier attempt of a load unit rerun in place (D-427)
         out["load_errors"][s] = {"current": ing.get("load_errors") or {}, "earlier": ing.get("load_errors_earlier") or {},
-                                 # D-437: a rerun's load-setting override, per round
+                                 # D-437: a rerun's load-setting override, per round; D-458: an OpenSearch load's only
+                                 # (every override key is an OpenSearch loader setting)
                                  "override": {r: v["loader_override"] for r, v in (ing.get("rounds") or {}).items()
-                                              if (v or {}).get("loader_override")},
+                                              if (v or {}).get("loader_override") and ds == "os"},
                                  # D-448: a request the load's own records do not show applied
                                  "not_applied": {r: v["loader_override_not_applied"]
                                                  for r, v in (ing.get("rounds") or {}).items()
-                                                 if (v or {}).get("loader_override_not_applied")}}
+                                                 if (v or {}).get("loader_override_not_applied") and ds == "os"}}
+        jsrc = {r: "job" for r, v in (ing.get("rounds") or {}).items()
+                if (v or {}).get("loader_override_source") == "job" and ds == "os"}
+        if jsrc:                                # D-458: only for a job's own override (D-455)
+            out["load_errors"][s]["override_source"] = jsrc
         f = _pertest(d, "TC-SER-02")
         out["first"][s] = {q: (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") for q, v in f.items()
                            if (((v or {}).get(ds) or {}).get("rounds") or {}).get("1") is not None}

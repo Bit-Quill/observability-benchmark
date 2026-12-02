@@ -614,13 +614,23 @@ class Page:
         return self.tabs(pfx + "-sto", view)
 
     def append_only(self):
-        """D-446: the systems whose load ran with append-only indices (a rerun's load-setting override)."""
-        ao = ["%s, round %s" % (sysname(s), ", ".join(str(r) for r in self.M["storage"][s]["append_only"]))
-              for s in SYS4 if (self.M["storage"].get(s) or {}).get("append_only")]
-        return ("<p class='small'><b>Append-only indices (D-446):</b> %s ran with index.append_only.enabled true (a "
-                "rerun's load-setting override): such an index takes no update, delete or custom document id, and "
-                "keeps no soft deletes or version tracking, so its stored bytes are not those of an index loaded "
-                "with the job's own settings.</p>" % "; ".join(ao)) if ao else ""
+        """D-446: the systems whose load ran with append-only indices (a rerun's load-setting override). D-458: a
+        load whose setting is its job's own (D-455) is named as such."""
+        st = lambda s: self.M["storage"].get(s) or {}     # noqa: E731
+        if not any(st(s).get("append_only_job") for s in SYS4):
+            ao = ["%s, round %s" % (sysname(s), ", ".join(str(r) for r in st(s)["append_only"]))
+                  for s in SYS4 if st(s).get("append_only")]
+            return ("<p class='small'><b>Append-only indices (D-446):</b> %s ran with index.append_only.enabled true "
+                    "(a rerun's load-setting override): such an index takes no update, delete or custom document id, "
+                    "and keeps no soft deletes or version tracking, so its stored bytes are not those of an index "
+                    "loaded with the job's own settings.</p>" % "; ".join(ao)) if ao else ""
+        ao = ["%s, round %s (%s)" % (sysname(s), r, "the job's own load settings, D-455"
+                                     if r in (st(s).get("append_only_job") or []) else "a rerun's load-setting override")
+              for s in SYS4 for r in st(s).get("append_only") or []]
+        return ("<p class='small'><b>Append-only indices (D-446):</b> %s ran with index.append_only.enabled true: such "
+                "an index takes no update, delete or custom document id, and keeps no soft deletes or version "
+                "tracking, so its stored bytes are not those of an index loaded without that setting.</p>"
+                % "; ".join(ao))
 
     def load(self, pfx):
         M = self.M
@@ -707,18 +717,30 @@ class Page:
                         ", ".join(x.get("gates_failed") or []) or "none")
                     out.append(self._one_load(s, r, x, "%s|lee|%s|%s|%s" % (pfx, s, r, x.get("attempt")), lab))
         from .campaign_tests import override_text
-        ovs = ["%s, round %s: %s" % (sysname(s), e(str(r)), e(override_text(ov))) for s in SYS4
+        src = lambda s: (M["load_errors"].get(s) or {}).get("override_source") or {}      # noqa: E731  D-458
+        ovs = [(s, r, ov) for s in SYS4
                for r, ov in sorted(((M["load_errors"].get(s) or {}).get("override") or {}).items())]
+        rr = ["%s, round %s: %s" % (sysname(s), e(str(r)), e(override_text(ov))) for s, r, ov in ovs
+              if src(s).get(r) != "job"]
+        jb = ["%s, round %s: %s" % (sysname(s), e(str(r)), e(override_text(ov, "job"))) for s, r, ov in ovs
+              if src(s).get(r) == "job"]
         ovp = ('<p><b>Load settings changed for a rerun (D-437):</b> %s. Every other load setting is the job\'s own; '
-               'the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(ovs)
-               ) if ovs else ""
+               'the row check (G-03) still decides whether a re-sent bulk was stored twice.</p>' % "; ".join(rr)
+               ) if rr else ""
+        if jb:
+            ovp += ('<p><b>Load settings set for the job (D-455):</b> %s. Every load of the job ran with them from its '
+                    'first attempt; every other load setting is the frozen loader setting; the row check (G-03) still '
+                    'decides whether a re-sent bulk was stored twice.</p>' % "; ".join(jb))
         from ..loadapplied import not_applied_text                    # D-448
-        nas = ["%s, %s" % (sysname(s), e(not_applied_text(st, override_text, "round %s" % r)))
+        nas = [(s, r, dict(st, source="job") if src(s).get(r) == "job" else st)
                for s in SYS4
                for r, st in sorted(((M["load_errors"].get(s) or {}).get("not_applied") or {}).items())]
-        if nas:
-            ovp += ('<p><b>Load settings requested for a rerun but not applied (D-448):</b> %s</p>'
-                    % " ".join(nas))
+        for job, head in ((False, "Load settings requested for a rerun but not applied (D-448):"),
+                          (True, "Load settings set for the job but not applied (D-448):")):
+            part = ["%s, %s" % (sysname(s), e(not_applied_text(st, override_text, "round %s" % r)))
+                    for s, r, st in nas if (st.get("source") == "job") == job]
+            if part:
+                ovp += '<p><b>%s</b> %s</p>' % (head, " ".join(part))
         att = "".join("<li>Job %d (%s): %s</li>" % (j, e(GROUPS[j]), e("; ".join(
             "attempt %s %s to %s, %s%s" % (a.get("attempt"), a.get("start"), a.get("end"), a.get("outcome"),
                                           " (current)" if a.get("current") else "") for a in M["attempts"][j])) or
