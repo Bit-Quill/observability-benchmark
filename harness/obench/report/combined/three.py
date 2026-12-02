@@ -575,7 +575,8 @@ def build3(campaigns, homes, raw_dir, fetch=True, title=None, log=print, s3=None
            "campaigns": list(dict.fromkeys(campaigns)),
            "runs": [{"campaign": j["campaign"], "workload": j["wl"], "tier": j["tier"], "label": j["label"],
                      "run": j["run"], "stack": j["stack"],
-                     "system": "OS-GEN + ClickHouse" if GEN in j["label"] else "OS-OPT + ClickHouse"}
+                     "system": "%s + ClickHouse" % (os_system_of(reports[j["report"]]["doc"]) or (
+                         "OS-GEN" if GEN in j["label"] else "OS-OPT"))}
                     for a, g in pairs for j in [a] + g],
            "inputs": [{"file": reports[j["report"]]["file"], "sha256": reports[j["report"]]["sha256"]}
                       for a, g in pairs for j in [a] + g],
