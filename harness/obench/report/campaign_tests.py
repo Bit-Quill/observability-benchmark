@@ -1146,6 +1146,27 @@ def sec_cap(us, rounds, data):
             + table(["round", "status", "rows by kind/status"], rows))
 
 
+def aa_failures(us) -> list:
+    """D-451: TC-AA-01's failed timed executions, one line per round, system and query, from each unit's G-07 values
+    (obench.serialfail.by_query: count, kinds, HTTP statuses, the engine's reason)."""
+    out = []
+    for u in sorted(us, key=lambda x: (x["round"], x["system"])):
+        gl = _rj(os.path.join(u["dir"], "gates.json"), []) if u.get("dir") else []
+        gl = gl if isinstance(gl, list) else (gl or {}).get("gates") or []
+        g7 = next((g for g in gl if isinstance(g, dict) and g.get("gate") == "G-07"), None) or {}
+        bq = (g7.get("values") or {}).get("by_query") or {}
+        for q in sorted(bq, key=lambda x: (len(x), x)):
+            e = bq[q] or {}
+            if not e.get("failed"):
+                continue
+            out.append("round %s %s %s: %d of %d timed executions failed (%s)%s%s" % (
+                u["round"], NAME.get(u["system"], u["system"]), q, e["failed"], e.get("total") or 0,
+                ", ".join("%s %d" % kv for kv in sorted((e.get("kinds") or {}).items())),
+                ("; HTTP " + ", ".join(str(h) for h in e.get("http") or [])) if e.get("http") else "",
+                ("; " + "; ".join(e.get("reasons") or [])) if e.get("reasons") else ""))
+    return out
+
+
 def sec_generic(tid, us, rounds, data):
     rows = []
     for u in sorted(us, key=lambda x: (x["system"], x["round"])):
@@ -1154,7 +1175,15 @@ def sec_generic(tid, us, rounds, data):
                        for k, v in sorted(r.items()) if not isinstance(v, (dict, list)) and k != "traceback")[:300]
         rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), sc])
     data[tid] = {"units": len(us)}
-    return chart_generic(tid, us, data) + table(["round", "system", "status", "values"], rows)
+    fails = ""
+    if tid == "TC-AA-01":
+        fl = aa_failures(us)
+        if fl:
+            data[tid]["failed"] = fl
+            fails = ('<div class="warn"><b>Failed timed executions (D-451)</b>: a result of the engine; the drift '
+                     'reads only the answered executions.<ul>%s</ul></div>' % "".join("<li>%s</li>" % escape(x)
+                                                                                    for x in fl))
+    return fails + chart_generic(tid, us, data) + table(["round", "system", "status", "values"], rows)
 
 
 STEP_CHARTS = {   # test: (points from a result, x label, y label, log x, target key, caption)

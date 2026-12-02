@@ -379,6 +379,7 @@ def g07(ad, man, run):
         if err and typ in serialfail.G07_RESULT_TYPES and sf["engine_side"]:
             vals.update(sf)
             how = ("listed in the time-range section with its window, D-439" if typ == "window" else
+                   "listed in the A/A section; the drift reads the answered executions, D-451" if typ == "aa" else
                    "listed and the query left out of scoring, D-184")
             return g("G-07", "fail" if sf["not_engine"] else "warn",
                      "%d failed scored executions (%d engine-side: %s; %d not attributable to the engine), "

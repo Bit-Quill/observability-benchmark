@@ -1313,6 +1313,16 @@ def window_errors_html(doc: dict) -> str:
             '<ul>%s</ul></div>' % "".join("<li>%s</li>" % escape(e) for e in es))
 
 
+def aa_errors_html(doc: dict) -> str:
+    """D-451: every failed timed execution of TC-AA-01 (the A/A noise floor), listed in the test summary as well."""
+    es = ((((doc.get("tests") or {}).get("per_test") or {}).get("TC-AA-01") or {}).get("failed")) or []
+    if not es:
+        return ""
+    return ('<h3 id="aa-errors">A/A noise floor: failed timed executions (TC-AA-01)</h3><div class="warn">'
+            '<p>A result of the engine; the drift reads only the answered executions (D-451).</p>'
+            '<ul>%s</ul></div>' % "".join("<li>%s</li>" % escape(e) for e in es))
+
+
 def window_html(doc: dict) -> str:
     """TC-WIN-01: the median latency of every query at every window on both systems, OS-OPT / CH per window, each
     system's ratio to the shortest window, and every failed or skipped cell by name; "" without TC-WIN-01."""
@@ -1358,7 +1368,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units, P) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
-             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc)),
+             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc) + aa_errors_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs, P))]
     from .logslayout import html as layout_html
     lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)

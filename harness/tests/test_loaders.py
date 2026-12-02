@@ -1052,3 +1052,25 @@ def test_d439_engine_side_timeouts_of_a_time_range_unit_are_a_result(tmp_path):
     assert g["status"] == "warn" and "left out of scoring, D-184" in g["detail"]
     from obench import serialfail
     assert "window" not in serialfail.SERFAIL_TYPES                    # the query stays in the latency scores
+
+
+def test_d451_engine_side_failures_of_the_aa_unit_are_a_result_and_listed(tmp_path):
+    import json as _json
+    from obench.report import campaign_tests, concise
+    a = tmp_path / "aa"
+    a.mkdir()
+    g = _g07_serial(str(a), ["ok"] * 30 + ["rejected"] * 4 + ["timeout"] * 2, "aa")
+    assert g["status"] == "warn" and "A/A section" in g["detail"] and g["values"]["engine_side"] == 6
+    b = tmp_path / "aa-err"
+    b.mkdir()
+    assert _g07_serial(str(b), ["ok"] * 30 + ["error"], "aa")["status"] == "fail"      # a client error still fails
+    (a / "gates.json").write_text(_json.dumps([g]))
+    us = [{"round": 1, "system": "os", "dir": str(a), "result": {"status": "ok", "drift_p90": 0.04},
+           "status": "done", "current": 1, "run": "r"}]
+    data = {}
+    page = campaign_tests.sec_generic("TC-AA-01", us, [1], data)
+    fl = data["TC-AA-01"]["failed"]
+    assert len(fl) == 1 and fl[0].startswith("round 1 ") and "Q30: 6 of 36 timed executions failed" in fl[0]
+    assert "rejected 4" in fl[0] and "timeout 2" in fl[0] and "Failed timed executions (D-451)" in page
+    doc = {"tests": {"per_test": {"TC-AA-01": data["TC-AA-01"]}}}
+    assert "Q30: 6 of 36" in concise.aa_errors_html(doc) and concise.aa_errors_html({}) == ""

@@ -31,7 +31,9 @@ SERFAIL_TYPES = ("serial", "first_run")          # the serial latency units D-18
 # `window`, TC-WIN-01) times each query at each window on its own like a serial unit: a window the engine cannot
 # answer within the time limit is that cell's result, named in the time-range section of both views (D-297 cells);
 # unlike D-184 it does not take the query out of the latency scores, which come from TC-SER-01.
-G07_RESULT_TYPES = SERFAIL_TYPES + ("window",)
+# D-451: the A/A noise-floor unit (type `aa`, TC-AA-01) too: its drift reads only the answered executions, and its
+# failed executions are listed per query in the A/A section of both views; it scores nothing, so nothing is left out.
+G07_RESULT_TYPES = SERFAIL_TYPES + ("window", "aa")
 SCORED_PURPOSES = ("hot", "first_run")
 KINDS = {"timeout": "no answer within the time limit", "rejected": "refused (HTTP 429 or a circuit breaker)",
          "engine_error": "engine error (HTTP 5xx)"}
