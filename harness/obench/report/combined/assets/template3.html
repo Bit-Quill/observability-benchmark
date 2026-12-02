@@ -42,7 +42,7 @@
 
 <section id="queries">
   <h2>Every query</h2>
-  <p class="cap">Hot median of each system (TC-SER-01). A ratio is the first system's median divided by the second's: +100% means the first takes twice as long, &minus;50% half as long; under it, its 95% interval. The mark is the verdict: <span class="vd vd-ch">CH</span> ClickHouse faster, <span class="vd vd-opt">OPT</span> OS-OPT faster, <span class="vd vd-gen">GEN</span> OS-GEN faster, <span class="vd vd-nd">=</span> no measurable difference. A pair is shown only for a query scored on both of its systems; the reason a system does not score a query is under <a href="#sets">Which queries count</a>.</p>
+  <p class="cap">Hot P95 of each system (TC-SER-01), its median below. A ratio is the first system's P95 divided by the second's: +100% means the first takes twice as long, &minus;50% half as long; under it, its 95% interval and the ratio of the medians. The mark is the verdict, decided on the medians: <span class="vd vd-ch">CH</span> ClickHouse faster, <span class="vd vd-opt">OPT</span> OS-OPT faster, <span class="vd vd-gen">GEN</span> OS-GEN faster, <span class="vd vd-nd">=</span> no measurable difference. A pair is shown only for a query scored on both of its systems; the reason a system does not score a query is under <a href="#sets">Which queries count</a>.</p>
 {queries}
 </section>
 

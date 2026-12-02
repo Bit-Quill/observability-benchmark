@@ -8,7 +8,10 @@ value formatted by the page's rules, written again here. From the merged reports
 (scored queries, exclusions, catalog `unscored`), job 1's OS-OPT/ClickHouse verdicts and intervals, the recorded
 versions, service software, engine modes and cluster settings. The OS-GEN pairs' intervals are recomputed with a
 bootstrap written again here (one round: B draws of the median, numerator first, seed crc32('<pair>:<run>:<q>')).
-A key it does not know is a difference.
+A key it does not know is a difference. D-444: the P95 figures (per query and system, per pair and query with
+intervals, per pair, the typical query) are recomputed with a type-7 P95 and a P95 bootstrap written again here
+(the same draws, seeds crc32('p95two:<job 1 run>:<q>') for OS-OPT/ClickHouse and crc32('p95:<pair>:<job 2 run>:<q>')
+for the OS-GEN pairs).
 
     check(numbers, raw_root, blocks, files=None) -> {checked, diffs: [...], keys}
 
@@ -63,7 +66,7 @@ def f_chg(x):
 FMT = {"ms": f_ms, "pct": f_pct, "lim": f_lim, "chg": f_chg, "int": str,
        "gb": lambda b: "%s GB" % _rhu(b / 1e9, 2), "x2": lambda r: "%s\u00d7" % _rhu(r, 2),
        "rate": lambda v: "{:,}".format(int(_rhu(v, 0))), "rows": lambda n: "{:,}".format(n),
-       "failed": lambda n: "%d failed" % n, "left": lambda n: "%d left out" % n}
+       "failed": lambda n: "%d failed" % n, "left": lambda n: "%d left out" % n, "nx": lambda n: "n=%d" % n}
 
 
 # ------------------------------------------------------------------ raw records
@@ -147,6 +150,24 @@ class Side:
         return v(tg[t]) if t else sum(v(x) for x in tg.values())
 
 
+def _p95(xs):
+    """D-444: type-7 P95 on the recorded decimals, written again here."""
+    a = sorted(Decimal(repr(float(x))) for x in xs)
+    h = Decimal(len(a) - 1) * Decimal("0.95")
+    lo = int(h)
+    v = a[lo] + ((a[lo + 1] - a[lo]) * (h - lo) if lo + 1 < len(a) else 0)
+    return float(v)
+
+
+def _bq95(rng, xs):
+    """D-444: B replicates of the P95 of one round, from the same draws as _bmed."""
+    a = np.asarray(xs, float)
+    n = a.size
+    rng.integers(0, 1, size=(B, 1))
+    idx = np.floor(rng.random((B, n)) * n).astype(int)
+    return np.percentile(a[idx], 95, axis=1)
+
+
 def _bmed(rng, xs):
     a = np.asarray(xs, float)
     n = a.size
@@ -214,6 +235,23 @@ class Stack:
                     v = (a if ratio < 1 else c) if ((lo > 1 or hi < 1) and abs(ratio - 1) > t) else "nd"
                 self.cmp[k][q] = {"r": ratio, "lo": lo, "hi": hi, "v": v}
         self.three = [q for q in self.cand if all(q in self.sc[s] for s in ("ch", "opt", "gen"))]
+        # D-444: the P95 figures, seeds as the two-system report (OS-OPT/ClickHouse) and the three-system report
+        self.c95, self.p95g = {}, {}
+        for a, c in PAIRS:
+            k = "%s_%s" % (a, c)
+            self.c95[k], lg = {}, []
+            for q in self.cmp[k]:
+                num, den = self.S[a].hot[q], self.S[c].hot[q]
+                seed = ("p95two:%s:%s" % (b["run"], q)) if k == "opt_ch" else ("p95:%s:%s:%s" % (k, b["run_gen"], q))
+                rng = np.random.default_rng(zlib.crc32(seed.encode()))
+                rr = _bq95(rng, num) / _bq95(rng, den)
+                self.c95[k][q] = {"r": _p95(num) / _p95(den), "lo": float(np.percentile(rr, 2.5)),
+                                  "hi": float(np.percentile(rr, 97.5))}
+                lg.append(np.log(rr))
+            if lg:
+                g = np.exp(np.mean(np.vstack(lg), axis=0))
+                self.p95g[k] = {"geo": _geo(x["r"] for x in self.c95[k].values()),
+                                "lo": float(np.percentile(g, 2.5)), "hi": float(np.percentile(g, 97.5))}
         self.spread = {q: _median(self.S["ch2"].hot[q]) / _median(self.S["ch"].hot[q]) for q in self.sc["ch"]
                        if self.S["ch2"].hot.get(q) and q not in self.out["ch2"]}
 
@@ -247,6 +285,10 @@ def value(p, X):
         return len(X.three), "int"
     if p[0] == "gm":
         return _geo(X.med(p[1], q) for q in X.three), "ms"
+    if p[0] == "gm95":
+        return _geo(_p95(S[p[1]].hot[q]) for q in X.three), "ms"
+    if p[0] == "pair" and p[2] == "p95":
+        return X.p95g[p[1]][p[3]], "pct"
     if p[0] == "pair":
         k = p[1]
         a, c = k.split("_")
@@ -293,6 +335,12 @@ def value(p, X):
     q = p[0]
     if p[1] == "med":
         return X.med(p[2], q), "ms"
+    if p[1] == "p95":
+        return _p95(S[p[2]].hot[q]), "ms"
+    if p[1] == "nx":
+        return len(S[p[2]].hot[q]), "nx"
+    if p[1] in ("r95", "lo95", "hi95"):
+        return X.c95[p[2]][q][{"r95": "r", "lo95": "lo", "hi95": "hi"}[p[1]]], "pct"
     if p[1] in ("r", "lo", "hi", "v"):
         x = X.cmp[p[2]][q]
         return (x["v"], "verdict") if p[1] == "v" else (x[p[1]], "pct")

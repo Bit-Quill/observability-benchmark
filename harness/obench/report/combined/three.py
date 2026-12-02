@@ -174,6 +174,39 @@ def med(xs):
     return float(np.median(np.asarray(xs, float))) if xs else None
 
 
+def p95_seed(k: str, run1: str, run2: str, q: str) -> int:
+    """D-444: the bootstrap seed of a pair's P95 ratio: OS-OPT/ClickHouse uses the two-system report's
+    (crc32('p95two:<job 1 run>:<query>'), obench.report.p95two), the OS-GEN pairs the three-system report's
+    (crc32('p95:<pair>:<job 2 run>:<query>'), obench.report.threesys)."""
+    if k == "opt_ch":
+        return zlib.crc32(("p95two:%s:%s" % (run1, q)).encode())
+    return zlib.crc32(("p95:%s:%s:%s" % (k, run2, q)).encode())
+
+
+def p95_add(Q: dict, pairs: dict, S: dict, run1: str, run2: str) -> None:
+    """D-444 (the rule of D-441): per query and system the P95 of its timed executions (obench.stats.p95); per pair
+    and query the P95 ratio with a 95% interval from B bootstrap replicates of each side's P95
+    (obench.stats.boot_quantile, numerator first, one generator seeded p95_seed); per pair the geometric mean of the
+    P95 ratios over the pair's queries with the interval of the replicates' geometric mean. Verdicts, counts, the
+    noise limits and the ClickHouse run-to-run spread stay on medians."""
+    for q, x in Q.items():
+        x["p95"] = {s: (stats.p95(S[s]["hot"][q]) if S[s]["hot"].get(q) else None) for s in ("ch", "opt", "gen", "ch2")}
+    for k, P in pairs.items():
+        a, b = P["a"], P["b"]
+        logs = []
+        for q in P["queries"]:
+            num, den = list(S[a]["hot"][q]), list(S[b]["hot"][q])
+            rng = np.random.default_rng(p95_seed(k, run1, run2, q))
+            r = stats.boot_quantile([num], 95, B, rng) / stats.boot_quantile([den], 95, B, rng)
+            Q[q]["cmp"][k]["p95"] = {"ratio": stats.p95(num) / stats.p95(den), "lo": float(np.percentile(r, 2.5)),
+                                     "hi": float(np.percentile(r, 97.5))}
+            logs.append(np.log(r))
+        g = np.exp(np.vstack(logs).mean(axis=0)) if logs else None
+        P["p95"] = {"geo": geo([Q[q]["cmp"][k]["p95"]["ratio"] for q in P["queries"]]),
+                    "lo": float(np.percentile(g, 2.5)) if logs else None,
+                    "hi": float(np.percentile(g, 97.5)) if logs else None}
+
+
 def _report_checks(label, R, run, X, problems):
     """Job 2 against its own merged report (the values both hold)."""
     def check(ok, msg):
@@ -333,6 +366,7 @@ def block(raw, M1job: dict, J1: dict, j2: dict, R2: dict, problems: list) -> dic
                     "thr": max([stats.TIE_MIN] + [x for x in (thr[a], thr[b]) if x is not None]),
                     "count": {v: sum(1 for q in qs if Q[q]["cmp"][k]["faster"] == v) for v in (a, b, "nd")}}
     p0 = pairs["opt_ch"]
+    p95_add(Q, pairs, S, M1job["run"], j2["run"])                       # D-444: the numbers the page shows
     if p0["n"] and not close(p0["geo"], M1job["overall"]["ratio"], 1e-9):
         problems.append("%s: OS-OPT/ClickHouse overall %s vs job 1 %s" % (M1job["label"], p0["geo"],
                                                                            M1job["overall"]["ratio"]))
@@ -363,6 +397,7 @@ def block(raw, M1job: dict, J1: dict, j2: dict, R2: dict, problems: list) -> dic
             "campaign": M1job["campaign"], "stack": M1job["stack"], "run": M1job["run"], "run_gen": j2["run"],
             "rows": M1job["rows"], "queries": Q, "cand": cand, "scored": scored, "three": three,
             "gm": {s: geo([Q[q]["med"][s] for q in three]) for s in SYSTEMS}, "pairs": pairs,
+            "gm95": {s: geo([Q[q]["p95"][s] for q in three]) for s in SYSTEMS},                      # D-444
             "left": {s: {q: list(v) if v[0] != "failed" else ["failed", [
                 dict({k: f.get(k) for k in ("test", "status", "http", "ms")}, err=why({"status": f.get("status"),
                                                                          "err": f.get("err") or ""}))

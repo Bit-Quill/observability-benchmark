@@ -335,3 +335,39 @@ def test_only_the_explicit_option_builds_the_three_way_page(monkeypatch):
         "raw_dir": None, "fetch": False, "live": False, "live_file": None, "title": None, "bucket": None}
     with pytest.raises(SystemExit):
         comb.main(["--combined", "c1", "--out", "o", "--three-way", "--live"])
+
+
+def test_d444_the_page_shows_p95_with_the_documented_seeds_and_the_check_recomputes_it(built):
+    from obench.report.combined.three_page import P95_NOTE
+    B, M = _blocks(built)
+    kv = json.loads((built["out"] / "page-numbers.json").read_text())
+    html = (built["out"] / "summary.html").read_text()
+    assert P95_NOTE in html
+    keys = {x["k"] for x in kv}
+    x, d = B["XS"], built["data"]["XS"]
+    for q in x["three"]:
+        for s in ("ch", "opt", "gen"):
+            assert x["queries"][q]["p95"][s] == pytest.approx(float(np.percentile(d[s][q], 95)), rel=1e-12)
+            assert "W1|XS|%s|p95|%s" % (q, s) in keys
+    for k, (a, c) in (("opt_ch", ("opt", "ch")), ("gen_ch", ("gen", "ch")), ("gen_opt", ("gen", "opt"))):
+        logs = []
+        for q in x["pairs"][k]["queries"]:
+            seed = ("p95two:%s:%s" % (d["runs"]["opt"], q)) if k == "opt_ch" else \
+                ("p95:%s:%s:%s" % (k, d["runs"]["gen"], q))
+            rng = np.random.default_rng(zlib.crc32(seed.encode()))
+            r = stats.boot_quantile([d[a][q]], 95, 10000, rng) / stats.boot_quantile([d[c][q]], 95, 10000, rng)
+            got = x["queries"][q]["cmp"][k]["p95"]
+            assert (got["lo"], got["hi"]) == (float(np.percentile(r, 2.5)), float(np.percentile(r, 97.5)))
+            logs.append(np.log(r))
+            assert "W1|XS|%s|r95|%s" % (q, k) in keys and "W1|XS|%s|r|%s" % (q, k) in keys   # the median kept
+        g = np.exp(np.vstack(logs).mean(axis=0))
+        assert x["pairs"][k]["p95"]["lo"] == float(np.percentile(g, 2.5))
+        assert "W1|XS|pair|%s|p95|geo" % k in keys and "W1|XS|pair|%s|geo" % k in keys
+    bad = copy.deepcopy(kv)
+    for y in bad:
+        if y["k"] == "W1|XS|pair|gen_opt|p95|geo":
+            y["v"] *= 1.001
+        elif y["k"] == "W1|S-A|Q3|p95|ch":
+            y["text"] = "1.0 ms"
+    res = combined3check.check(bad, str(built["raw"]), _spec(built), files=M["raw_files"])
+    assert {e["key"] for e in res["diffs"]} == {"W1|XS|pair|gen_opt|p95|geo", "W1|S-A|Q3|p95|ch"}

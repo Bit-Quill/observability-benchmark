@@ -16,6 +16,8 @@ from .three import LONG, NAME, PAIRS, SYSTEMS, pkey
 
 __all__ = ["CHECK_MARK", "render3"]
 
+P95_NOTE = ("Numbers shown are P95; which system is lower and the no-difference band are decided on medians "
+            "(D-441).")
 VLABEL = {"ch": "ClickHouse faster", "opt": "OS-OPT faster", "gen": "OS-GEN faster", "nd": "no measurable difference"}
 VMARK = {"ch": "CH", "opt": "OPT", "gen": "GEN", "nd": "="}
 OUT = {"failed": "failed executions", "no_timing": "no timed result", "answers": "answers differed (TC-VAL-01)",
@@ -51,6 +53,17 @@ class R3:
         v = b["queries"][q]["med"][s]
         return self.N(self.k(b, q, "med", s), v, fmsU(v)) if v is not None else '<span class=ns>\u2013</span>'
 
+    def ms95(self, b, q, s):
+        """D-444: a query's P95 on one system, n=N under 20 timed executions, its median below."""
+        x = b["queries"][q]
+        v = x["p95"][s]
+        if v is None:
+            return '<span class=ns>\u2013</span>'
+        n = x["n"][s]
+        return "%s%s<br><span class=iv>median %s</span>" % (
+            self.N(self.k(b, q, "p95", s), v, fmsU(v)), (" " + self.N(self.k(b, q, "nx", s), n, "n=%d" % n))
+            if n < 20 else "", self.ms(b, q, s))
+
     def sysname(self, s):
         return '<span class="sys-%s">%s</span>' % (s if s != "ch2" else "ch", NAME[s])
 
@@ -60,14 +73,18 @@ def answer_wl(R, wl):
     N, k = R.N, R.k
     rows = ""
     for b in bs:
-        cells = "".join("<td class=num>%s</td>" % (N(k(b, "gm", s), b["gm"][s], fmsU(b["gm"][s]))
-                                                    if b["gm"][s] is not None else "\u2013") for s in SYSTEMS)
+        cells = "".join("<td class=num>%s</td>" % (N(k(b, "gm95", s), b["gm95"][s], fmsU(b["gm95"][s]))
+                                                    if b["gm95"][s] is not None else "\u2013") for s in SYSTEMS)
         pc = ""
         for p in PAIRS:
             P = b["pairs"][pkey(p)]
-            pc += "<td class=num>%s<br><span class=iv>%s queries</span></td>" % (
-                N(k(b, "pair", pkey(p), "geo"), P["geo"], fpct(P["geo"])) if P["geo"] is not None else "\u2013",
-                N(k(b, "pair", pkey(p), "n"), P["n"], str(P["n"])))
+            P9 = P["p95"]
+            pc += "<td class=num>%s<br><span class=iv>%s to %s</span><br><span class=iv>%s queries; median %s</span></td>" % (
+                N(k(b, "pair", pkey(p), "p95", "geo"), P9["geo"], fpct(P9["geo"])) if P9["geo"] is not None else "\u2013",
+                N(k(b, "pair", pkey(p), "p95", "lo"), P9["lo"], fpct(P9["lo"])) if P9["lo"] is not None else "\u2013",
+                N(k(b, "pair", pkey(p), "p95", "hi"), P9["hi"], fpct(P9["hi"])) if P9["hi"] is not None else "\u2013",
+                N(k(b, "pair", pkey(p), "n"), P["n"], str(P["n"])),
+                N(k(b, "pair", pkey(p), "geo"), P["geo"], fpct(P["geo"])) if P["geo"] is not None else "\u2013")
         rows += "<tr><th scope=row class=nw>%s</th><td class=nw>%s</td><td class=num>%s</td>%s%s</tr>" % (
             e(b["label"]), frows_short(b["rows"]), N(k(b, "n3"), len(b["three"]), str(len(b["three"]))), cells, pc)
     head = ("<tr><th scope=col>Stack</th><th scope=col>Rows</th><th scope=col class=num>Queries on all three</th>%s%s"
@@ -91,11 +108,12 @@ def answer_wl(R, wl):
           '<th scope=col class=num>First system faster</th><th scope=col class=num>No measurable difference</th>'
           '<th scope=col class=num>Second system faster</th><th scope=col class=num>Noise limit</th></tr></thead>'
           '<tbody>%s</tbody></table></div>') % vr
-    return ('<article class=wl id="ans-%s"><h3>%s: %s</h3>%s<p class=cap>Typical query: the geometric mean of the '
-            'medians of the queries scored on all three systems. A pair\'s figure: the geometric mean of the per-query '
-            'ratios of the medians over the queries scored on both of its systems (count below it); +100%% means the '
-            'first system takes twice as long.</p>%s<p class=cap>Scored queries of each pair by verdict.</p></article>'
-            ) % (e(wl), e(wl), e(WL_DESC.get(wl, wl)), t1, t2)
+    return ('<article class=wl id="ans-%s"><h3>%s: %s</h3><p class=cap>%s</p>%s<p class=cap>Typical '
+            'query: the geometric mean of the P95s of the queries scored on all three systems. A pair\'s figure: the '
+            'geometric mean of the per-query P95 ratios over the queries scored on both of its systems, its 95%% '
+            'interval, the query count and the geometric mean of the ratios of the medians (the score); +100%% means '
+            'the first system takes twice as long.</p>%s<p class=cap>Scored queries of each pair by verdict (decided on '
+            'the medians).</p></article>') % (e(wl), e(wl), e(WL_DESC.get(wl, wl)), e(P95_NOTE), t1, t2)
 
 
 def queries_block(R, b):
@@ -103,7 +121,7 @@ def queries_block(R, b):
     rows = ""
     for q in sorted(b["queries"], key=qkey):
         x = b["queries"][q]
-        cells = "".join("<td class=num>%s</td>" % R.ms(b, q, s) for s in SYSTEMS)
+        cells = "".join("<td class=num>%s</td>" % R.ms95(b, q, s) for s in SYSTEMS)
         pc = ""
         for p in PAIRS:
             kk = pkey(p)
@@ -113,18 +131,22 @@ def queries_block(R, b):
                 pc += "<td class=ns>%s</td>" % ("unscored catalog query" if x["unscored"] else
                                                "not scored on %s" % " and ".join(NAME[s] for s in why))
                 continue
-            pc += ('<td class=num>%s %s<br><span class=iv>%s to %s</span></td>') % (
-                N(k(b, q, "r", kk), c["ratio"], fpct(c["ratio"])),
+            c9 = c["p95"]
+            pc += ('<td class=num>%s %s<br><span class=iv>%s to %s</span><br><span class=iv>median %s</span></td>') % (
+                N(k(b, q, "r95", kk), c9["ratio"], fpct(c9["ratio"])),
                 '<span class="vd vd-%s">%s</span>' % (c["faster"], N(k(b, q, "v", kk), c["faster"],
                                                                      VMARK[c["faster"]])),
-                N(k(b, q, "lo", kk), c["lo"], fpct(c["lo"])), N(k(b, q, "hi", kk), c["hi"], fpct(c["hi"])))
+                N(k(b, q, "lo95", kk), c9["lo"], fpct(c9["lo"])), N(k(b, q, "hi95", kk), c9["hi"], fpct(c9["hi"])),
+                N(k(b, q, "r", kk), c["ratio"], fpct(c["ratio"])))
         rows += "<tr><th scope=row class=nw>%s <span class=qt>%s</span></th>%s%s</tr>" % (
             e(q), e(x.get("title") or ""), cells, pc)
     head = "<tr><th scope=col>Query</th>%s%s</tr>" % (
         "".join("<th scope=col class=num>%s</th>" % R.sysname(s) for s in SYSTEMS),
         "".join("<th scope=col class=num>%s / %s</th>" % (R.sysname(a), R.sysname(c)) for a, c in PAIRS))
-    return ('<h3>%s %s (%s)</h3><div class=tw><table class="t small"><thead>%s</thead><tbody>%s</tbody></table>'
-            '</div>') % (e(b["wl"]), e(b["label"]), frows_short(b["rows"]) + " rows", head, rows)
+    return ('<h3>%s %s (%s)</h3><p class=cap>Per query: each system\'s P95 of its timed executions (n=N when fewer '
+            'than 20) with its median below; per pair the P95 ratio with its 95%% interval, the verdict (decided on the '
+            'medians) and the ratio of the medians.</p><div class=tw><table class="t small"><thead>%s</thead><tbody>%s'
+            '</tbody></table></div>') % (e(b["wl"]), e(b["label"]), frows_short(b["rows"]) + " rows", head, rows)
 
 
 def leftout_block(R, b):
@@ -327,6 +349,13 @@ def render3(M, runs_uri="", built="", title=None):
                     "excludes 1 and the gap is larger than the pair's noise limit: the larger of 5% and the TC-AA-01 "
                     "drift (90th percentile, two passes back to back) of each of its two systems. Otherwise it is "
                     "\"no measurable difference\"."),
+        ("P95 (D-441)", "Every latency the page shows for one query or one pair is the P95 of the timed executions "
+                        "(linear interpolation between order statistics, k = (n - 1) &times; 0.95), with its median "
+                        "beside it; a pair's figure is the geometric mean of the per-query P95 ratios. Their 95% "
+                        "intervals: 10,000 bootstrap replicates of each side's P95 (the replicates of the medians' "
+                        "draws), the OS-OPT/ClickHouse ones seeded as the two-system report's, the OS-GEN ones as the "
+                        "three-system report's. Which system is faster, the counts, the noise limits and ClickHouse's "
+                        "run-to-run spread are decided on the medians."),
         ("Intervals", "Percentile intervals of the ratio of medians, 10,000 bootstrap replicates of each median. "
                       "OS-OPT / ClickHouse is job 1's own scoring with its own seeds, so its ratios, intervals and "
                       "verdicts equal the two-system page's and job 1's merged report. The OS-GEN pairs draw the "
