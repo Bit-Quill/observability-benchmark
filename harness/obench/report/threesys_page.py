@@ -227,6 +227,13 @@ class Page:
                         self.N(kk + "|side50", c if g >= 1 else r, SHORT[c if g >= 1 else r]),
                         self.N(kk + "|side95", r if g >= 1 else c, SHORT[r if g >= 1 else c]),
                         self.N(kk + "|x", 1 / x5, fx2(1 / x5))))
+                elif not called and (lo5 > 1 or hi5 < 1):
+                    # D-460: no side on medians, but the whole P95 interval is on one side of 1: said plainly, with
+                    # the P95 ratio of the system lower at P95 (>= 1)
+                    s95 = c if lo5 > 1 else r
+                    y5 = g5 if lo5 > 1 else 1 / g5
+                    big = ('<span class="small">no measurable difference on medians, which decide; at P95 lower on '
+                           '%s:</span> %s' % (self.N(kk + "|side95", s95, SHORT[s95]), self.N(kk + "|x", y5, fx2(y5))))
                 else:
                     big = ('%s <span class="small">%s</span>' % (self.N(kk + "|x", x5, fx2(x5)), "lower on " + sysname(
                         c if g >= 1 else r)) if called else '<span class="small">no measurable difference</span>')
@@ -473,6 +480,9 @@ class Page:
             # D-459: the side the median rule finds lower, and the P95 side when it is the other one
             s50 = bb if P["n"] and P["geo"] >= 1 else a
             s95 = (a if P5["geo"] < 1 else bb) if P["n"] and P5.get("geo") and P5["geo"] != 1 else s50
+            # D-460: no side on medians while the whole P95 interval is on one side of 1
+            nd95 = (bb if P5["lo"] > 1 else a) if P["n"] and not med_called and P5.get("lo") and (
+                P5["lo"] > 1 or P5["hi"] < 1) else None
             ov = ("Overall: P95 ratio %s / %s = %s (geometric mean, 95%% interval %s&ndash;%s) over %s queries; by "
                   "the median rule %s%s." % (
                       e(SHORT[a]), e(SHORT[bb]), self.x("%s|po|%s|geo" % (pfx, v), P5["geo"]),
@@ -482,7 +492,9 @@ class Page:
                       ("lower on " + self.N("%s|po|%s|side50" % (pfx, v), s50, SHORT[s50])) if med_called else
                       "no measurable difference",
                       ("; at P95 lower on %s" % self.N("%s|po|%s|side95" % (pfx, v), s95, SHORT[s95]))
-                      if med_called and s95 != s50 else "")) if P["n"] else "No query is paired."
+                      if med_called and s95 != s50 else
+                      ("; at P95 lower on %s" % self.N("%s|po|%s|side95" % (pfx, v), nd95, SHORT[nd95]))
+                      if nd95 else "")) if P["n"] else "No query is paired."
             return ('<p>%s</p><p class="small">%s. Bars: the P95 ratio %s / %s on a log axis centred on 1 (%s %s), '
                     'clipped at %s&times;; the thin line is its 95%% interval; the bar takes the colour of the system '
                     'the median rule finds faster, grey when there is no measurable difference.</p><table><tr>'
