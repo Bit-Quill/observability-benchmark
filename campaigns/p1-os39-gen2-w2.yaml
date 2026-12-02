@@ -5,6 +5,8 @@
 # other test on OS-GEN and on ClickHouse again) and job 3 the same on its r8g.4xlarge OS-GEN domain (`params.os_domain:
 # gen8`). W2 S and M start their first job after W2 XS has passed and the operator signal gen2-w2-go is given, as in
 # the published run.
+# Loads (D-455): every OpenSearch load of every job sends 16 MB bulks and creates its indices with the three
+# index settings of campaigns/p1-os39-gen2.yaml (`params.loader_override`); ClickHouse loads as frozen.
 schema: obench-campaign/1
 name: p1-os39-gen2-w2
 topology: headline-v2-euw1
@@ -55,40 +57,49 @@ frozen:
 jobs:
   # ---------------- XS: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-w2-xs, kind: round, stack: WX, plan: plans/w2-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.5, teardown: false,
-      params: {os_system: OS-OPT, tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
+      params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0},
         os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9 Optimized engine}}
   - {id: p1-gen2-w2-xs-gen, kind: round, stack: WX, plan: plans/w2-gen-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.8,
       teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: XS-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-xs]}
+          general engine, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen, report_group: XS-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-xs]}
   - {id: p1-gen2-w2-xs-gen8, kind: round, stack: WX, plan: plans/w2-gen-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 0.8,
       teardown: false, params: {tiers: [XS], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: XS-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-xs-gen]}
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8, report_group: XS-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-xs-gen]}
   # ---------------- S: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-w2-s, kind: round, stack: WS, plan: plans/w2-S.yaml, round: 1, loader_from: [sweep], run_needs: [p1-gen2-w2-xs],
-      estimate_h: 1.5, teardown: false, params: {os_system: OS-OPT, tiers: [S], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
+      estimate_h: 1.5, teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [S], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
           use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU},
         os_label: OS 3.9 Optimized engine}}
   - {id: p1-gen2-w2-s-gen, kind: round, stack: WS, plan: plans/w2-gen-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
       teardown: false, params: {tiers: [S], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: S-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-s]}
+          general engine, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen, report_group: S-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-s]}
   - {id: p1-gen2-w2-s-gen8, kind: round, stack: WS, plan: plans/w2-gen-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
       teardown: false, params: {tiers: [S], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: S-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-s-gen]}
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8, report_group: S-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-s-gen]}
   # ---------------- M: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-w2-m, kind: round, stack: WM, plan: plans/w2-M.yaml, round: 1, loader_from: [sweep], run_needs: [p1-gen2-w2-xs],
-      estimate_h: 6.5, teardown: false, params: {os_system: OS-OPT, tiers: [M], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
+      estimate_h: 6.5, teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [M], workload: w2, os_index_caches: 'off', run_signal: gen2-w2-go, ch_query_settings: {
           use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU},
         os_label: OS 3.9 Optimized engine}}
   - {id: p1-gen2-w2-m-gen, kind: round, stack: WM, plan: plans/w2-gen-M.yaml, round: 1, loader_from: [sweep], estimate_h: 10.4,
       teardown: false, params: {tiers: [M], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine, os_system: OS-GEN (or2.4xlarge), os_domain: gen, report_group: M-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-m]}
+          general engine, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen, report_group: M-GEN, os_w2_layout: gen}, needs: [p1-gen2-w2-m]}
 
   - {id: p1-gen2-w2-m-gen8, kind: round, stack: WM, plan: plans/w2-gen-M.yaml, round: 1, loader_from: [sweep], estimate_h: 10.4,
       teardown: false, params: {tiers: [M], workload: w2, os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0,
           enable_filesystem_cache: 0}, os_expect_cluster_settings: {search.concurrent.max_slice_count: CPU}, os_label: OS 3.9
-          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8, report_group: M-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-m-gen]}
+          general engine r8g.4xlarge, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8, report_group: M-GEN8, os_w2_layout: gen}, needs: [p1-gen2-w2-m-gen]}

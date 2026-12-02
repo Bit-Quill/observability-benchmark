@@ -16,6 +16,11 @@
 # One OpenSearch system runs at a time on a stack, so the three share its two clients without a measurement of one
 # overlapping another's; ClickHouse is measured in all three jobs on the same data. `params.os_system` names each
 # job's OpenSearch system in the reports.
+# Loads (D-455): every OpenSearch load of every job sends 16 MB bulks (`params.loader_override.os_bulk_mb`, on the
+# Parquet and the pre-built path; the frozen connection counts stay) and creates its indices with
+# index.translog.batch_append.max_size 16mb, index.translog.batch_append.max_operations 50000 and
+# index.append_only.enabled true on top of the layout's settings (read back after create, D-390). ClickHouse loads
+# as frozen.
 # Caches: both OpenSearch index caches off on every index; ClickHouse runs every query of the timed units with
 # use_query_condition_cache = 0 and enable_filesystem_cache = 0 (D-321). Cluster settings: each domain holds
 # search.concurrent.max_slice_count equal to its data nodes' processor count (16), set by the operator; the run halts
@@ -75,7 +80,8 @@ frozen:
 jobs:
   # ---------------- XS: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-xs, kind: round, stack: XA, plan: plans/p1-np2-full-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 1.5,
-      teardown: false, params: {os_system: OS-OPT, tiers: [XS], report_group: XS, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+      teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [XS], report_group: XS, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
         os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
           search.concurrent.max_slice_count: CPU}}}
@@ -83,15 +89,18 @@ jobs:
       teardown: false, params: {tiers: [XS], report_group: XS-GEN, os_label: OS 3.9 general engine ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), os_domain: gen}, needs: [p1-gen2-xs]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen}, needs: [p1-gen2-xs]}
   - {id: p1-gen2-xs-gen8, kind: round, stack: XA, plan: plans/p1-gen1-os-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
       teardown: false, params: {tiers: [XS], report_group: XS-GEN8, os_label: OS 3.9 general engine r8g.4xlarge ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8}, needs: [p1-gen2-xs-gen]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8}, needs: [p1-gen2-xs-gen]}
   # ---------------- S-A: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-s-a, kind: round, stack: SA, plan: plans/p1-np2-full-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
-      teardown: false, params: {os_system: OS-OPT, tiers: [S], report_group: S-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+      teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [S], report_group: S-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
         os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
           search.concurrent.max_slice_count: CPU}}}
@@ -99,15 +108,18 @@ jobs:
       teardown: false, params: {tiers: [S], report_group: S-A-GEN, os_label: OS 3.9 general engine ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), os_domain: gen}, needs: [p1-gen2-s-a]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen}, needs: [p1-gen2-s-a]}
   - {id: p1-gen2-s-a-gen8, kind: round, stack: SA, plan: plans/p1-gen1-os-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4.0,
       teardown: false, params: {tiers: [S], report_group: S-A-GEN8, os_label: OS 3.9 general engine r8g.4xlarge ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8}, needs: [p1-gen2-s-a-gen]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8}, needs: [p1-gen2-s-a-gen]}
   # ---------------- S-B: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-s-b, kind: round, stack: SB, plan: plans/p1-np2-full-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
-      teardown: false, params: {os_system: OS-OPT, tiers: [S], report_group: S-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+      teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [S], report_group: S-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
         os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
           search.concurrent.max_slice_count: CPU}}}
@@ -115,15 +127,18 @@ jobs:
       teardown: false, params: {tiers: [S], report_group: S-B-GEN, os_label: OS 3.9 general engine ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), os_domain: gen}, needs: [p1-gen2-s-b]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen}, needs: [p1-gen2-s-b]}
   - {id: p1-gen2-s-b-gen8, kind: round, stack: SB, plan: plans/p1-gen1-os-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4.0,
       teardown: false, params: {tiers: [S], report_group: S-B-GEN8, os_label: OS 3.9 general engine r8g.4xlarge ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8}, needs: [p1-gen2-s-b-gen]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8}, needs: [p1-gen2-s-b-gen]}
   # ---------------- M-A: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-m-a, kind: round, stack: MA, plan: plans/p1-np2-full-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 9.0,
-      teardown: false, params: {os_system: OS-OPT, tiers: [M], report_group: M-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+      teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [M], report_group: M-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
         os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
           search.concurrent.max_slice_count: CPU}}}
@@ -131,15 +146,18 @@ jobs:
       teardown: false, params: {tiers: [M], report_group: M-A-GEN, os_label: OS 3.9 general engine ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), os_domain: gen}, needs: [p1-gen2-m-a]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen}, needs: [p1-gen2-m-a]}
   - {id: p1-gen2-m-a-gen8, kind: round, stack: MA, plan: plans/p1-gen1-os-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 14.4,
       teardown: false, params: {tiers: [M], report_group: M-A-GEN8, os_label: OS 3.9 general engine r8g.4xlarge ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8}, needs: [p1-gen2-m-a-gen]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8}, needs: [p1-gen2-m-a-gen]}
   # ---------------- M-B: job 1 (OS-OPT + ClickHouse), job 2 (OS-GEN or2.4xlarge) and job 3 (OS-GEN r8g.4xlarge) ----------------
   - {id: p1-gen2-m-b, kind: round, stack: MB, plan: plans/p1-np2-full-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 9.0,
-      teardown: false, params: {os_system: OS-OPT, tiers: [M], report_group: M-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+      teardown: false, params: {os_system: OS-OPT, loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, tiers: [M], report_group: M-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
         os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
           search.concurrent.max_slice_count: CPU}}}
@@ -147,10 +165,12 @@ jobs:
       teardown: false, params: {tiers: [M], report_group: M-B-GEN, os_label: OS 3.9 general engine ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), os_domain: gen}, needs: [p1-gen2-m-b]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (or2.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen}, needs: [p1-gen2-m-b]}
 
   - {id: p1-gen2-m-b-gen8, kind: round, stack: MB, plan: plans/p1-gen1-os-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 14.4,
       teardown: false, params: {tiers: [M], report_group: M-B-GEN8, os_label: OS 3.9 general engine r8g.4xlarge ch-exact single every field
           indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
         os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
-          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), os_domain: gen8}, needs: [p1-gen2-m-b-gen]}
+          search.concurrent.max_slice_count: CPU}, os_system: OS-GEN (r8g.4xlarge), loader_override: {os_bulk_mb: 16, os_index_settings: {index.translog.batch_append.max_size: 16mb,
+          index.translog.batch_append.max_operations: 50000, index.append_only.enabled: true}}, os_domain: gen8}, needs: [p1-gen2-m-b-gen]}

@@ -541,6 +541,10 @@ def test_d452_each_stack_runs_the_three_system_jobs_then_its_r8g_job(new, old):
         assert j.run_needs == [x.replace("p1-gen1", "p1-gen2") for x in pj.run_needs]
         want = {k: sig(v) for k, v in pj.params.items()}
         want["os_system"] = "OS-GEN (or2.4xlarge)" if pj.params.get("os_domain") == "gen" else "OS-OPT"
+        # D-455: every job loads OpenSearch with 16 MB bulks and the three index settings
+        want["loader_override"] = {"os_bulk_mb": 16, "os_index_settings": {
+            "index.translog.batch_append.max_size": "16mb", "index.translog.batch_append.max_operations": "50000",
+            "index.append_only.enabled": "true"}}
         assert j.params == want
         if pj.params.get("os_domain") != "gen":
             continue
