@@ -625,8 +625,12 @@ def totals_gen(run, index: str, signal: str, text: str) -> tuple:
 
 
 def retryable(r) -> bool:
-    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`)."""
+    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`), or (D-461) one that
+    got no HTTP answer because the connection failed (the backend's error starts with `connection:`, e.g. the domain
+    closed it without a response). A timeout is not retried."""
     e = str(getattr(r, "error", "") or "")
+    if getattr(r, "http_status", None) is None and e.startswith("connection:"):
+        return True
     return getattr(r, "http_status", None) == 503 and re.search(r'"retryable"\s*:\s*true', e) is not None
 
 
@@ -638,8 +642,9 @@ def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) 
 
     def query(text, tag):
         # D-304: a reading the engine answers 503 with `"retryable": true` (a node dropped the query stream under
-        # memory pressure; nothing restarted) is read again after RETRY_WAIT_S, at most RETRY_TRIES times; the
-        # attempts are recorded. Every other failure is final at once.
+        # memory pressure; nothing restarted) is read again after RETRY_WAIT_S, at most RETRY_TRIES times; D-461: so
+        # is a reading whose connection closed with no HTTP answer. The attempts are recorded. Every other failure
+        # is final at once.
         for k in range(RETRY_TRIES + 1):
             r = be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
             if r.ok or not retryable(r) or k == RETRY_TRIES:
