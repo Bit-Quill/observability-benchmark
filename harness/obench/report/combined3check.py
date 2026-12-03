@@ -23,6 +23,7 @@ import io
 import json
 import math
 import os
+import re
 import zlib
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -403,9 +404,38 @@ def value(p, X):
     raise KeyError("|".join(p))
 
 
+def marks(X, multi):
+    """D-466, recomputed: the verdict mark each system's cells show. A page of two jobs: CH, OPT, GEN. A page of more:
+    from each OpenSearch system's name as its job's merged report records it (systems.os_system, the first stack's
+    that has one): "OS-GEN (r8g.4xlarge)" is GEN.r8g; without such a name the two-job mark or the key in capitals; a
+    mark two systems would share is replaced by each one's key in capitals."""
+    if not multi:
+        return dict(VMARK)
+    names, keys = {}, []
+    for st in X.values():
+        for j in sorted(st.R):
+            s = _osk(j)
+            if s not in keys:
+                keys.append(s)
+            nm = ((st.R[j].get("systems") or {}).get("os_system") or {}).get(st.runs[j])
+            if nm and s not in names:
+                names[s] = nm
+    out = {"nd": "=", "ch": "CH"}
+    for s in keys:
+        m = re.match(r"OS-(GEN|OPT) ?\(([a-z0-9]+)\.", names.get(s) or "")
+        out[s] = (m.group(1) + "." + m.group(2)) if m else VMARK.get(s, s.upper())
+    cnt = {}
+    for s in keys:
+        cnt[out[s]] = cnt.get(out[s], 0) + 1
+    for s in [s for s in keys if cnt[out[s]] > 1]:
+        out[s] = s.upper()
+    return out
+
+
 def check(numbers, raw_root, blocks, files=None):
     from .combinedcheck import _files
     X = {(b["wl"], b["label"]): Stack(raw_root, b) for b in blocks}
+    MK = marks(X, any(st.n > 2 for st in X.values()))
     diffs, n = [], 0
     F = None
     if files is not None:
@@ -432,7 +462,7 @@ def check(numbers, raw_root, blocks, files=None):
             continue
         n += 1
         if kind in ("str", "verdict", "out"):
-            want = {"verdict": VMARK, "out": OUT}.get(kind, {}).get(w, w.upper() if kind == "verdict" else w)
+            want = {"verdict": MK, "out": OUT}.get(kind, {}).get(w, w.upper() if kind == "verdict" else w)
             if v != w or t != want:
                 diffs.append({"key": k, "page": v, "text": t, "recomputed": w, "expected": want})
             else:

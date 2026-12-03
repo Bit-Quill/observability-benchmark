@@ -379,6 +379,42 @@ def test_a_two_job_combined_page_keeps_its_texts(built):  # noqa: F811
                 "Each OpenSearch domain:", "job 2 ran on its own domain", "the OS-GEN ones as the three-system report's"):
         assert old in page, old
     assert "Nodes</th>" not in page and "every job ran on its own domain" not in page
+    # D-466: the verdict marks, the legend and the colours of a page of two jobs are unchanged
+    assert ('<span class="vd vd-ch">CH</span> ClickHouse faster, <span class="vd vd-opt">OPT</span> OS-OPT faster, '
+            '<span class="vd vd-gen">GEN</span> OS-GEN faster, <span class="vd vd-nd">=</span>') in page
+    assert "--os3" not in page and ">GEN.or2<" not in page
+
+
+def test_each_system_of_a_multi_system_page_has_its_own_mark_and_colour(multi_page):
+    """D-466: two general-engine systems get two marks (GEN.or2, GEN.r8g) and two colours; the legend names each."""
+    page = (multi_page["out"] / "summary.html").read_text()
+    shown = {}
+    for s, mk in re.findall(r'<span class="vd vd-([a-z0-9]+)"><span class="n" data-k="[^"]*" data-v="[a-z0-9]+">([^<]*)'
+                            r'</span>', page):
+        shown.setdefault(s, set()).add(mk)
+    assert shown.get("os3") == {"GEN.r8g"} and shown.get("gen", {"GEN.or2"}) == {"GEN.or2"}, shown
+    assert ('<span class="vd vd-ch">CH</span> ClickHouse faster, <span class="vd vd-opt">OPT</span> OS-OPT faster, '
+            '<span class="vd vd-gen">GEN.or2</span> OS-GEN (or2.4xlarge) faster, <span class="vd vd-os3">GEN.r8g</span> '
+            'OS-GEN (r8g.4xlarge) faster, <span class="vd vd-nd">=</span>') in page
+    assert ".vd-os3 { background: var(--os3); }" in page and ".sys-os3 { color: var(--os3); }" in page
+    assert '<span class="vd vd-gen">GEN</span>' not in page and ">OS3<" not in page
+
+
+def test_the_general_engine_marker_is_named_as_its_system(four_sys):
+    """D-466: the triangle marker's name on an N-system page is its system's (OS-GEN (or2.4xlarge)), not OS-GEN."""
+    from obench.report import threesys_page as TP
+    TP.configure(_M(four_sys))               # every page build configures the tables again (render)
+    mk = TP.Page._marker(None, "gen", 10.0)
+    assert "<title>%s</title>" % NAMES[2] in mk and "<title>OS-GEN</title>" not in mk
+
+
+def test_marks_that_two_systems_would_share_fall_back_to_their_keys():
+    from obench.report.combined import three_page as T
+    assert T.marks_of({"ch": "ClickHouse", "opt": "OS-OPT", "gen": "OS-GEN (or2.4xlarge)",
+                       "os3": "OS-GEN (r8g.4xlarge)", "ch2": "ClickHouse (job 2)"}) == {
+        "nd": "=", "ch": "CH", "opt": "OPT", "gen": "GEN.or2", "os3": "GEN.r8g", "ch2": "CH"}
+    m = T.marks_of({"opt": "OS-OPT", "gen": "OS-GEN (r8g.4xlarge)", "os3": "OS-GEN (r8g.4xlarge)"})
+    assert (m["gen"], m["os3"]) == ("GEN", "OS3")
 
 
 def test_multi_is_the_three_way_option(tmp_path):

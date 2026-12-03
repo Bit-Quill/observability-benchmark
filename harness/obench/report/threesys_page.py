@@ -319,8 +319,9 @@ class Page:
                 xx - 4, y - 4)
         if s == "opt":
             return '<circle class="m-opt" cx="%.1f" cy="%.1f" r="4.6"><title>OS-OPT</title></circle>' % (xx, y)
-        return '<path class="m-gen" d="M%.1f %.1f L%.1f %.1f L%.1f %.1f Z"><title>OS-GEN</title></path>' % (
-            xx, y - 5.2, xx + 5, y + 4, xx - 5, y + 4)
+        # D-466: the general-engine marker is named as its system (OS-GEN on a page of two jobs)
+        return '<path class="m-gen" d="M%.1f %.1f L%.1f %.1f L%.1f %.1f Z"><title>%s</title></path>' % (
+            xx, y - 5.2, xx + 5, y + 4, xx - 5, y + 4, e(NAME.get("gen", "OS-GEN")))
 
     def _dots(self, meds, lo, hi):
         xs = {s: self._xp(v, lo, hi) for s, v in meds.items() if v}

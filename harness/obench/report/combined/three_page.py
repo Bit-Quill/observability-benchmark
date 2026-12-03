@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 
 from .build import CHECK_MARK, INLINED, asset, files_text
 from .fmt import Numbers, e, fgb, fmsU, fpct, frate, frows, frows_short, fx2, lim, words_list
@@ -64,6 +65,42 @@ def vmark(v):
     return VMARK.get(v) or v.upper()
 
 
+def marks_of(names: dict) -> dict:
+    """D-466: one short verdict mark per system of a page of more than two jobs, from the system's name: "OS-GEN
+    (r8g.4xlarge)" is GEN.r8g, "OS-OPT" OPT, ClickHouse CH; a mark two systems would share falls back to the key."""
+    out = {"nd": "="}
+    for s, nm in names.items():
+        if s.startswith("ch"):
+            out[s] = "CH"
+            continue
+        m = re.match(r"OS-(GEN|OPT)\s*\(([a-z0-9]+)\.", nm or "")
+        out[s] = "%s.%s" % m.groups() if m else VMARK.get(s) or s.upper()
+    seen = {}
+    for s, mk in out.items():
+        if not s.startswith("ch") and s != "nd":
+            seen.setdefault(mk, []).append(s)
+    for mk, ss in seen.items():
+        if len(ss) > 1:
+            for s in ss:
+                out[s] = s.upper()
+    return out
+
+
+# D-466: the colour of each OpenSearch system after OS-GEN (job 2) on a page of more than two jobs, light and dark,
+# from the Okabe-Ito colour-blind-safe set (reddish purple, then orange), dark enough for white badge text
+LATER_COLOURS = [("#a1467c", "#cc79a7"), ("#a86f00", "#e69f00")]
+
+
+def multi_css(systems) -> str:
+    """The badge and name colours of the systems os3, os4, ... that the shared CSS has none for."""
+    out = []
+    for i, s in enumerate([s for s in systems if s.startswith("os")]):
+        lt, dk = LATER_COLOURS[i % len(LATER_COLOURS)]
+        out.append(":root { --%s: %s; } @media (prefers-color-scheme: dark) { :root { --%s: %s; } } "
+                   ".vd-%s { background: var(--%s); } .sys-%s { color: var(--%s); }" % (s, lt, s, dk, s, s, s, s))
+    return "\n".join(out) + ("\n" if out else "")
+
+
 def chgp(x):
     """An unsigned change, exp-free: x as a percent by the page's rounding rule."""
     return fpct(1 + x).lstrip("+")
@@ -97,6 +134,12 @@ class R3:
                 if s not in named:
                     self.name[s] = nm
                     named.add(s)
+        self.marks = marks_of(self.name) if self.multi else dict(VMARK)
+
+    def vmark(self, v):
+        """The verdict mark of a system key: CH, OPT, GEN on a page of two jobs; on a page of more, one mark per
+        system from its name (D-466: GEN.or2 and GEN.r8g for two general-engine domains)."""
+        return self.marks.get(v) or v.upper()
 
     def k(self, b, *p):
         return "|".join([b["wl"], b["label"]] + [str(x) for x in p])
@@ -195,7 +238,7 @@ def queries_block(R, b):
             pc += ('<td class=num>%s %s<br><span class=iv>%s to %s</span><br><span class=iv>median %s</span></td>') % (
                 N(k(b, q, "r95", kk), c9["ratio"], fpct(c9["ratio"])),
                 '<span class="vd vd-%s">%s</span>' % (c["faster"], N(k(b, q, "v", kk), c["faster"],
-                                                                     vmark(c["faster"]))),
+                                                                     R.vmark(c["faster"]))),
                 N(k(b, q, "lo95", kk), c9["lo"], fpct(c9["lo"])), N(k(b, q, "hi95", kk), c9["hi"], fpct(c9["hi"])),
                 N(k(b, q, "r", kk), c["ratio"], fpct(c["ratio"])))
         rows += "<tr><th scope=row class=nw>%s <span class=qt>%s</span></th>%s%s</tr>" % (
@@ -548,6 +591,12 @@ def render3(M, runs_uri="", built="", title=None):
                       "it.") if R.multi else
         ("Each stack has two OpenSearch domains of the same hardware: the stack's own (job 1) and a second one on the "
          "general engine (job 2)."),
+        # D-466: one verdict mark and one colour per system
+        verdict_legend=", ".join('<span class="vd vd-%s">%s</span> %s faster' % (
+            s, e(R.vmark(s)), e(R.name[s])) for s in WS) if R.multi else (
+            '<span class="vd vd-ch">CH</span> ClickHouse faster, <span class="vd vd-opt">OPT</span> OS-OPT faster, '
+            '<span class="vd vd-gen">GEN</span> OS-GEN faster'),
+        multi_css=multi_css(WS) if R.multi else "",
         files_text=ftxt, crosscheck="No difference was found.", verify=CHECK_MARK, srcs=srcs, rawlist=rawlist,
         licences=licences3(), built=e(built), model=model, sets=sets)
     return page, R.nb.kv, {"title": t}
