@@ -628,6 +628,9 @@ class Report:
                 if res.get("checks") is not None:      # the TC-STO-01 record of obench.loaders.sizes
                     st_units.append({"system": s, "round": r, "result": res, "status": res.get("status")})
                 for t, v in (res.get("targets") or {}).items():
+                    if s == "os":           # D-467: an OS-OPT size is its live segments, not the record's store
+                        from ..loaders.sizes import os_counted
+                        v = os_counted(v)
                     st_rows.append([NAME[s], r, t, v.get("bytes"), fmt(v.get("bytes_per_row")),
                                     fmt(v.get("ratio_vs_parquet"), 2), fmt(v.get("ratio_vs_raw_json"), 2)])
         if rows or st_rows:

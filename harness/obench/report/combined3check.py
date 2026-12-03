@@ -147,7 +147,11 @@ class Side:
 
     def disk(self, t=None):
         tg = (self.sto or {}).get("targets") or {}
-        v = lambda x: x.get("bytes_on_disk") or x.get("bytes") or 0  # noqa: E731
+
+        def v(x):
+            if x.get("segments") and not x.get("bytes_on_disk"):  # D-467: OpenSearch live segments, written again
+                return sum(d["bytes"] for d in x["segments"].values())
+            return x.get("bytes_on_disk") or x.get("bytes") or 0
         return v(tg[t]) if t else sum(v(x) for x in tg.values())
 
 

@@ -633,7 +633,8 @@ class Page:
                     if t in S[s]["targets"] else "&ndash;") for s in ss)) for t in tg)
             head = "<tr><th>target</th>%s</tr>" % "".join(
                 "<th>%s GB</th><th>bytes/row</th><th>vs Parquet</th>" % sysname(s) for s in ss)
-            return ("%s%s<p class='small'>Total on disk (TC-STO-01), lower is smaller. Ratios of the totals:</p>%s"
+            return ("%s%s<p class='small'>Stored data (TC-STO-01: OpenSearch live segments, ClickHouse active "
+                    "parts, D-467), lower is smaller. Ratios of the totals:</p>%s"
                     "<table>%s%s</table>" % (
                         same, self._hbars(pfx, vals, None, lambda b: "%s GB" % rhu(b / 1e9, 2)),
                         self._ratios(pfx, "sto|" + v, vals, "smaller", None), head, rows))

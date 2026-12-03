@@ -163,6 +163,8 @@ def case_storage_reads_the_alias_as_one_target():
     r = sizes.os_alias("obench-logs-d1", mem, cat, stats, segs, 12)
     assert r["store_bytes"] == 3010 and r["stats"]["total_store_bytes"] == 3010 and r["rows"] == 12
     assert r["pri"] == 13 and r["indices_count"] == 3 and r["segments"]["primary"] == {"count": 3, "bytes": 300}
+    # D-467: the record keeps the store; a report counts the alias by its live segments
+    assert r["bytes"] == 3010 and sizes.os_counted_bytes(r) == 300
     assert [m["index"] for m in r["members"]] == mem and "errors" not in r
     assert sizes.os_alias("x", [], [], {}, [], None)["errors"]
 

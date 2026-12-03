@@ -1021,10 +1021,12 @@ def _timing(v: dict, key: str, note_key: str) -> str:
 
 
 def sec_storage(us, rounds, data, mf=None):
+    from ..loaders.sizes import os_counted
     per = {}
     for u in us:
         for t, v in ((u["result"] or {}).get("targets") or {}).items():
-            per.setdefault((u["system"], t), {})[u["round"]] = v or {}
+            # D-467: an OS-OPT size is its live segments (the record's own `bytes` is the store)
+            per.setdefault((u["system"], t), {})[u["round"]] = os_counted(v) if u["system"] == "os" else (v or {})
     rows, js = [], {}
     for (s, t), d in sorted(per.items()):
         ok = _scored_rounds(us, s)

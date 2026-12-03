@@ -187,6 +187,16 @@ STO_IDENT = ("index", "alias", "table", "creation_date", "pri", "rep", "docs_del
              "pri_store_bytes", "store_bytes", "members")
 
 
+def sto_target(side: str, v: dict) -> dict:
+    """The size fields of one stored table; D-467: an OpenSearch table's `bytes` is its live segments (the record's
+    own `bytes` is the store in records before D-467), as ClickHouse's is its active parts."""
+    out = {k: v.get(k) for k in STO_KEYS}
+    if side == "os":
+        from ...loaders.sizes import os_counted_bytes
+        out["bytes"] = os_counted_bytes(v)
+    return out
+
+
 def identity(sto: list) -> dict:
     """The counted storage attempt's identity of each table (index, creation, shards, rows, parts, segments) and
     cluster shape, with the reasons earlier attempts were superseded."""
@@ -324,7 +334,7 @@ def job(raw: Raw, J: dict) -> dict:
         J["sto"][side] = [{"attempt": a["attempt"], "current": a["current"], "status": a["status"],
                            "gates_failed": a["gates_failed"], "started": a["started"], "ended": a["ended"],
                            "read_at": (a["result"] or {}).get("read_at"),
-                           "targets": {t: {k: v.get(k) for k in STO_KEYS}
+                           "targets": {t: sto_target(side, v)
                                        for t, v in ((a["result"] or {}).get("targets") or {}).items()},
                            "dataset": {t: {k: v.get(k) for k in ("manifest_bytes", "manifest_rows")}
                                        for t, v in ((a["result"] or {}).get("dataset") or {}).items()}}

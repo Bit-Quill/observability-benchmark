@@ -645,7 +645,8 @@ class Page:
         pend = (" Storage pending a settled measurement (left out of this range): %s." % "; ".join(
             "%s (%s)" % (e(self.name(a)), e(", ".join(a["sto_pending"]))) for a in pending)) if pending else ""
         if (sto or pending) and ing:
-            disk = ("OpenSearch uses %s to %s the disk space of ClickHouse." % (
+            disk = ("OpenSearch stores %s to %s the bytes of ClickHouse (live segments against active parts, "
+                    "D-467)." % (
                 claim("sto_lo", "%.2f×" % min(sto)), claim("sto_hi", "%.2f×" % max(sto)))) if sto else ""
             w("<li><b>Storage and load:</b> %s ClickHouse loads %s to %s more rows per second.%s%s</li>" % (
                 disk, claim("ing_lo", "%.1f×" % min(ing)), claim("ing_hi", "%.1f×" % max(ing)), pend,
@@ -1048,8 +1049,8 @@ class Page:
         w = self.w
         w('<h2 id="other">Load, storage and answer checks</h2>')
         w('<div class="scroll"><table><thead><tr><th>Run</th><th class="num">Rows</th><th class="num">Load OS rows/s</th>'
-          '<th class="num">Load CH rows/s</th><th class="num">CH/OS</th><th>Load errors</th><th class="num">Disk OS GB</th>'
-          '<th class="num">Disk CH GB</th><th class="num">OS/CH</th><th class="num">Parquet GB</th><th class="num">OS bytes'
+          '<th class="num">Load CH rows/s</th><th class="num">CH/OS</th><th>Load errors</th><th class="num">Stored OS GB</th>'
+          '<th class="num">Stored CH GB</th><th class="num">OS/CH</th><th class="num">Parquet GB</th><th class="num">OS bytes'
           '/row</th><th>Answer check TC-VAL-01 (= same, ≈ within tolerance, ≠ differs)</th><th>Failed executions</th>'
           '<th class="num">Gates</th></tr></thead><tbody>')
 
@@ -1086,7 +1087,8 @@ class Page:
                 ns.append("%s: %s" % (e(self.name(a)), "; ".join("%s (%s)" % (q, e(str(a["reasons"].get(q) or "")[:200]))
                                                                  for q in qs)))
         w('<p class="small">Rows: every row loaded (W1 counts logs plus spans). Load rates are each system\'s mean over the '
-          'whole load. Disk is the stored size %s. Answer checks compare every query\'s answer on '
+          'whole load. Stored is OS-OPT\'s live segments and ClickHouse\'s '
+          'active parts (D-467), %s. Answer checks compare every query\'s answer on '
           'both systems; ≈ is an approximate function inside its tolerance.%s</p>' % (
               settled_text(self.R), (" Not scored because of the answer check: " + "; ".join(ns) + ".") if ns else ""))
 

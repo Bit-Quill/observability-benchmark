@@ -178,7 +178,8 @@ def side(raw, rdir: str, s: str) -> dict:
         out["ing"] = {"rows": cur.get("rows"), "rows_per_s": cur.get("rows_per_s"), "seconds": cur.get("seconds")}
     if _exists(rdir, "r1-TC-STO-01-" + sfx):
         cur = [a for a in collect.attempts(raw, rdir, "r1-TC-STO-01-" + sfx) if a["current"]][0]["result"] or {}
-        tg = {t: (v.get("bytes_on_disk") or v.get("bytes")) for t, v in (cur.get("targets") or {}).items()}
+        tg = {t: (v.get("bytes_on_disk") or collect.sto_target(s, v)["bytes"])
+              for t, v in (cur.get("targets") or {}).items()}
         out["sto"] = {"total": sum(v or 0 for v in tg.values()), "targets": tg}
         out["dataset"] = {t: {"bytes": v.get("manifest_bytes"), "rows": v.get("manifest_rows")}
                           for t, v in (cur.get("dataset") or {}).items()}
