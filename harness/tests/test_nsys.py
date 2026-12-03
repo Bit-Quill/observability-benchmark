@@ -341,6 +341,34 @@ def test_the_combined_page_names_each_domain_and_every_later_job(multi_page):
     assert "Every later job times ClickHouse again" in text and "Every later job timed ClickHouse again" in text
 
 
+def test_the_combined_page_headings_and_captions_fit_more_than_two_jobs(multi_page):
+    """D-464: the headings, captions and method lines that described two jobs read for every job of the stack."""
+    import html as H
+    import re
+    page = (multi_page["out"] / "summary.html").read_text()
+    text = " ".join(H.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>|<script.*?</script>", "", page,
+                                                                 flags=re.S))).split())
+    for old in ("ClickHouse measured twice", "ClickHouse twice", "Job 1 checks OS-OPT, job 2 checks OS-GEN",
+                "Each stack has two OpenSearch domains", "scored on all three systems",
+                "each later job ran on its own domain", "the OS-GEN ones as the three-system report's"):
+        assert old not in text, old
+    jobs = "OS-OPT in job 1, OS-GEN (or2.4xlarge) in job 2 and OS-GEN (r8g.4xlarge) in job 3"
+    for new in ("ClickHouse measured in every job", "Each job checks its own OpenSearch system: " + jobs,
+                "Each stack has one OpenSearch domain per job", "scored on all of the stack's systems",
+                "every job ran on its own domain: " + jobs, "the OS-GEN ones as the per-stack multi-system report's"):
+        assert new in text, new
+
+
+def test_a_two_job_combined_page_keeps_its_texts(built):  # noqa: F811
+    """D-463, D-464: a page of two jobs keeps the texts it had."""
+    page = (built["out"] / "summary.html").read_text()
+    for old in ("ClickHouse measured twice", "Job 1 checks OS-OPT, job 2 checks OS-GEN.",
+                "Each stack has two OpenSearch domains of the same hardware", "scored on all three systems",
+                "Each OpenSearch domain:", "job 2 ran on its own domain", "the OS-GEN ones as the three-system report's"):
+        assert old in page, old
+    assert "Nodes</th>" not in page and "every job ran on its own domain" not in page
+
+
 def test_multi_is_the_three_way_option(tmp_path):
     from obench.report.combined import main
     with pytest.raises(SystemExit):

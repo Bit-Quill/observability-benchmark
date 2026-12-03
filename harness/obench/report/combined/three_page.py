@@ -168,11 +168,12 @@ def answer_wl(R, wl):
           '<th scope=col class=num>Second system faster</th><th scope=col class=num>Noise limit</th></tr></thead>'
           '<tbody>%s</tbody></table></div>') % vr
     return ('<article class=wl id="ans-%s"><h3>%s: %s</h3><p class=cap>%s</p>%s<p class=cap>Typical '
-            'query: the geometric mean of the P95s of the queries scored on all three systems. A pair\'s figure: the '
+            'query: the geometric mean of the P95s of the queries scored on %s. A pair\'s figure: the '
             'geometric mean of the per-query P95 ratios over the queries scored on both of its systems, its 95%% '
             'interval, the query count and the geometric mean of the ratios of the medians (the score); +100%% means '
             'the first system takes twice as long.</p>%s<p class=cap>Scored queries of each pair by verdict (decided on '
-            'the medians).</p></article>') % (e(wl), e(wl), e(WL_DESC.get(wl, wl)), e(P95_NOTE), t1, t2)
+            'the medians).</p></article>') % (e(wl), e(wl), e(WL_DESC.get(wl, wl)), e(P95_NOTE), t1,
+                                              "all of the stack's systems" if R.multi else "all three systems", t2)
 
 
 def queries_block(R, b):
@@ -443,8 +444,8 @@ def render3(M, runs_uri="", built="", title=None):
     method = [
         ("Systems", "The OpenSearch system of a run is named from the engine mode it recorded: GENERAL is OS-GEN, "
                     "OPTIMIZED (or a mode not recorded) is OS-OPT. " + (
-                        "In every job's records the OpenSearch system key is <code>os</code>; each later job ran on "
-                        "its own domain: %s." % e(jobs_os) if R.multi else
+                        "In every job's records the OpenSearch system key is <code>os</code>; every job ran on its "
+                        "own domain: %s." % e(jobs_os) if R.multi else
                         "In both jobs' records the OpenSearch system key is <code>os</code>; job 2 ran on its own "
                         "domain.")),
         ("Hot latency", "TC-SER-01, per system: %s warm-up executions, then timed executions until %s are done or %s s "
@@ -453,7 +454,7 @@ def render3(M, runs_uri="", built="", title=None):
                             "warmup", "max_iter", "max_s", "min_iter", "timeout_s"))),
         ("ClickHouse", "ClickHouse's figures are job 1's, as on the two-system page. " + (
             "Every later job times ClickHouse again on the same data; those executions give the run-to-run spread "
-            "under <a href=\"#spread\">ClickHouse measured twice</a> and are not used in any pair, so an OS-GEN / "
+            "under <a href=\"#spread\">ClickHouse measured in every job</a> and are not used in any pair, so an OS-GEN / "
             "ClickHouse figure here can differ from its job's own report, which compares with that job's "
             "ClickHouse." if R.multi else
             "Job 2 times ClickHouse again on the same data; those executions give the run-to-run spread under "
@@ -467,7 +468,8 @@ def render3(M, runs_uri="", built="", title=None):
                         "beside it; a pair's figure is the geometric mean of the per-query P95 ratios. Their 95% "
                         "intervals: 10,000 bootstrap replicates of each side's P95 (the replicates of the medians' "
                         "draws), the OS-OPT/ClickHouse ones seeded as the two-system report's, the OS-GEN ones as the "
-                        "three-system report's. Which system is faster, the counts, the noise limits and ClickHouse's "
+                        + ("per-stack multi-system report's" if R.multi else "three-system report's") +
+                        ". Which system is faster, the counts, the noise limits and ClickHouse's "
                         "run-to-run spread are decided on the medians."),
         ("Intervals", "Percentile intervals of the ratio of medians, 10,000 bootstrap replicates of each median. "
                       "OS-OPT / ClickHouse is job 1's own scoring with its own seeds, so its ratios, intervals and "
@@ -534,6 +536,16 @@ def render3(M, runs_uri="", built="", title=None):
                       "was loaded beside it. The ratio") + " of the two medians of a query shows how much a second "
                      "measurement of the same system moves, a scale to read the gaps between systems against."),
         spread=spread, load=load, checks=checks, errors=errors, domains=domains, method=mtxt, runs_uri=e(runs_uri),
+        # D-464: the headings and captions of a page of more than two jobs
+        spread_nav="ClickHouse again" if R.multi else "ClickHouse twice",
+        spread_h="ClickHouse measured in every job" if R.multi else "ClickHouse measured twice",
+        checks_who=("Each job checks its own OpenSearch system: %s." % e(jobs_os)) if R.multi else
+        "Job 1 checks OS-OPT, job 2 checks OS-GEN.",
+        domains_lead=("Each stack has one OpenSearch domain per job: the stack's own (job 1) and one on the general "
+                      "engine for each later job; the Nodes column gives each domain's hardware as its job recorded "
+                      "it.") if R.multi else
+        ("Each stack has two OpenSearch domains of the same hardware: the stack's own (job 1) and a second one on the "
+         "general engine (job 2)."),
         files_text=ftxt, crosscheck="No difference was found.", verify=CHECK_MARK, srcs=srcs, rawlist=rawlist,
         licences=licences3(), built=e(built), model=model, sets=sets)
     return page, R.nb.kv, {"title": t}
