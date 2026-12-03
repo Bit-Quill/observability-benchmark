@@ -41,6 +41,12 @@ LE_EARLIER = {"1": [{"targets": {"logs": {
     "started": "2026-12-01T08:00:00Z", "ended": "2026-12-01T08:10:05Z"}]}
 
 
+RERUN = {"round": 1, "unit": "r1-TC-ING-01-os", "test": "TC-ING-01", "system": "os", "run": "run-gen",
+         "attempt": 1, "current": 2, "status": "invalid", "started": "2026-12-01T06:00:00Z",
+         "ended": "2026-12-01T07:00:00Z", "gates_failed": ["G-03"],
+         "why": "G-03 could not be read on logs; reloaded"}
+
+
 def _sha(rel):
     import hashlib
     import os
@@ -114,6 +120,9 @@ def three_sys(built, tmp_path_factory):  # noqa: F811
             (p / "evidence.json").write_text(json.dumps({"files": [{"file": "evidence-r1.json"}]}))
             (p / "evidence-r1.json").write_text(json.dumps({"sets": EVIDENCE_SETS}))
             (p / "raw-Q2.html").write_text("<html><body>raw Q2</body></html>")
+            # D-462: a load unit rerun in place whose first attempt is not scored
+            doc["tests"]["reruns"] = [RERUN]
+            (p / "campaign-report.json").write_text(json.dumps(doc))
         out[g] = p
     logs = []
     rc = threesys.write(str(out["XS"]), str(out["XS-GEN"]), str(tmp / "out"), log=logs.append)
@@ -203,6 +212,17 @@ def test_every_load_error_is_in_both_views(three_sys):
         assert page.index("|le|gen|1|logs|g0|count") < page.index("|lee|gen|1|1|logs|g0|count")
         assert "503 Service Unavailable earlier" in page and "part-000007.parquet" in page
         assert 'data-k="%s|lee|gen|1|1|logs|g0|nst" data-v="4100"' % ("c" if f == "concise.html" else "f") in page
+
+
+def test_every_unit_rerun_is_in_both_views(three_sys):
+    """D-462: an earlier attempt of a unit rerun in place is named in both views with why it is not scored."""
+    M = _M(three_sys)
+    assert M["reruns"] == {"2": [RERUN]}
+    line = ("round 1 TC-ING-01 on OpenSearch, attempt a1 invalid, 2026-12-01T06:00:00Z to 2026-12-01T07:00:00Z, "
+            "gates failed G-03 (G-03 could not be read on logs; reloaded; a2 is scored)")
+    for f in ("concise.html", "index.html"):
+        page = (three_sys["out"] / f).read_text()
+        assert "unit reruns: " + line in page, f
 
 
 def test_the_check_fails_when_a_load_error_is_left_out(three_sys):

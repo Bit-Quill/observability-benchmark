@@ -494,6 +494,30 @@ def failed_html(units: list) -> str:
     return "".join(out) + failed_loads_html(units) + row_checks_html(units)
 
 
+def reruns_html(doc: dict) -> str:
+    """D-462: every unit attempt and run that was rerun and is not scored, with why, as the full report's attempts
+    table lists them; empty when nothing was rerun."""
+    t = doc.get("tests") or {}
+    rr, sup = t.get("reruns") or [], t.get("superseded") or []
+    if not rr and not sup:
+        return ""
+    from .campaign_tests import NAME as TNAME
+    from .html import table
+    rows = [[escape(str(x.get("round"))), escape(str(x.get("test") or x.get("unit"))),
+             escape(str(TNAME.get(x.get("system"), x.get("system") or "-"))), "a%s" % escape(str(x.get("attempt"))),
+             escape(str(x.get("status"))), escape(str(x.get("started") or "-")), escape(str(x.get("ended") or "-")),
+             escape(", ".join(x.get("gates_failed") or [])) or "-",
+             escape("%s; attempt a%s is the one scored" % (x.get("why"), x.get("current")))] for x in rr]
+    rows += [[escape(str(x.get("round"))), escape(str(x.get("unit"))), "-", escape(str(x.get("run"))),
+              escape(str(x.get("status"))), "-", "-", "-",
+              escape("superseded by %s%s" % (x.get("by"), (": " + str(x["why"])) if x.get("why") else ""))]
+             for x in sup]
+    return ('<h3 id="reruns">Reruns</h3><p class="mut sm">Every attempt is kept; only the current attempt of each unit '
+            'is scored. Each earlier attempt and superseded run, with why it was rerun; the <a href="%s#attempts">full '
+            'report</a> has the same rows.</p>' % FULL
+            + table(["round", "test", "system", "attempt", "status", "started", "ended", "gates failed", ""], rows))
+
+
 def row_checks_html(units: list) -> str:
     """D-178: the row check (G-03) queries the target did not answer, per failed or invalid load unit; empty when there
     are none."""
@@ -1406,7 +1430,8 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs = [("summary", "Test summary", reused_html(doc.get("reused_data")) + kpis(doc, qs, units, P) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
              + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)
-             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc) + aa_errors_html(doc)),
+             + mapping_accepted_html(units) + storage_errors_html(doc) + window_errors_html(doc) + aa_errors_html(doc)
+             + reruns_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs, P))]
     from .logslayout import html as layout_html
     lay = layout_html((doc.get("systems") or {}).get("os_logs_layout") or {}, concise=True)

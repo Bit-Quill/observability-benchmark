@@ -383,6 +383,9 @@ def _sections(dl: list, rl: list, L: dict) -> dict:
         out["warmup"][j] = r.get("warmup_failures") or {}
         out["serial_failures"][j] = r.get("serial_failures") or {}
         out["superseded"][j] = (d.get("tests") or {}).get("superseded") or []
+        rr = (d.get("tests") or {}).get("reruns") or []
+        if rr:                  # D-462: only when a unit of the job was rerun, so other models are unchanged
+            out.setdefault("reruns", {})[j] = rr
     return out
 
 

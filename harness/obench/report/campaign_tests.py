@@ -492,6 +492,26 @@ def load_errors_of(us) -> dict:
                     out[(u["system"], u["round"])]["http_at_stop"] = hs
     return out
 
+def reruns_of(us) -> list:
+    """D-462: every earlier attempt of a unit rerun in place, as the full report's attempts table lists it:
+    [{round, unit, test, system, run, attempt, current, status, started, ended, gates_failed, why}], so the concise
+    view can name each one with why it was not scored. Empty when no unit has more than one attempt."""
+    out = []
+    for u in sorted(us, key=lambda x: (x["round"], x["unit"])):
+        if len(u.get("attempts") or []) < 2:
+            continue
+        for a in u["attempts"]:
+            if a.get("attempt") == u.get("current"):
+                continue
+            sup = a.get("superseded") or {}
+            out.append({"round": u["round"], "unit": u["unit"], "test": u.get("test"), "system": u.get("system"),
+                        "run": u.get("run"), "attempt": a.get("attempt"), "current": u.get("current"),
+                        "status": a.get("status"), "started": a.get("started"), "ended": a.get("ended"),
+                        "gates_failed": list(a.get("gates_failed") or []),
+                        "why": str(sup.get("reason") or sup.get("label") or "earlier attempt")})
+    return out
+
+
 
 def earlier_load_errors_of(us) -> dict:
     """D-427: {(system, round): [load errors of each earlier attempt of the load unit]}: a load unit rerun in place
@@ -1802,6 +1822,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                   for u in current if u.get("rederived")],
                 "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
                                              for x in superseded]}
+    rr = reruns_of(current)
+    if rr:                      # D-462: only when a unit was rerun, so other reports are unchanged
+        data_out["reruns"] = rr
     if mf:                      # D-179: only when an index had a failed merge, so other reports are unchanged
         data_out["merge_failures"] = {str(r): v for r, v in sorted(mf.items())}
     plans = {r["id"]: str((r["lock"].get("plan") or {}).get("name") or "") for r in mains + sibs + posts + vals}

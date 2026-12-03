@@ -773,6 +773,13 @@ class Page:
         sup = "".join("<li>Job %d: %d superseded run(s) recorded%s</li>" % (j, len(M["superseded"][j]), (
             ": " + e("; ".join(str(x.get("run") or x) for x in M["superseded"][j]))) if M["superseded"][j] else "")
             for j in range(1, NJ + 1))
+        rr = M.get("reruns") or {}             # D-462: the earlier attempts of units rerun in place, not scored
+        sup += "".join("<li>Job %s (%s), unit reruns: %s</li>" % (j, e(GROUPS[int(j)]), e("; ".join(
+            "round %s %s on %s, attempt a%s %s, %s to %s, gates failed %s (%s; a%s is scored)" % (
+                x.get("round"), x.get("test") or x.get("unit"), {"os": "OpenSearch", "ch": "CH"}.get(
+                    x.get("system"), x.get("system")), x.get("attempt"), x.get("status"),
+                x.get("started") or "?", x.get("ended") or "?", ", ".join(x.get("gates_failed") or []) or "none",
+                x.get("why"), x.get("current")) for x in rr[j]))) for j in sorted(rr, key=int) if rr[j])
         return ('<h3>Load errors, %s</h3><p class="small">Every item and whole-bulk error of every load the %s '
                 'merged reports hold: each load\'s current attempt, then every earlier attempt of the same load unit '
                 '(rerun in place; only the current attempt is scored), each grouped by kind, status and type with '
