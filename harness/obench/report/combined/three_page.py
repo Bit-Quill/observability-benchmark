@@ -506,6 +506,8 @@ def render3(M, runs_uri="", built="", title=None):
         e(k), "{:,}".format(x["bytes"]), x["sha256"]) for k, x in sorted(files.items()))
     emb = {"blocks": [{kk: vv for kk, vv in b.items() if kk not in ("left",)} for b in M["blocks"]],
            "catalog": M.get("catalog")}
+    if M.get("versions"):       # D-465: the versions the page names, so its public copy can tell them from addresses
+        emb["versions"] = M["versions"]
     model = json.dumps(emb, separators=(",", ":"), sort_keys=True).replace("</", "<\\/")
     sets = json.dumps({"systems": {s: {"name": R.name[s], "long": LONG.get(s) if R.name[s] == NAME.get(s) else
                                        "%s (job %d)" % (R.name[s], job_of(s))} for s in WS},

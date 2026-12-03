@@ -73,7 +73,8 @@ def with_licences(page: str) -> tuple:
 
 
 def versions(page: str) -> set:
-    """Every version string the page's embedded model declares (jobs[].versions, any depth)."""
+    """Every version string the page's embedded model declares, at any depth: jobs[].versions of a two-system page,
+    and the model's own versions of a three-way or multi-system page (D-465), whose model has no jobs."""
     m = MODEL.search(page)
     if not m:
         return set()
@@ -88,8 +89,10 @@ def versions(page: str) -> set:
                 walk(v)
         elif isinstance(x, str):
             out.add(x)
-    for j in json.loads(m.group(1).replace("<\\/", "</")).get("jobs") or []:
+    model = json.loads(m.group(1).replace("<\\/", "</"))
+    for j in model.get("jobs") or []:
         walk(j.get("versions"))
+    walk(model.get("versions"))
     return out
 
 

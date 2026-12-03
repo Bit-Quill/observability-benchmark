@@ -34,6 +34,17 @@ def test_version_ip_kept_other_ip_refused():
         P_publiccopy.mask(_page("node 10.1.2.3"))
 
 
+def test_a_multi_system_page_declares_its_versions_in_its_own_model():
+    """D-465: the three-way and multi-system combined pages hold their versions at the top of the model (no jobs)."""
+    def page(body):
+        model = {"blocks": [], "versions": {"ch_versions": ["26.10.5.57"], "os_version_number": "3.9.0"}}
+        return ('<html><body>%s<script id="model" type="application/json">%s</script></body></html>'
+                % (body, json.dumps(model)))
+    assert P_publiccopy.mask(page("ClickHouse 26.10.5.57"))[0] == page("ClickHouse 26.10.5.57")
+    with pytest.raises(P_publiccopy.Refused, match="IPv4"):
+        P_publiccopy.mask(page("ClickHouse 26.10.5.57 on 10.1.2.3"))
+
+
 def test_placeholders_are_escaped_in_html_and_raw_in_scripts():
     """D-413: a placeholder in the page's text shows as text; inside a script element it stays as the model has it."""
     bucket = "obench-data-123456789012"

@@ -359,6 +359,18 @@ def test_the_combined_page_headings_and_captions_fit_more_than_two_jobs(multi_pa
         assert new in text, new
 
 
+def test_the_combined_page_declares_its_versions_and_has_a_public_copy(multi_page, tmp_path):
+    """D-465: the page embeds the versions it names, so `obench report --public-copy` keeps them and writes a copy."""
+    from obench.report import publiccopy
+    page = (multi_page["out"] / "summary.html").read_text()
+    M = json.loads((multi_page["out"] / "model.json").read_text())
+    assert M["versions"] and publiccopy.versions(page) >= {x for x in json.dumps(M["versions"]).split('"')
+                                                          if re.fullmatch(r"[0-9.]+", x) and x.count(".") == 3}
+    out = tmp_path / "copy.html"
+    assert publiccopy.main(["--public-copy", str(multi_page["out"] / "summary.html"), str(out)]) == 0
+    assert out.exists()
+
+
 def test_a_two_job_combined_page_keeps_its_texts(built):  # noqa: F811
     """D-463, D-464: a page of two jobs keeps the texts it had."""
     page = (built["out"] / "summary.html").read_text()
