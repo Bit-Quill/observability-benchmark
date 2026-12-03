@@ -496,6 +496,61 @@ The build checks every number with a second implementation and writes nothing (e
 adds a read-only re-read of every stack. `--public-copy` masks bucket names, ARNs and endpoints and refuses to write
 while an identifier is left; `results/p1-os39-np2/README.md` lists what it changed.
 
+**Three-system page (D-418).** For campaigns whose stacks ran a second job on a general-engine domain (groups G and
+G-GEN, for example XS and XS-GEN), add `--three-way`:
+
+```bash
+obench report --combined p1-os39-gen1 p1-os39-gen1-w2 --three-way --bindings /opt/obench-campaign/bindings.yaml --out <dir>
+```
+
+It pairs every group G with G-GEN of the same stack and shows ClickHouse, OS-OPT and OS-GEN per query, the three
+pairwise ratios with their verdicts, the query sets per system with the reason for each query left out, ClickHouse's
+two measurements as the run-to-run spread, storage, load, answer checks, errors and both domains' engine modes,
+versions, service software and settings. A group without its G-GEN counterpart, a job 1 domain not recorded as
+OPTIMIZED (or unrecorded), or a job 2 domain not recorded as GENERAL stops the build. The page is checked by
+`obench.report.combined3check` (exit 2, nothing written, on a difference). `--live` is not available with
+`--three-way`; `--publish` and `--public-copy` work as for the two-system page. Without `--three-way` the
+two-system page is built as before, from the same inputs.
+
+**Three-system round report of one stack (D-423 to D-425).** From the two merged reports of one stack, job 1 (group
+G, OS-OPT and ClickHouse) and job 2 (group G-GEN, OS-GEN and ClickHouse again), build the round report the reader
+compares all three systems in, G-3SYS, as a concise view and a full view:
+
+```bash
+obench report --three-system <home>/www/reports/p1-os39-gen1-XS <home>/www/reports/p1-os39-gen1-XS-GEN --out <dir>
+```
+
+It reads the two `campaign-report.json` files only (no run folders, no network) and writes `concise.html`,
+`index.html`, `report-3sys.json` (every figure, the number list and the check result) and `check.json`. The pair is
+refused unless job 1 is OPTIMIZED and job 2 GENERAL on the same stack, tier, workload, campaign and dataset manifest.
+OS-OPT vs ClickHouse and OS-GEN vs ClickHouse are each job's own scoring, so they equal the two-system reports; OS-GEN
+vs OS-OPT uses the compare_query rule with the seeds of the three-system combined page; job 2's ClickHouse is shown as
+the stability control. `obench.report.threesyscheck` recomputes every number of both views from the two files and
+the build writes nothing (exit 2) on a difference. The pages have no script: the view selector at the top of each
+comparison section (All three, OS-OPT vs CH, OS-GEN vs CH, OS-GEN vs OS-OPT) is radio inputs and CSS. Each system keeps
+one Okabe-Ito colour and one marker shape everywhere (ClickHouse vermillion square, OS-OPT blue circle as in the
+two-system reports, OS-GEN reddish purple triangle), so no reading depends on colour alone; latency per query is a dot
+plot on one shared log axis inside each table row, because positions on a common scale are compared more accurately
+than bar lengths and a log axis keeps millisecond and multi-second queries readable together. The two-system reports
+stay as they are and remain each job's record.
+
+The campaign engine builds it by itself (D-429): once a group G and its group G-GEN of the same campaign both have a
+ready merged report, it writes `<home>/www/reports/<campaign>-<G>-3SYS/` and builds it again when either merged report
+is rebuilt. The engine log (`threesys:` lines), the events threesys_ready / threesys_failed and the state key
+`campaign_threesys` say what happened; a failure never affects the campaign or its other reports. Mission Control
+lists it with the campaign's merged reports (merged-<campaign>-<G>-3SYS.html and its concise view).
+
+Both views have, since D-431 to D-434: a row chart per query (one lane per system: p50 marker, p10-p90 bar, p99
+tick, a tooltip with the exact values on every lane); a detail view per query, opened by clicking the query anywhere
+on the page (a CSS `:target` overlay, no script), with every timed execution, the statistics, the failed executions,
+the pairs, the first run, the time-range points, the exact texts sent and every answer-check literal set with the
+differing rows, and links to each job's raw response pages (`../<merged report>/raw-<query>.html`, which the
+publisher points at their published names); and an appendix with each system's versions, hardware, index settings and
+mappings, ClickHouse tables and settings, loader and client settings, and the schema files (shown only when the code
+tree holds the file with the sha256 the run recorded). The build reads the answer evidence beside the two merged
+reports. report-3sys.json records the builder's code (`builder`, the sha256 of the four builder files), and the engine
+builds the report again when the running code differs.
+
 **Comparison.** `obench report --compare <home>/www/reports/<A>/ <home>/www/reports/<B>/ ... --out compare/`
 compares campaigns per tier, the first one as the reference. Mission Control has the same view under **Compare**.
 

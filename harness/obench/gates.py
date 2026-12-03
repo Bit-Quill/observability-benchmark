@@ -371,16 +371,20 @@ def g07(ad, man, run):
         err = len(failing)
         vals = dict({"errors": err, "rejected": rej}, **_failed_values(ad, reqs, failing))
         from . import serialfail
-        if err and typ in serialfail.SERFAIL_TYPES:
+        if err and typ in serialfail.G07_RESULT_TYPES:
             # D-184: an engine-side failure (timeout, refusal, HTTP 5xx) of a serial latency unit is a result: the
-            # query is listed and left out of scoring; only a failure the engine is not known to cause fails the unit
+            # query is listed and left out of scoring; only a failure the engine is not known to cause fails the unit.
+            # D-439: the same for a time-range scaling unit, whose failed cells are named in its section
             sf = serialfail.g07_values(ad, scored, float(((man.get("params") or {}).get("timeout_s")) or 60))
-        if err and typ in serialfail.SERFAIL_TYPES and sf["engine_side"]:
+        if err and typ in serialfail.G07_RESULT_TYPES and sf["engine_side"]:
             vals.update(sf)
+            how = ("listed in the time-range section with its window, D-439" if typ == "window" else
+                   "listed in the A/A section; the drift reads the answered executions, D-451" if typ == "aa" else
+                   "listed and the query left out of scoring, D-184")
             return g("G-07", "fail" if sf["not_engine"] else "warn",
-                     "%d failed scored executions (%d engine-side: listed and the query left out of scoring, D-184; "
-                     "%d not attributable to the engine), %d rejected (429/breaker)" % (
-                         err, sf["engine_side"], sf["not_engine"], rej), "requests.parquet", values=vals)
+                     "%d failed scored executions (%d engine-side: %s; %d not attributable to the engine), "
+                     "%d rejected (429/breaker)" % (err, sf["engine_side"], how, sf["not_engine"], rej),
+                     "requests.parquet", values=vals)
         return g("G-07", "fail" if err else ("warn" if rej else "pass"),
                  "%d failed scored executions, %d rejected (429/breaker)" % (err, rej), "requests.parquet",
                  values=vals)

@@ -847,7 +847,8 @@ TYPE_TEXT = {
         "- G-14 OS-OPT settings: %s; the benchmark sets no cluster setting (D-270); records, of the domain's own "
         "settings, the effective value and its source (`default`, `persistent` or `transient`) of every key starting "
         "with %s, and of %s, and which of them the answer lacks (D-271); fails if the settings cannot be read or a "
-        "value, a source or a key's presence changes within the round." % (
+        "value, a source or a key's presence changes within the round, except the change the service makes on its own "
+        "to `cluster.ignore_dot_indexes` (false (default) to true (persistent)), which is recorded as accepted (D-421)." % (
             code(CHECKS["settings_os"]), ", ".join("`%s`" % e for e in g14_tracked() if e.endswith(".")),
             " and ".join("`%s`" % e for e in g14_tracked() if not e.endswith("."))),
         "- G-15 template re-test (OS-OPT, reported, not blocking): indices from the unmodified AWS OTel templates "

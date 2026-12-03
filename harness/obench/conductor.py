@@ -131,7 +131,8 @@ class Conductor:
                 "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
                 "versions": self.env.get("versions") or {}, "datasets": {},
                 "ch_schema": chlayout.schema_record(),             # D-88: which CH layout this run creates
-                "schema_files": schemas.file_hashes(workload=getattr(self.plan, "workload", "w1"))}  # D-125, D-308
+                "schema_files": schemas.file_hashes(workload=getattr(self.plan, "workload", "w1"),
+                                                    gen=schemas.is_gen(self.env))}  # D-125, D-308, D-416
         if getattr(self.plan, "workload", "w1") != "w1":
             lock["workload"] = self.plan.workload
         tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
@@ -1136,7 +1137,16 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
-def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None) -> dict:
+# D-437, D-446: the load settings a rerun may override, for that rerun's own load only, with their checks
+# (obench.loadoverride: the OpenSearch bulk re-send cap per client, the OpenSearch bulk size, index settings of the
+# indices the load creates). The override goes into the load's env and so into the load result's loader_setting, and
+# into the unit attempt's record.
+from .loadoverride import LOADER_OVERRIDE  # noqa: E402,F401  (re-exported)
+from .loadoverride import check as check_loader_override  # noqa: E402,F401
+
+
+def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None,
+          loader_override: dict | None = None) -> dict:
     """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt. With `reason`
     the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
     is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
@@ -1154,6 +1164,9 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     if info.get("results_from") and not env.get("results_from"):
         # A post-plan run reads the round's own results (D-71); its rerun needs the same source
         env = dict(env, results_from=os.path.join(runs_dir, info["results_from"]))
+    if loader_override is not None:                                  # D-437
+        loader_override = check_loader_override(loader_override)
+        env = dict(env, loader=dict(env.get("loader") or {}, **loader_override))
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
     if sel.tier:
@@ -1177,6 +1190,11 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
             raise RuntimeError(why)
     r = c.run_unit(target, system, unit)
     c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
+    if loader_override:                     # D-437: the attempt records the override it ran with
+        um = rd.unit_manifest(unit)
+        if um.get("attempts"):
+            um["attempts"][-1]["loader_override"] = loader_override
+            write_json(rd.p(unit, "manifest.json"), um)
     with rd.state_lock():
         st = rd.state()
         for rec in st.get("steps", []):

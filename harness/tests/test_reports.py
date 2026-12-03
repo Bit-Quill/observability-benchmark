@@ -410,6 +410,172 @@ def test_the_flag_and_every_load_error_render_in_both_views(tmp_path, monkeypatc
     assert "[OS-OPT round 2: " + flag + "]" in page                   # on the TC-ING-01 line of the test summary
 
 
+def test_d427_an_earlier_attempts_load_errors_render_in_both_views(tmp_path, monkeypatch):
+    """A load unit rerun in place: attempt 1 stopped with load errors, attempt 2 (current) loaded without any; both
+    views list attempt 1's errors after the current loads', and the merged report keeps them."""
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        orig(run, name, res, status, typ)
+        if name == "r2-TC-ING-01-os":
+            write_records(run / name / "a1" / "load" / "client-cli-a")
+            (run / name / "a2").mkdir()
+            for f in ("manifest.json", "result.json"):
+                (run / name / "a2" / f).write_text((run / name / "a1" / f).read_text())
+            (run / name / "manifest.json").write_text(json.dumps({"attempts": [
+                {"attempt": 1, "status": "invalid", "gates_failed": ["G-03"], "started": "2026-01-01T00:00:00Z",
+                 "ended": "2026-01-01T01:00:00Z"},
+                {"attempt": 2, "status": status, "gates_failed": [], "started": "2026-01-01T01:10:00Z",
+                 "ended": "2026-01-01T02:00:00Z"}], "current": 2, "unit": name}))
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    full, page = (out / "index.html").read_text(), (out / "concise.html").read_text()
+    doc = json.loads((out / "campaign-report.json").read_text())
+    ing = doc["tests"]["per_test"]["TC-ING-01"]["os"]
+    assert "2" not in (ing.get("load_errors") or {})                           # the current attempt had none
+    early = ing["load_errors_earlier"]["2"]
+    assert [x["attempt"] for x in early] == [1] and early[0]["gates_failed"] == ["G-03"]
+    ev = early[0]["evidence"]
+    assert ev == "evidence-loaderr-r2-os-rs-b1-a1.json" and (out / ev).exists()
+    for html in (full, page):
+        sec = html[html.index('id="load-errors"'):]
+        assert "attempt a1, 2026-01-01T00:00:00Z to 2026-01-01T01:00:00Z, failed gates G-03" in re.sub(r"<[^>]+>", "",
+                                                                                                    sec)
+        cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", sec)]
+        assert "engine_exception" in cells and "out_of_memory_exception" in cells and 'href="%s"' % ev in sec
+
+
+def _client_jobs(ad, override, index_settings=None, clients=("cli-a", "cli-b"), bulks=None, write_override=True):
+    """D-448: an attempt's load records as the loaders write them: each client's jobs.json (with the override the
+    coordinator handed it, D-447, or without one as before D-447), its request records, and the created indices."""
+    for k, c in enumerate(clients):
+        cd = ad / "load" / ("client-%s" % c)
+        cd.mkdir(parents=True, exist_ok=True)
+        ov = dict(override, **({"os_index_settings": index_settings} if index_settings else {}))
+        (cd / "jobs.json").write_text(json.dumps({"jobs": [], **({"loader_override": ov}
+                                                                 if write_override and ov else {})}))
+        n, rs = (bulks or {}).get(c, (0, 0))
+        if n:
+            with open(cd / ("bulks-%d.jsonl" % (100 + k)), "w") as f:
+                for i in range(n):
+                    f.write(json.dumps({"t": 1.0 + i, "index": "obench-logs-r2", "docs": 10, "code": 200,
+                                        "items_429": 0, "items_err": 0, "file": "f.parquet", "bulk": i + 1}) + "\n")
+                for i in range(rs):
+                    f.write(json.dumps({"t": 2.0 + i, "index": "obench-logs-r2", "docs": 10, "code": 502,
+                                        "items_429": 0, "items_err": 0, "file": "f.parquet", "bulk": i + 1,
+                                        "attempt": 0, "outcome": "re-sent", "error": "bad gateway"}) + "\n")
+    if index_settings:
+        (ad / "created-indices.json").write_text(json.dumps([
+            {"index": ix, "created": True, "override_settings": index_settings}
+            for ix in ("obench-logs-r2", "obench-spans-r2")]))
+
+
+def test_d448_an_override_the_loaders_did_not_receive_is_named_as_not_applied(tmp_path, monkeypatch):
+    """The shape of a rerun attempt whose loader code predates D-447: the rerun record and the load result hold the
+    re-send cap, each client's jobs.json has no loader_override, and the load records show the re-sends."""
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        if name == "r2-TC-ING-01-os":
+            res = dict(res, loader_setting={"os_procs": 96, "bulk_mb": 10, "os_bulk_resend_cap": 1000})
+        orig(run, name, res, status, typ)
+        if name == "r2-TC-ING-01-os":
+            m = json.loads((run / name / "manifest.json").read_text())
+            m["attempts"][-1]["loader_override"] = {"os_bulk_resend_cap": 1000}
+            (run / name / "manifest.json").write_text(json.dumps(m))
+            _client_jobs(run / name / "a1", {"os_bulk_resend_cap": 1000}, write_override=False,
+                         bulks={"cli-a": (300, 0), "cli-b": (1500, 2)})
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    doc = json.loads((out / "campaign-report.json").read_text())
+    r2 = doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["2"]
+    assert "loader_override" not in r2
+    na = r2["loader_override_not_applied"]
+    assert na["not_applied"] == {"os_bulk_resend_cap": 1000} and na["reason"] == "not_passed" and na["applied"] == {}
+    assert na["clients"]["cli-a"]["resent"] == 0 and na["clients"]["cli-b"]["resent"] == 2
+    assert na["clients"]["cli-b"]["requests"] == 1502 and na["clients"]["cli-b"]["d176_cap"] == 15
+    text = ("Load settings requested for a rerun but not applied (D-448): round 2, OS-OPT: OpenSearch bulk re-send "
+            "cap per client 1000 (instead of D-176's min(50, max(10, bulks sent / 100))) was requested and not "
+            "applied: the loader code of that attempt did not pass it to the clients (D-447). The load ran with the "
+            "D-176 re-send rule (per client min(50, max(10, bulk requests / 100))) instead. Whole-bulk re-sends the "
+            "load records show: client cli-a: 0 whole-bulk re-sends of 300 bulk requests (D-176 cap at that count: "
+            "10); client cli-b: 2 whole-bulk re-sends of 1,502 bulk requests (D-176 cap at that count: 15).")
+    import html as H
+    for f in ("index.html", "concise.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (out / f).read_text()))
+        assert text in t, f
+        assert "Load settings changed for a rerun (D-437)" not in t, f
+    from obench.report import campaign as rcampaign
+    run = next(p for p in tmp_path.rglob("r2-TC-ING-01-os") if (p / "a1" / "load").is_dir()).parent
+    st = rcampaign.load_override_state(str(run), "os", 2, json.loads((run / "r2-TC-ING-01-os" / "a1" /
+                                                                       "result.json").read_text()))
+    assert st["not_applied"] == {"os_bulk_resend_cap": 1000} and st["applied"] == {}
+    assert rcampaign.load_override_state(str(run), "os", 1, {}) is None
+    row = rcampaign._stack_rows([{"overall": {}, "record": {"loader_setting": {"os_procs": 96, "bulk_mb": 10}},
+                                  "stack": "s1", "run_id": "rs-b1", "rounds": [2], "ingest": {},
+                                  "service_software": None, "invalid_units": [],
+                                  "load_overrides_not_applied": {"os|2": {"os_bulk_resend_cap": 1000}}}])[0]
+    cell = H.unescape(next(c for c in row if isinstance(c, str) and "os_procs" in c))
+    assert "requested for a rerun's load, not applied, the load ran with the setting above (D-448): OS-OPT round 2: " \
+           "OpenSearch bulk re-send cap per client 1000" in cell and "applied to a rerun's load" not in cell
+
+
+def test_d437_a_loads_setting_override_is_named_in_both_views(tmp_path, monkeypatch):
+    orig = make_unit
+
+    def unit(run, name, res, status="done", typ="serial"):
+        if name == "r2-TC-ING-01-os":
+            res = dict(res, loader_setting={"os_procs": 96, "bulk_mb": 10, "os_bulk_resend_cap": 1000})
+        orig(run, name, res, status, typ)
+        if name == "r2-TC-ING-01-os":       # D-448: the clients' own record shows the loaders received it (D-447)
+            _client_jobs(run / name / "a1", {"os_bulk_resend_cap": 1000})
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    doc = json.loads((out / "campaign-report.json").read_text())
+    assert doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["2"]["loader_override"] == {"os_bulk_resend_cap": 1000}
+    for f in ("index.html", "concise.html"):
+        t = re.sub(r"<[^>]+>", "", (out / f).read_text())
+        assert "Load settings changed for a rerun (D-437): round 2, OS-OPT: OpenSearch bulk re-send cap per client " \
+               "1000" in t, f
+
+
+def test_d446_bulk_size_and_index_settings_are_named_in_both_views(tmp_path, monkeypatch):
+    orig = make_unit
+    ov = {"os_bulk_mb": 16, "os_bulk_resend_cap": 1000, "os_index_settings": {
+        "index.append_only.enabled": "true", "index.translog.batch_append.max_operations": "50000",
+        "index.translog.batch_append.max_size": "16mb"}}
+
+    def unit(run, name, res, status="done", typ="serial"):
+        if name == "r2-TC-ING-01-os":
+            res = dict(res, loader_setting={"os_procs": 96, "bulk_mb": 10, **ov})
+        orig(run, name, res, status, typ)
+        if name == "r2-TC-ING-01-os":       # D-448: the clients' and the created indices' own records
+            _client_jobs(run / name / "a1", {k: v for k, v in ov.items() if k != "os_index_settings"},
+                         index_settings=ov["os_index_settings"])
+    monkeypatch.setattr(sys.modules[__name__], "make_unit", unit)
+    out = _build(tmp_path)
+    doc = json.loads((out / "campaign-report.json").read_text())
+    assert doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["2"]["loader_override"] == ov
+    assert doc["tests"]["per_test"]["TC-STO-01"]["append_only"] == [["os", 2]]
+    note = ("Load settings changed for a rerun (D-437): round 2, OS-OPT: OpenSearch bulk size 16 MB (instead of the "
+            "job's); OpenSearch bulk re-send cap per client 1000 (instead of D-176's min(50, max(10, bulks sent / "
+            "100))); index settings added to every index the load created: index.append_only.enabled = true, "
+            "index.translog.batch_append.max_operations = 50000, index.translog.batch_append.max_size = 16mb")
+    import html as H
+    for f in ("index.html", "concise.html"):
+        t = H.unescape(re.sub(r"<[^>]+>", "", (out / f).read_text()))
+        assert note in t, f
+    full = H.unescape(re.sub(r"<[^>]+>", "", (out / "index.html").read_text()))
+    assert "Append-only indices (D-446): round 2, OS-OPT ran with index.append_only.enabled true" in full
+    from obench.report import campaign as rcampaign
+    row = rcampaign._stack_rows([{"overall": {}, "record": {"loader_setting": {"os_procs": 96, "bulk_mb": 10}},
+                                  "stack": "s1", "run_id": "rs-b1", "rounds": [2], "ingest": {},
+                                  "service_software": None, "invalid_units": [], "load_overrides": {"os|2": ov}}])[0]
+    cell = H.unescape(next(c for c in row if isinstance(c, str) and "os_procs" in c))
+    assert cell.startswith("bulk_mb 10; os_procs 96; applied to a rerun's load (D-437, D-446): OS-OPT round 2: "
+                           "OpenSearch bulk size 16 MB"), cell
+    assert "index.translog.batch_append.max_size = 16mb" in cell
+
 QUICK = os.path.join(catalog.REPO_ROOT, "plans", "quick.yaml")
 ACCT = "123456789012"
 

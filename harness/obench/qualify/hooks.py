@@ -21,7 +21,8 @@
                         benchmark still sets nothing, the domain's owner does. D-403: every run expects
                         DEFAULT_EXPECTED (`search.concurrent.max_slice_count` = CPU, the data nodes' processor
                         count); a plan's `os_expect_cluster_settings` and then the job's override a value, and a null
-                        drops the expectation for that key
+                        drops the expectation for that key. D-421: a change in G14_SERVICE_SET (the service's
+                        own, which no benchmark index or query uses) is recorded as `accepted` and does not fail
 """
 from __future__ import annotations
 
@@ -47,6 +48,13 @@ _SECRET_WORDS = {"masterkey", "password", "passwd", "secret", "secrets", "creden
                  "arn", "role", "endpoint", "endpoints", "uri", "url", "host", "hosts", "config", "auth"}
 _SECRET_VALUE = re.compile(r"(arn:aws|\b\d{12}\b|https?://|\b(?:\d{1,3}\.){3}\d{1,3}\b|amazonaws\.com)", re.I)
 SOURCES = {"transient": "transient", "persistent": "persistent", "defaults": "default"}
+# D-421: a tracked change the managed service makes on its own, which G-14 records as accepted instead of failing the
+# unit: {key: (reading at the round's first unit, reading now)}. `cluster.ignore_dot_indexes` true only exempts
+# dot-prefixed (system) indices, data streams excepted, from the cluster shard-limit check when such an index is
+# created or opened (OpenSearch's ShardLimitValidator); it changes nothing a benchmark index or query uses. The service
+# sets it to true (persistent) on its domains, on a new domain some hours after it is created.
+G14_SERVICE_SET = {"cluster.ignore_dot_indexes": ({"value": "false", "source": "default"},
+                                                  {"value": "true", "source": "persistent"})}
 
 
 def tracked_entry(key: str) -> str | None:
@@ -294,13 +302,18 @@ def g05(env: dict, out_dir: str) -> dict:
             "detail": "; ".join(f"{d['host']} {d['field']}" for d in diffs)}
 
 
+ACCEPTED_NOTE = ("D-421: the managed service set this on its own during the round; it only exempts dot-prefixed "
+                 "(system) indices from the cluster shard-limit check when such an index is created or opened, so "
+                 "G-14 records it and does not fail the unit")
+
+
 def g14(env: dict, out_dir: str) -> dict:
     from ..backends.ppl import os_http
     code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
     rec = tracked_settings(j) if code == 200 else {"tracked": {}, "absent": list(G14_TRACKED)}
     got = rec["tracked"]
     base_p = _run_dir(out_dir) / "compat" / f"g14-tracked-r{env.get('round', 0)}.json"
-    problems = []
+    problems, accepted = [], []
     if code != 200 or not got:
         problems.append(f"cluster settings not readable (http {code})")
     expected, how, cpu_problems = resolve_expected(expected_settings(env), os_http(env))     # D-386
@@ -313,9 +326,10 @@ def g14(env: dict, out_dir: str) -> dict:
         for k in sorted(set(bt) | set(got)):
             a, b = bt.get(k), got.get(k)
             if a != b:
-                problems.append("%s changed %s -> %s during round %s" % (
+                text = "%s changed %s -> %s during round %s" % (
                     k, "absent" if a is None else "%s (%s)" % (a["value"], a["source"]),
-                    "absent" if b is None else "%s (%s)" % (b["value"], b["source"]), env.get("round")))
+                    "absent" if b is None else "%s (%s)" % (b["value"], b["source"]), env.get("round"))
+                (accepted if G14_SERVICE_SET.get(k) == (a, b) else problems).append(text)
     elif got:
         base_p.parent.mkdir(parents=True, exist_ok=True)
         base_p.write_text(json.dumps(rec, indent=1, sort_keys=True))
@@ -325,8 +339,10 @@ def g14(env: dict, out_dir: str) -> dict:
     return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": old,
             "tracked": got, "absent": rec["absent"], "tracked_entries": list(G14_TRACKED), "expected": expected,
             "expected_source": expected_sources(env), **({"expected_from": how} if how else {}),
-            "detail": "; ".join(problems) or "recorded %d tracked settings (%d entries absent)" % (
-                len(got), len(rec["absent"])),
+            **({"accepted": accepted, "accepted_note": ACCEPTED_NOTE} if accepted else {}),
+            "detail": "; ".join(problems) or "recorded %d tracked settings (%d entries absent)%s" % (
+                len(got), len(rec["absent"]), "; accepted (D-421, set by the service): " + "; ".join(accepted)
+                if accepted else ""),
             "note": "record gate (D-270, D-271): the benchmark sets no cluster setting; the domain's own values and "
                     "their sources are recorded and must not change within a round, and a setting the run expects "
                     "must hold its value (D-378; the default, the plan's or the job's, D-403)"}

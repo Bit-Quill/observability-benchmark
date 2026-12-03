@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-415: the second job of a three-system W2 stack (campaigns/p1-os39-gen1-w2.yaml): plans/w2-M.yaml on the stack's
+# general-engine domain (the job's `params.os_domain: gen`, `params.os_w2_layout: gen`, D-416) after the stack's first
+# job, with TC-ING-01 loading only OpenSearch. The ClickHouse table is the one the first job loaded: the D-294 data
+# check reads it before the first unit, and every ClickHouse unit runs again on it.
+schema: obench-plan/1
+extends: w2-M.yaml
+name: w2-gen-M
+test_overrides:
+  TC-ING-01: {systems: [os], params: {targets: {os: [w2]}}}

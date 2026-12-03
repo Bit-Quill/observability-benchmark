@@ -522,7 +522,7 @@ def schema_html(repo_root, lock, run_path=None) -> str:
     from .model import ch_system
     from ..systems import NAME as SYS_NAME
     cs = ch_system()
-    out = [SCHEMA_WHY, targetmap.DIFFERENCES]
+    out = [SCHEMA_WHY, targetmap.differences()]
     rec = targetmap.recorded_fields(run_path) if run_path else {}
     for sig, idx in (("logs", "obench-logs"), ("spans", "obench-spans")):
         try:
@@ -547,9 +547,9 @@ def os_live(run_path) -> dict:
     if rec:
         rec["layout"] = run_layout(run_path)
         env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
-        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact", "ch-exact-np"):
+        if (env.get("os_logs_layout") or {}).get("layout") in ("daily", "ch-exact", "ch-exact-np", "ch-exact-gen"):
             rec["logs_layout"] = env["os_logs_layout"]                                       # D-299, D-367, D-375
-        if (env.get("os_spans_layout") or {}).get("layout") in ("improved", "improved-np"):
+        if (env.get("os_spans_layout") or {}).get("layout") in ("improved", "improved-np", "improved-gen"):
             rec["spans_layout"] = env["os_spans_layout"]                                     # D-382
         if env.get("workload") == "w2":                                                      # D-400
             from .. import caches
@@ -689,18 +689,18 @@ def template_diff(index, live, repo_root, layout, lock=None, daily=None, spans=N
         d = osspans.body(index, spans["layout"])
         ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
         changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
-        return _diff_rest(d, live, layout, "improved/" + osspans.INDEX_FILES[spans["layout"]], changed,
+        return _diff_rest(d, live, layout, osspans.index_file(spans["layout"]), changed,
                           sorted(k for k in ls if k not in ts), None)
     fp = os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout))
     d = _rj(fp)
-    if daily and daily.get("layout") in ("ch-exact", "ch-exact-np"):
+    if daily and daily.get("layout") in ("ch-exact", "ch-exact-np", "ch-exact-gen"):
         # D-367, D-375: the ch-exact logs index against its own file
         from .. import oslayout
         if index == daily.get("name"):
             d = oslayout.chexact_body(index, daily["layout"])
             ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
             changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
-            return _diff_rest(d, live, layout, "chexact/" + oslayout.CHX_INDEX[daily["layout"]], changed,
+            return _diff_rest(d, live, layout, oslayout.index_file(daily["layout"]), changed,
                               sorted(k for k in ls if k not in ts), None)
     elif daily and daily.get("name"):
         # D-299: a day index against the template's body, the write index against its own (oslayout)

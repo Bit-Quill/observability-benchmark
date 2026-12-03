@@ -142,6 +142,10 @@ def worker_env(env: dict, spec: dict) -> dict:
         env["targets"] = spec["targets"]
     if spec.get("workload"):
         env["workload"] = spec["workload"]
+    if spec.get("loader_override"):
+        # D-437, D-446: a rerun's load-setting override exists only in the coordinator's env (the env file the
+        # worker reads is the job's), so it comes with jobs.json
+        env["loader"] = dict(env.get("loader") or {}, **spec["loader_override"])
     return env
 
 
@@ -156,6 +160,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     # D-164: the run's index layout (os_layout_opt); D-171: an external domain's auth
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024),
             "layout": os_layout_opt(env, jobs), **getattr(o, "auth_opts", dict)()}
+    cap = (env.get("loader") or {}).get("os_bulk_resend_cap")         # D-437: a rerun's load-setting override
+    if cap:
+        opts["resend_cap"] = int(cap)
     entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
     work = []
     for j in jobs:
@@ -164,6 +171,8 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
             rel = os.path.relpath(j[1], prebuilt["root"])
             ent = entries[(j[0], rel)]
             o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
+            if prebuilt.get("rechunk_mb"):       # D-446: the fixed bodies cut again into bulks of the override's size
+                o_["prebuilt"]["rechunk_bytes"] = opts["bulk_bytes"]
         if j[0] == "w2":
             o_["layout"] = "w2"             # D-308: the W2 documents have one shape
         work.append((j[1], spec(j[0])[1], nm[spec(j[0])[0]], o.endpoint, env["region"], o_))
@@ -405,6 +414,14 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     failed = [r for r in res if isinstance(r, dict) and r.get("error")]
     summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res,
             "failed": len(failed), "worker_died": any(r.get("worker_died") for r in failed)}
+    if system == "os":
+        # D-448: the settings this loader ran with, as it read them: the reports name a rerun's override as applied
+        # only from this record (or jobs.json)
+        from .. import loadoverride
+        cap = (env.get("loader") or {}).get("os_bulk_resend_cap")
+        summ["loader_effective"] = {"bulk_mb": float(bulk_mb), "resend_cap": int(cap) if cap else None,
+                                    "resend_rule": "fixed cap (D-437)" if cap else "D-176",
+                                    "loader_override": loadoverride.of(env)}
     Path(out, "worker.json").write_text(json.dumps(summ, indent=1, default=str))
     return summ
 
@@ -436,6 +453,17 @@ def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
     if system != "os":
         return {"path": "parquet", "conc": int(ls.get("ch_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
                 "prebuilt": None, "tier": ds["tier"]}
+    lp = _os_load_path(env, ds, ls)
+    mb = ls.get("os_bulk_mb")
+    if not mb:
+        return lp
+    # D-446: a rerun's OpenSearch bulk size replaces the job's on every path; the pre-built bodies are cut again into
+    # bulks of that size by each loader (prebuilt.rechunk), so the same documents go in the same order
+    return dict(lp, bulk_mb=float(mb), bulk_mb_override={"from": lp["bulk_mb"], "to": float(mb)},
+                prebuilt=dict(lp["prebuilt"], rechunk_mb=float(mb)) if lp.get("prebuilt") else None)
+
+
+def _os_load_path(env: dict, ds: dict, ls: dict) -> dict:
     out = {"path": "parquet", "conc": int(ls.get("os_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
            "prebuilt": None, "tier": ds["tier"]}
     if not ls.get("prebuilt"):
@@ -464,6 +492,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count. `extra` is merged into
     each client's jobs.json."""
     from ..remote import _rsync, local_client
+    from .. import loadoverride
     names_ = clients or client_names(env) or [None]
     me = local_client(env)
     jobs = [[t, f] + ([rows_of[f]] if rows_of and f in rows_of else []) for t, f in interleave(per_target_files)]
@@ -480,6 +509,8 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         jp = os.path.join(cdir, "jobs.json")
         Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt,
                                         **({"workload": env["workload"]} if env.get("workload") else {}),
+                                        **({"loader_override": loadoverride.of(env)} if loadoverride.of(env)
+                                           else {}),
                                         **(extra or {})}))
         args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
                 "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]

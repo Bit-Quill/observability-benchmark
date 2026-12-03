@@ -608,6 +608,9 @@ def poll(eng) -> None:
             eng.event(None, "report_failed", "merged report %s could not start: %s: %s" % (
                 report_name(eng, g), type(e).__name__, e), "alert")
         return
+    # D-450: with no merged report building or due, a three-system report whose builder code changed (D-434) is built
+    # again here too, so a code change reaches a campaign whose jobs have all ended (its engine polls once at start)
+    build_threesys(eng)
 
 
 def start(eng, why: str, g=None) -> dict:
@@ -635,7 +638,15 @@ def start(eng, why: str, g=None) -> dict:
     work.mkdir(parents=True)
     from .engine import treehash
     rec["code"] = treehash(str(eng.src))[0][:12]
-    task = {"work": str(work), "www_reports": str(eng.home / "www" / "reports"), "dir": name,
+    oss = {}
+    for x in runs["rounds"] + runs["posts"] + runs["val"]:      # D-453: each round's os_system, for its records
+        try:
+            nm = (eng.spec.job(x["job"]).params or {}).get("os_system")
+        except Exception:  # noqa: BLE001  a job the spec does not hold names no system
+            nm = None
+        if nm:
+            oss[x["run"]] = str(nm)
+    task = {"work": str(work), "www_reports": str(eng.home / "www" / "reports"), "dir": name, "os_system": oss,
             "name": report_name(eng, g), "runs": runs, "python": eng.bind.get("python") or sys.executable,
             "harness": str(eng.src / "harness"), "reserve_bytes": int(eng.bind.get("report_reserve_bytes")
                                                                     or RESERVE_BYTES)}
@@ -703,6 +714,7 @@ def step(eng, rp) -> None:
         eng.event(None, "report_failed", "merged report %s failed in step %s: %s" % (
             rp["dir"], rp.get("step"), rp.get("error")), "alert")
     eng.save(upload=True)
+    build_threesys(eng)                # D-429: each group G with its G-GEN, once both are ready
     build_summary(eng)                 # D-366: once no merged report of the campaign is building or due
 
 
@@ -735,7 +747,11 @@ def build_summary(eng) -> dict | None:
         if work.exists():
             shutil.rmtree(work)
         lines = []
-        rc = summary.write([str(www / d) for d in dirs], str(work), log=lines.append)
+        ms = eng.state.get("campaign_threesys") or {}          # D-454: each stack's multi-system report
+        links = [(r["dir"], "%s (%s)" % (g, r["dir"].rsplit("-", 1)[-1])) for g, r in ms.items()
+                 if isinstance(r, dict) and r.get("state") == "ready" and r.get("dir")
+                 and (www / r["dir"]).is_dir()]
+        rc = summary.write([str(www / d) for d in dirs], str(work), log=lines.append, links=links or None)
         for ln in lines[-20:]:
             eng.log("summary: %s" % ln)
         if rc != 0:
@@ -755,6 +771,168 @@ def build_summary(eng) -> dict | None:
     except Exception as e:  # noqa: BLE001
         eng.log("summary: state not saved: %s" % e)
     return rec
+
+
+GEN_SUFFIX = "-GEN"
+THREESYS_SUFFIX = "-3SYS"
+THREESYS_FILES = ("concise.html", "index.html", "report-3sys.json", "check.json")
+
+
+def nsys_suffix(n_jobs: int) -> str:
+    """D-453: the directory suffix of a stack's multi-system report: -<N>SYS, N the compared systems (ClickHouse and
+    one OpenSearch system per job)."""
+    return "-%dSYS" % (n_jobs + 1)
+
+
+def nsys_files(n_jobs: int) -> tuple:
+    return ("concise.html", "index.html", "report-%dsys.json" % (n_jobs + 1), "check.json")
+
+
+def _group_stacks(eng) -> dict:
+    """{report group: stack} from the spec's round jobs (the first job of each group); empty when the spec has none."""
+    out = {}
+    for j in getattr(eng.spec, "jobs", None) or []:
+        if j.kind in ROUND_KINDS + REPRO_KINDS:
+            out.setdefault(job_tier(j), getattr(j, "stack", None))
+    return out
+
+
+def stack_sets(gs: list, stacks: dict) -> list:
+    """D-453: [(G, [G, later groups])]: each stack's report groups in spec order. A group starts a new set unless an
+    earlier set's first group G is of the same stack and the group is named G-<suffix> (G-GEN, G-GEN8); with no stack
+    recorded for either, only G-GEN<suffix> joins G (the names of the phase 1 and phase 2 campaigns)."""
+    sets = []
+    for g in gs:
+        home = None
+        for base, members in sets:
+            sb, sg = stacks.get(base), stacks.get(g)
+            if sb and sg:
+                ok = sb == sg and g.startswith(base + "-")
+            else:
+                ok = g.startswith(base + GEN_SUFFIX)
+            if ok:
+                home = members
+                break
+        if home is None:
+            sets.append((g, [g]))
+        else:
+            home.append(g)
+    return sets
+
+
+def _mtime(p) -> float | None:
+    try:
+        return os.path.getmtime(str(p))
+    except OSError:
+        return None
+
+
+def installed_builder(d, n_jobs: int = 2) -> str | None:
+    """D-434: the builder version an installed multi-system report records (report-<N>sys.json `builder`)."""
+    try:
+        with open(os.path.join(str(d), nsys_files(n_jobs)[2]), encoding="utf-8") as f:
+            return json.load(f).get("builder")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def build_threesys(eng) -> list:
+    """D-429: the three-system round report (obench.report.threesys) of each group G whose group G-GEN of the same
+    campaign has a ready merged report too, built into <home>/www/reports/<campaign>-<G>-3SYS/ (concise.html,
+    index.html, report-3sys.json, check.json) and installed in one rename, beside the other report directories.
+    It is built again only when either input's campaign-report.json is newer than the installed report (or than
+    the inputs a failed build was refused on). State `campaign_threesys[<G>]` {state: ready|failed, started, ended,
+    inputs, dir, error, inputs_mtime}; events threesys_ready and threesys_failed. A campaign without a -GEN group
+    does nothing. A -GEN group without its G, or a G with no -GEN group in a campaign that has them, writes nothing
+    and is logged once. A failure (a refused pair, a check difference, any error) is logged and recorded, and never
+    stops or fails the campaign or another report (nothing is raised). Returns the records written this call."""
+    out = []
+    try:
+        gs = [g for g in groups(eng) if g]
+        sets = stack_sets(gs, _group_stacks(eng))               # D-453: every group of the stack, in spec order
+        if not any(GEN_SUFFIX in g for g in gs) and not any(len(m) > 1 for _, m in sets):
+            return out
+        st = eng.state.setdefault("campaign_threesys", {})
+        www = eng.home / "www" / "reports"
+        pairs = []
+        for g, members in sets:
+            if len(members) < 2:
+                if g.endswith(GEN_SUFFIX) and g[:-len(GEN_SUFFIX)] not in gs:
+                    why = "group %s has no group %s; no three-system report" % (g, g[:-len(GEN_SUFFIX)])
+                else:
+                    why = "group %s has no group %s; no three-system report" % (g, g + GEN_SUFFIX)
+                if (st.get(g) or {}).get("error") != why:
+                    eng.log("threesys: %s" % why)
+                    st[g] = {"state": "unpaired", "error": why, "dir": None}
+                continue
+            pairs.append((g, members))
+    except Exception as e:  # noqa: BLE001  the three-system report never touches the campaign
+        eng.log("threesys: not started: %s: %s" % (type(e).__name__, e))
+        return out
+    for g, members in pairs:
+        try:
+            rps = [get_rp(eng, x) for x in members]
+            if any(x.get("state") != "ready" for x in rps):
+                continue                       # built once every group of the stack is ready
+            ins = [x.get("dir") for x in rps]
+            if any(str(d or "").endswith("-partial") for d in ins):
+                continue                       # D-430: built from the groups' complete reports only
+            files = [www / d / "campaign-report.json" for d in ins if d]
+            if len(files) != len(members) or not all(f.is_file() for f in files):
+                continue
+            latest = max(_mtime(f) for f in files)
+            nj = len(members)
+            name = report_name(eng, g) + nsys_suffix(nj)
+            built = _mtime(www / name / nsys_files(nj)[2])
+            prev = st.get(g) or {}
+            from ..report.threesys import builder_version
+            code = builder_version()                                     # D-434: the running builder's code
+            if built is not None and built >= latest and prev.get("inputs") == ins and \
+                    installed_builder(www / name, nj) == code:
+                continue                       # installed by this code and no input is newer
+            if prev.get("state") == "failed" and prev.get("inputs") == ins and prev.get("builder") == code and \
+                    float(prev.get("inputs_mtime") or 0) >= latest:
+                continue                       # refused on these same inputs by this code already
+        except Exception as e:  # noqa: BLE001
+            eng.log("threesys: %s not started: %s: %s" % (g, type(e).__name__, e))
+            continue
+        rec = {"state": "building", "started": _iso(), "ended": None, "inputs": ins, "dir": name, "error": None,
+               "inputs_mtime": latest, "builder": code}
+        try:
+            from ..report import threesys
+            work = eng.home / "campaign-report" / name
+            if work.exists():
+                shutil.rmtree(work)
+            lines = []
+            rc = threesys.write_n([str(www / d) for d in ins], str(work), log=lines.append)
+            for ln in lines[-20:]:
+                eng.log("threesys: %s" % ln)
+            if rc != 0:
+                raise RuntimeError("its independent check found differences (rc %d); nothing installed" % rc)
+            if sorted(p.name for p in work.iterdir()) != sorted(nsys_files(nj)):
+                raise RuntimeError("the build wrote %s" % sorted(p.name for p in work.iterdir()))
+            install(str(work), str(www), name)
+            rec.update(state="ready", ended=_iso())
+            eng.event(None, "threesys_ready", "%s report ready: www/reports/%s/ (from %s)"
+                      % ("three-system" if nj == 2 else "%d-system" % (nj + 1), name,
+                         " and ".join([", ".join(ins[:-1]), ins[-1]])))
+        except Exception as e:  # noqa: BLE001  logged and recorded; the campaign and the other reports carry on
+            rec.update(state="failed", ended=_iso(), error="%s: %s" % (type(e).__name__, str(e)[:500]))
+            eng.log("threesys: %s FAILED %s" % (g, rec["error"]))
+            eng.event(None, "threesys_failed", "%s report %s not built (the campaign is not affected): %s"
+                      % ("three-system" if nj == 2 else "%d-system" % (nj + 1), name, rec["error"]), "warn")
+            try:
+                shutil.rmtree(eng.home / "campaign-report" / name, ignore_errors=True)
+            except Exception:  # noqa: BLE001
+                pass
+        st[g] = rec
+        out.append(rec)
+    if out:
+        try:
+            eng.save(upload=True)
+        except Exception as e:  # noqa: BLE001
+            eng.log("threesys: state not saved: %s" % e)
+    return out
 
 
 ENGINE_FRESH_S = 600      # an engine saves its state every poll; older than this, no engine is running
@@ -969,9 +1147,12 @@ def run(task: dict, prog: Progress) -> None:
         argv += ["--rerender-rounds", "--name", task["name"], "--out", out]
         prog.doc["argv"] = argv
         t0 = time.time()
+        env = dict(os.environ)
+        if task.get("os_system"):        # D-453: the jobs' os_system, read by report.ossystem into the records
+            env["OBENCH_OS_SYSTEM"] = json.dumps(task["os_system"], sort_keys=True)
         with open(os.path.join(work, "build.log"), "w") as log:
             r = subprocess.run(argv, cwd=task["harness"], stdout=log, stderr=subprocess.STDOUT,
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, env=env)
         prog.doc["build_s"] = round(time.time() - t0)
         if r.returncode != 0 or not os.path.isfile(os.path.join(out, "index.html")):
             with open(os.path.join(work, "build.log"), errors="replace") as f:

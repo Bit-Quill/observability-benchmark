@@ -74,12 +74,15 @@ def run_record(run_path: str) -> dict | None:
         out["day_indices"], out["write_index"] = days, write
         out["loaded_here"] = bool(live)
     elif lay in oslayout.CHEXACT and out["name"]:     # D-367, D-375: one index with the ch-exact mapping
-        np_ = lay == "ch-exact-np"
+        np_ = lay in oslayout.NO_PIPELINE
         out["objects"] = {"index": out["name"], "pipeline": None if np_ else oslayout.chexact_pipeline_name(out["name"])}
         # D-375: ch-exact-np states its own storage and load difference instead of the pipeline's cost
         layout_texts = (oslayout.CHX_GEOMETRY_TEXT, oslayout.NP_FAIRNESS) if np_ else \
             (oslayout.CHX_FAIRNESS, oslayout.CHX_PIPELINE_TEXT)
-        out["fairness"] = " ".join(layout_texts + (oslayout.CHX_SEARCH_TEXT, oslayout.CHX_HELPERS_TEXT))
+        search = oslayout.CHX_SEARCH_TEXT
+        if lay == oslayout.GEN:                         # D-416: the general-engine layout's own texts
+            layout_texts, search = (oslayout.GEN_GEOMETRY_TEXT, oslayout.GEN_FAIRNESS), oslayout.GEN_SEARCH_TEXT
+        out["fairness"] = " ".join(layout_texts + (search, oslayout.CHX_HELPERS_TEXT))
         a = _unit(run_path, "TC-ING-01-os")
         live = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
         d = (live.get("indices") or {}).get(out["name"])
@@ -222,10 +225,10 @@ def html(recs: dict, concise: bool = False) -> str:
             pipe = ('with the ingest pipeline <code>%s</code> as its default pipeline' % escape(str(n.get("pipeline")))
                     if n.get("pipeline") else "with no ingest pipeline (D-375)")
             out.append(head + '<p class="note">Logs layout: <b>one %s index</b> <code>%s</code> (D-367), '
-                       'created from schemas/opensearch/chexact/%s, %s. %s</p><p class="note"><b>Pre-filter.</b> '
+                       'created from schemas/opensearch/%s, %s. %s</p><p class="note"><b>Pre-filter.</b> '
                        '%s</p>' % (escape(r["layout"]), escape(str(n.get("index"))),
-                                   escape(oslayout.CHX_INDEX[r["layout"]]), pipe, escape(r.get("fairness") or ""),
-                                   escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
+                                   escape(oslayout.index_file(r["layout"])), pipe, escape(r.get("fairness") or ""),
+                                   escape((r.get("pre_filter_text") or "") + _doc_text())))
             ix = r.get("index")
             if ix:
                 if not concise:
@@ -254,7 +257,7 @@ def html(recs: dict, concise: bool = False) -> str:
                    'empty write index <code>%s</code>. %s</p><p class="note"><b>Pre-filter.</b> %s</p>' % (
                        escape(n["alias"]), escape(n["pipeline"]), escape(n["template"]), escape(n["pattern"]),
                        escape(n["write"]), escape(r.get("fairness") or ""),
-                       escape((r.get("pre_filter_text") or "") + " " + oslayout.DOC_TEXT)))
+                       escape((r.get("pre_filter_text") or "") + _doc_text())))
         if days:
             rows = [["<code>%s</code>" % escape(d["index"]), fmt(d.get("docs")), _gb(d.get("store_bytes")),
                      escape(str(d.get("primaries"))), escape(d.get("sort") or "none")] for d in days]
@@ -274,3 +277,11 @@ def html(recs: dict, concise: bool = False) -> str:
         out.append(field_html(concise))                     # D-313: what each system indexes
         out.append(catalog_form_html(r))
     return "".join(out)
+
+
+def _doc_text() -> str:
+    """The note on the Optimized engine's cluster setting analytics.query.pre_filter_shard_size (oslayout.DOC_TEXT,
+    after a space); nothing for a general-engine job (D-417), whose pre-filter sentence is what its records hold."""
+    from .. import oslayout
+    from ..systems import is_general
+    return "" if is_general() else " " + oslayout.DOC_TEXT

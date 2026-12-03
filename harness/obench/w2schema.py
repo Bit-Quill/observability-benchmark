@@ -32,6 +32,9 @@ from .catalog import REPO_ROOT
 
 CH_FILE = REPO_ROOT + "/schemas/clickhouse/w2/w2_logs.sql"
 OS_FILE = REPO_ROOT + "/schemas/opensearch/w2/obench-w2-index.json"
+# D-416: the W2 body for a general-engine domain (obench.genlayout), selected by env `os_w2_layout` "gen"
+GEN_FILE = REPO_ROOT + "/schemas/opensearch/gen/obench-w2-gen-index.json"
+LAYOUTS = ("default", "gen")
 LOGS_FILE = REPO_ROOT + "/schemas/opensearch/obench-logs-index.json"
 TABLE = "w2_logs"
 SHARD_KEY = "cityHash64(timestamp, pod)"
@@ -85,9 +88,20 @@ def os_file() -> dict:
         return json.load(f)
 
 
-def os_body(logs_body: dict | None = None) -> dict:
+def layout(env: dict | None) -> str:
+    """D-416: the run's W2 index layout: `default` (the W2 file over the logs settings) or `gen`."""
+    lay = str(((env or {}).get("os_w2_layout")) or "default")
+    if lay not in LAYOUTS:
+        raise ValueError("unknown os_w2_layout %r (one of %s)" % (lay, ", ".join(LAYOUTS)))
+    return lay
+
+
+def os_body(logs_body: dict | None = None, layout_: str = "default") -> dict:
     """The index body sent at create time: the logs index's settings without its sort, the W2 file's settings and
-    mappings on top (the `_comment` is not sent)."""
+    mappings on top (the `_comment` is not sent). D-416: `layout_` gen is the committed general-engine body."""
+    if layout_ == "gen":
+        with open(GEN_FILE, encoding="utf-8") as f:
+            return json.load(f)
     if logs_body is None:
         with open(LOGS_FILE, encoding="utf-8") as f:
             logs_body = json.load(f)

@@ -7,6 +7,7 @@ import io
 import json
 import math
 import random
+import re
 import types
 from pathlib import Path
 
@@ -31,6 +32,17 @@ def test_version_ip_kept_other_ip_refused():
     assert P_publiccopy.mask(_page("ClickHouse 26.10.5.57"))[0] == _page("ClickHouse 26.10.5.57")
     with pytest.raises(P_publiccopy.Refused, match="IPv4"):
         P_publiccopy.mask(_page("node 10.1.2.3"))
+
+
+def test_a_multi_system_page_declares_its_versions_in_its_own_model():
+    """D-465: the three-way and multi-system combined pages hold their versions at the top of the model (no jobs)."""
+    def page(body):
+        model = {"blocks": [], "versions": {"ch_versions": ["26.10.5.57"], "os_version_number": "3.9.0"}}
+        return ('<html><body>%s<script id="model" type="application/json">%s</script></body></html>'
+                % (body, json.dumps(model)))
+    assert P_publiccopy.mask(page("ClickHouse 26.10.5.57"))[0] == page("ClickHouse 26.10.5.57")
+    with pytest.raises(P_publiccopy.Refused, match="IPv4"):
+        P_publiccopy.mask(page("ClickHouse 26.10.5.57 on 10.1.2.3"))
 
 
 def test_placeholders_are_escaped_in_html_and_raw_in_scripts():
@@ -509,3 +521,50 @@ def test_file_counts_and_the_reread_time_are_recomputed_by_the_check(tmp_path):
     (rdir / "r1-TC-SER-01-os" / "a1" / "result.json").write_text("{}")
     res = combinedcheck.check(kv, str(tmp_path / "raw"), runs, live=live, files=files)
     assert any(d["key"].startswith("file ") for d in res["diffs"])
+
+
+# ------------------------------------------------------------------ D-443: the summary shows P95
+
+def _with_rounds(d):
+    """The merged report's per-round medians and common set (as report.campaign writes them), so P95 is shown."""
+    f = d / "campaign-report.json"
+    doc = json.loads(f.read_text())
+    mg = doc["merged"]
+    for q, m in mg["queries"].items():
+        m["per_stack_os_ms"], m["per_stack_ch_ms"] = [m["os_ms"]], [m["ch_ms"]]
+    r0 = doc["runs"][0]
+    mg["common"] = {"ids": [q for q in r0["scored_ids"] if q not in r0["excluded"]["failed"]]}
+    r0["rounds"] = [1]
+    f.write_text(json.dumps(doc, indent=1))
+    return doc
+
+
+def test_d443_the_summary_shows_p95_and_its_check_recomputes_it(tmp_path, reports):
+    from obench import stats as S_
+    from obench.report import summarycheck
+    for d in reports:
+        _with_rounds(d)
+    out = tmp_path / "s"
+    assert summary.write([str(p) for p in reports], str(out), log=lambda s: None) == 0
+    page = (out / "summary.html").read_text()
+    assert page.count(summary.P95_NOTE) == 1 and "faster, P95 " in page
+    doc = json.loads((reports[0] / "campaign-report.json").read_text())
+    ser = doc["tests"]["per_test"]["TC-SER-01"]["Q2"]
+    o, c = S_.p95(ser["os"]["rounds"]["1"]["ms"]), S_.p95(ser["ch"]["rounds"]["1"]["ms"])
+    m = re.search(r'data-k="cell\|r0\|Q2"[^>]*><b>([^<]*)</b><span>([^<]*)</span>', page)
+    assert m.group(1) == summary.fx(o / c) and m.group(2).startswith("%s/%s" % (summary.fms(o), summary.fms(c)))
+    assert doc["merged"]["overall"]["geomean"] != o / c               # the stored score stays on medians
+    assert summarycheck.check(page, [str(p) for p in reports])["diffs"] == []
+    bad = page.replace(m.group(0), m.group(0).replace("<b>%s</b>" % m.group(1), "<b>%s</b>" % summary.fx(o / c * 1.1)))
+    assert [d[0] for d in summarycheck.check(bad, [str(p) for p in reports])["diffs"]] == ["cell r0 Q2"]
+    page2 = page.replace(summary.P95_NOTE, "")
+    assert "D-441 note" in [d[0] for d in summarycheck.check(page2, [str(p) for p in reports])["diffs"]]
+
+
+def test_d443_a_summary_without_execution_lists_shows_its_medians(tmp_path, reports):
+    from obench.report import summarycheck
+    out = tmp_path / "s"
+    assert summary.write([str(p) for p in reports[:3]], str(out), log=lambda s: None) == 0
+    page = (out / "summary.html").read_text()
+    assert "faster, median " in page and "No execution lists recorded" in page
+    assert summarycheck.check(page, [str(p) for p in reports[:3]])["diffs"] == []

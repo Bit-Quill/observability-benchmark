@@ -90,7 +90,16 @@ def rows(layout: str = "daily") -> tuple:
     return out
 
 
+GEN_NOTE = ('<p class="note"><b>What each system indexes (D-313, D-416).</b> ClickHouse: the ClickStack %s table '
+            '(%s: ORDER BY, PARTITION BY, skip and text indexes). OS-GEN: every field of the mapping is indexed '
+            '(schemas/opensearch/%s, the %s mapping with <code>index: false</code> removed), so it indexes every field '
+            'ClickHouse indexes and fields ClickHouse does not. The field-by-field table is in the OS-OPT job\'s report '
+            '(the same mapping, where its rows that read <code>index: false</code> are indexed here).</p>')
+
+
 def html(concise: bool = False, layout: str = "daily") -> str:
+    if layout == "ch-exact-gen":                     # D-416
+        return GEN_NOTE % ("logs", "otel_logs_local", "gen/obench-logs-gen-index.json", "ch-exact-np")
     rows_ = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
               escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in rows(layout)]
     what = {"ch-exact": "the ch-exact mapping in one logs index (D-367)",
@@ -167,7 +176,9 @@ def spans_rows(layout: str = "improved") -> tuple:
 
 
 def spans_html(concise: bool = False, layout: str = "improved") -> str:
-    """The spans field table of the Improved layout or of improved-np (D-377)."""
+    """The spans field table of the Improved layout or of improved-np (D-377); improved-gen states it in a note."""
+    if layout == "improved-gen":                     # D-416
+        return GEN_NOTE % ("traces", "otel_traces_local", "gen/obench-spans-gen-index.json", "improved-np")
     rows = [[escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d),
              escape(e) if e == "same" else "<b>%s</b>" % escape(e)] for a, b, c, d, e in spans_rows(layout)]
     what = ("the Improved spans index with no ingest pipeline (D-377)" if layout == "improved-np"

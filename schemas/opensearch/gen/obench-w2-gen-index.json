@@ -1,0 +1,153 @@
+{
+  "settings": {
+    "index.number_of_shards": 6,
+    "index.number_of_replicas": 0,
+    "index.codec": "best_compression",
+    "index.sort.field": [
+      "timestamp"
+    ],
+    "index.sort.order": [
+      "asc"
+    ],
+    "analysis": {
+      "char_filter": {
+        "w2_ascii_lower": {
+          "type": "mapping",
+          "mappings": [
+            "A=>a",
+            "B=>b",
+            "C=>c",
+            "D=>d",
+            "E=>e",
+            "F=>f",
+            "G=>g",
+            "H=>h",
+            "I=>i",
+            "J=>j",
+            "K=>k",
+            "L=>l",
+            "M=>m",
+            "N=>n",
+            "O=>o",
+            "P=>p",
+            "Q=>q",
+            "R=>r",
+            "S=>s",
+            "T=>t",
+            "U=>u",
+            "V=>v",
+            "W=>w",
+            "X=>x",
+            "Y=>y",
+            "Z=>z"
+          ]
+        }
+      },
+      "tokenizer": {
+        "w2_non_alnum": {
+          "type": "pattern",
+          "pattern": "[\\u0000-\\u002F\\u003A-\\u0040\\u005B-\\u0060\\u007B-\\u007F]+"
+        }
+      },
+      "analyzer": {
+        "w2_split": {
+          "type": "custom",
+          "char_filter": [
+            "w2_ascii_lower"
+          ],
+          "tokenizer": "w2_non_alnum",
+          "filter": []
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "timestamp": {
+        "type": "date_nanos"
+      },
+      "level": {
+        "type": "keyword"
+      },
+      "message": {
+        "type": "text",
+        "analyzer": "w2_split",
+        "index_options": "docs",
+        "norms": false
+      },
+      "host": {
+        "type": "keyword"
+      },
+      "stream": {
+        "type": "keyword"
+      },
+      "namespace": {
+        "type": "keyword"
+      },
+      "pod": {
+        "type": "keyword"
+      },
+      "container": {
+        "type": "keyword"
+      },
+      "node": {
+        "type": "keyword"
+      },
+      "app": {
+        "type": "keyword"
+      },
+      "app_version": {
+        "type": "keyword"
+      },
+      "pod_ip": {
+        "type": "ip"
+      },
+      "trace_id": {
+        "type": "keyword"
+      },
+      "span_id": {
+        "type": "keyword"
+      },
+      "request_id": {
+        "type": "keyword"
+      },
+      "http_method": {
+        "type": "keyword"
+      },
+      "http_path": {
+        "type": "keyword"
+      },
+      "http_status": {
+        "type": "integer"
+      },
+      "latency_ms": {
+        "type": "double"
+      },
+      "bytes": {
+        "type": "long"
+      },
+      "client_ip": {
+        "type": "ip"
+      },
+      "tls_fingerprint": {
+        "type": "keyword"
+      },
+      "user_id": {
+        "type": "keyword"
+      },
+      "session_id": {
+        "type": "keyword"
+      },
+      "region": {
+        "type": "keyword"
+      },
+      "zone": {
+        "type": "keyword"
+      },
+      "cluster": {
+        "type": "keyword"
+      }
+    }
+  }
+}

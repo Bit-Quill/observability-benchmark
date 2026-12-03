@@ -35,16 +35,26 @@ import copy
 import json
 from pathlib import Path
 
-LAYOUTS = ("current", "improved", "improved-np")
+LAYOUTS = ("current", "improved", "improved-np", "improved-gen")
 DEFAULT = "current"
 # D-377: the layouts created from an Improved spans index file, and the file of each
-IMPROVED = ("improved", "improved-np")
+IMPROVED = ("improved", "improved-np", "improved-gen")
 INDEX_FILES = {"improved": "obench-spans-improved-index.json", "improved-np": "obench-spans-improved-np-index.json"}
+# D-416: improved-gen, the improved-np mapping for a general-engine domain (obench.genlayout), in schemas/opensearch/gen/
+GEN = "improved-gen"
+GEN_INDEX = "gen/obench-spans-gen-index.json"
+NO_PIPELINE = ("improved-np", "improved-gen")
+
+
+def index_file(layout: str) -> str:
+    """The schema file an Improved layout creates its spans index from, relative to schemas/opensearch."""
+    return GEN_INDEX if layout == GEN else "improved/" + INDEX_FILES[layout]
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "improved"
 FILES = {"index": "obench-spans-improved-index.json", "pipeline": "obench-spans-improved-pipeline.json"}
 ATTR_MAPS = (("resource_attributes", "resource_attr_keys", "resource_attr_items"),
              ("span_attributes", "span_attr_keys", "span_attr_items"))
-LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline"}
+LABELS = {"current": "spans: current", "improved": "spans: improved", "improved-np": "spans: improved, no pipeline",
+          "improved-gen": "spans: improved, general engine, every field indexed"}
 # D-387: what the improved-np spans index does not index that ClickHouse does, and the reverse (the summary page)
 NP_FAIRNESS = (
     "The improved-np spans layout runs no ingest pipeline (D-377): the four attribute key and item arrays are in the "
@@ -94,6 +104,8 @@ def pipeline_name(spans: str) -> str:
 
 
 def _file(kind: str, spans: str, layout: str = "improved") -> dict:
+    if kind == "index" and layout == GEN:             # D-416
+        return json.loads((DIR.parent / GEN_INDEX).read_text().replace("{spans}", spans))
     f = INDEX_FILES[layout] if kind == "index" else FILES[kind]
     return json.loads((DIR / f).read_text().replace("{spans}", spans))
 
@@ -110,7 +122,8 @@ def label(env: dict) -> str:
     """Both views' layout label, e.g. `logs: ch-exact daily, spans: improved` (D-320)."""
     from . import oslayout
     lg = {"daily": "logs: ch-exact daily", "ch-exact": "logs: ch-exact single",
-          "ch-exact-np": "logs: ch-exact single, no pipeline"}.get(oslayout.of(env), "logs: single")
+          "ch-exact-np": "logs: ch-exact single, no pipeline",
+          "ch-exact-gen": "logs: ch-exact single, general engine, every field indexed"}.get(oslayout.of(env), "logs: single")
     return "%s, %s" % (lg, LABELS[of(env)])
 
 
@@ -182,3 +195,13 @@ def pipeline_status(o, spans: str) -> str:
 
 def body(spans: str, layout: str = "improved") -> dict:
     return copy.deepcopy(index_file_body(spans, layout))
+
+
+# D-416: the improved-gen layout's text (the improved-np text states index: false and Parquet columns)
+GEN_FAIRNESS = (
+    "The improved-gen spans layout is the improved-np mapping on a general-engine domain with every field indexed "
+    "(D-416): the same fields, types and index sort, no composite or Parquet settings (Lucene, index.codec "
+    "best_compression). The four attribute key and item arrays are mapped and indexed but stay empty, as there is no "
+    "ingest pipeline, while ClickHouse keeps its attribute key and item text indexes; span_name has no text "
+    "sub-field; resource_attributes.rum.sessionId, span_attributes.http.route and every other attribute key are "
+    "indexed.")

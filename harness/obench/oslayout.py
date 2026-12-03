@@ -72,13 +72,22 @@ import re
 import time
 from pathlib import Path
 
-LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-np")
+LAYOUTS = ("single", "daily", "ch-exact", "ch-exact-np", "ch-exact-gen")
 DEFAULT = "single"
 # D-367: the layouts whose PPL logs texts render in the layout's own form (layout_text)
-RENDERED = ("daily", "ch-exact", "ch-exact-np")
+RENDERED = ("daily", "ch-exact", "ch-exact-np", "ch-exact-gen")
 # D-375: the layouts of one logs index with the ch-exact mapping, and the index file of each
-CHEXACT = ("ch-exact", "ch-exact-np")
+CHEXACT = ("ch-exact", "ch-exact-np", "ch-exact-gen")
 CHX_INDEX = {"ch-exact": "obench-logs-chexact-index.json", "ch-exact-np": "obench-logs-chexact-np-index.json"}
+# D-416: ch-exact-gen, the ch-exact-np mapping for a general-engine domain (obench.genlayout), in schemas/opensearch/gen/
+GEN = "ch-exact-gen"
+GEN_INDEX = "gen/obench-logs-gen-index.json"
+NO_PIPELINE = ("ch-exact-np", "ch-exact-gen")
+
+
+def index_file(layout: str) -> str:
+    """The schema file a ch-exact layout creates its logs index from, relative to schemas/opensearch."""
+    return GEN_INDEX if layout == GEN else "chexact/" + CHX_INDEX[layout]
 DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch" / "daily"
 FILES = {"pipeline": "obench-logs-ch-exact-pipeline.json", "template": "obench-logs-ch-exact-template.json",
          "write": "obench-logs-ch-exact-write.json"}
@@ -239,6 +248,8 @@ def write_index_settings(env: dict, logs: str) -> dict:
 
 # ------------------------------------------------------------------ D-367: the ch-exact mapping in one index
 def _chx_file(kind: str, logs: str, layout: str = "ch-exact") -> dict:
+    if kind == "index" and layout == GEN:             # D-416
+        return json.loads((CHX_DIR.parent / GEN_INDEX).read_text().replace("{logs}", logs))
     f = CHX_INDEX[layout] if kind == "index" else CHX_FILES[kind]
     return json.loads((CHX_DIR / f).read_text().replace("{logs}", logs))
 
@@ -854,3 +865,21 @@ def prefilter_text(enter: dict | None, effect: dict | None = None) -> str:
         out += (" The requested configuration (pre-filter %s) was not measured: the daily layout's results here are "
                 "with %s in effect." % (want, val))
     return out
+
+
+# D-416: the ch-exact-gen layout's texts (the ch-exact-np texts state index: false and Parquet columns, which a
+# general-engine domain does not have)
+GEN_FAIRNESS = (
+    "The ch-exact-gen layout is the ch-exact-np mapping on a general-engine domain with every field indexed (D-416): "
+    "the same fields, types, analyzer and index sort, no composite or Parquet settings (the general engine stores "
+    "the documents in Lucene, index.codec best_compression). The six attribute key and item arrays are mapped and "
+    "indexed but stay empty, as there is no ingest pipeline, while ClickHouse keeps ClickStack's six attribute text "
+    "indexes; no query reads those arrays or indexes on either system. attributes.session.id, "
+    "resource.attributes.service.name and every other attribute key are indexed, so this index holds indexes that "
+    "neither ClickStack's table nor the OS-OPT index has.")
+GEN_GEOMETRY_TEXT = CHX_GEOMETRY_TEXT.replace("The ch-exact-np layout keeps the OS-OPT logs", "The ch-exact-gen layout "
+                                              "keeps the OS-GEN logs")
+GEN_SEARCH_TEXT = (
+    "On this layout the attribute filter of Q35's search command (resource.attributes.cloud.region=us-east-*) is "
+    "written as where like(resource.attributes.`cloud.region`, 'us-east-%') (D-314), the text the OS-OPT layouts run, "
+    "so both OpenSearch systems run the same text; the LIKE is the one the ClickHouse text runs.")

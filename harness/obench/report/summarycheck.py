@@ -3,7 +3,11 @@
 
     python -m obench.report.summarycheck <summary.html> <merged report dir or campaign-report.json>...
 
-A second implementation: standard library only, no code shared with summary.py. It reads the same input files,
+A second implementation: no code shared with summary.py or obench.report.p95two. D-443: the P95 figures the page
+shows (heat-map cells, overview, overall results, categories, OpenSearch-faster tables, size charts, largest gaps,
+the P95 ratio column) are recomputed by obench.report.twosyscheck, the independent check of the two-system report's
+P95 figures (its own type-7 P95, geometric means and bootstrap intervals over the same seeds), with the page's query
+set; the formatting rules are written again here. It reads the same input files,
 recomputes every number the page shows (overview rows, heat-map cells and their hover text, category cells, the
 OpenSearch-faster tables, the size charts, the repeat-run figures, the load/storage/answer table, the all-numbers
 rows, every derived statement, the query panels and the SHA-256 of each input) with its own code, and compares the
@@ -23,6 +27,8 @@ import os
 import re
 import statistics
 import sys
+
+from . import twosyscheck as T2
 
 V_CH, V_OS, V_ND = "lower latency: ch", "lower latency: os", "no measurable difference"
 
@@ -86,6 +92,52 @@ def strip(s):
 TIER_ORDER = ["XS", "S", "M", "L", "XL"]
 
 
+NOTE95 = ("Numbers shown are P95; which system is lower and the no-difference band are decided on medians "
+          "(D-441).")
+
+
+def t_dir(r, ch):
+    return tx(r) if (r >= 1) == ch else ("CH " if r >= 1 else "OS ") + tx(r)
+
+
+def t_os(r):
+    return tx(r) if r < 1 else "CH " + tx(r)
+
+
+def t_n(n):
+    return " n=%d" % n if n is not None and n < 20 else ""
+
+
+def f95(a, q):
+    """The shown figures of one query, from twosyscheck's recomputation; the medians when it has none."""
+    E, x = a["E"], a["st"][q]
+    k = "t|q|%s" % q
+    if (k + "|r95") in E:
+        return {"r": E[k + "|r95"][0], "lo": E[k + "|r95|lo"][0], "hi": E[k + "|r95|hi"][0],
+                "o": E[k + "|p95|os"][0], "c": E[k + "|p95|ch"][0], "no": E[k + "|p95|os|n"][0],
+                "nc": E[k + "|p95|ch|n"][0], "p95": True}
+    return {"r": x["r"], "lo": x["lo"], "hi": x["hi"], "o": x["os"].get(50), "c": x["ch"].get(50), "no": None,
+            "nc": None, "p95": False}
+
+
+def t_sub(y):
+    ns = [n for n in (y["no"], y["nc"]) if n is not None]
+    return "%s/%s%s" % (tms(y["o"]), tms(y["c"]), t_n(min(ns)) if ns else "")
+
+
+def t_other(a):
+    """D-459: the overall P95 ratio favours the system the median headline does not."""
+    r, g = a["head"], a["ov95"]
+    return bool(g) and (g[0] >= 1) != (r >= 1)
+
+
+def t_head(a):
+    r, g = a["head"], a["ov95"]
+    if t_other(a):
+        return "%s faster on medians; %s lower at P95, %s" % (who(r), who(g[0]), tx(g[0]))
+    return "%s faster, %s %s" % (who(r), "P95" if g else "median", t_dir(g[0] if g else r, r >= 1))
+
+
 # ---------------------------------------------------------------- inputs, read independently
 def read_run(i, path):
     f = os.path.join(path, "campaign-report.json") if os.path.isdir(path) else path
@@ -142,7 +194,8 @@ def read_run(i, path):
                 else:
                     for p in (50, 90, 99):
                         x[p] = own[p]
-                x[95] = own[95]
+                x[95] = T2._pct95(ms)          # D-443: the exact rule of the shown P95s
+                x["max"] = max(ms)
             fr = list((((s2.get(q) or {}).get(s) or {}).get("rounds") or {}).values())
             x["first"] = fr[0] if fr and fr[0] else None
             x["ffail"] = (q, s) in sf2
@@ -159,6 +212,9 @@ def read_run(i, path):
     scored = [q for q in (r0.get("scored_ids") or []) if q not in failed and q not in unsc and q in mq and q in st
               and st[q].get("r") is not None and st[q]["os"]["n"] and st[q]["ch"]["n"]]
     scored.sort(key=order_key)
+    E = T2.expected(d, ids=scored)
+    all95 = bool(scored) and all(("t|q|%s|r95" % q) in E for q in scored) and "t|ov|r95" in E
+    ov95 = (E["t|ov|r95"][0], E["t|ov|r95|lo"][0], E["t|ov|r95|hi"][0]) if all95 else None
     if len(runs) == 1:
         ov = r0.get("overall") or {}
     else:
@@ -186,7 +242,15 @@ def read_run(i, path):
             "cats": (d.get("merged") or {}).get("categories") or {}, "sfail": d.get("serial_failures") or [],
             "ex": blk.get("examples") or {}, "reasons": r0.get("exclusion_reasons") or {},
             "plan": r0.get("plan") or {}, "code": str((r0.get("record") or {}).get("code_hash") or "")[:12],
-            "path": f}
+            "general": _general(d, run_id), "path": f, "E": E, "ov95": ov95}
+
+
+def _general(d, run_id) -> bool:
+    """D-417, derived here on its own: the run's OpenSearch domain ran the general engine (its hardware record's
+    engine mode, or the domain config's, is GENERAL); runs on another engine are never repeat runs of each other."""
+    o = ((((d.get("systems") or {}).get("hardware") or {}).get(run_id) or {}).get("os") or {})
+    m = o.get("engine_mode") or (o.get("domain_config") or {}).get("engine_mode")
+    return str(m or "").strip().upper() == "GENERAL"
 
 
 def derived(a):
@@ -238,6 +302,7 @@ class Checker:
             if a["head"] and a["sc"] and len(a["d"].get("runs") or []) == 1:
                 self.eq("headline = geomean of ratios %s" % a["key"],
                         abs(geo([a["st"][q]["r"] for q in a["sc"]]) / a["head"] - 1) < 1e-6, True)
+        self.eq("D-441 note", p.count(NOTE95), 1)
         self.overview(p)
         self.cells(p)
         self.cats(p)
@@ -259,11 +324,15 @@ class Checker:
             seen.add(k)
             body = H.unescape(re.sub(r"<[^>]+>", "|", m.group(2)))
             r = a["head"]
-            self.eq("ov text %s" % k, ("%s %s faster" % (who(r), tx(r))) in body, True)
-            self.eq("ov lower %s" % k, ("%s lower latency" % tlow(r)) in body, True)
-            ci = "[%.2f, %.2f]" % (a["lo"], a["hi"]) if a["lo"] is not None else "interval not recorded"
+            g = a["ov95"]
+            v, lo, hi = g if g else (r, a["lo"], a["hi"])
+            self.eq("ov text %s" % k, ("|%s|" % t_head(a)) in body, True)
+            self.eq("ov lower %s" % k, ("%s%s lower latency at %s" % ((who(v) + " ") if t_other(a) else "", tlow(v),
+                                                                       "P95" if g else "the median")) in body, True)
+            ci = "[%.2f, %.2f]" % (lo, hi) if lo is not None else "interval not recorded"
             self.eq("ov ci %s" % k, ci in body, True)
-            for q_ in (90, 95, 99):
+            self.eq("ov median %s" % k, ("median %s" % self.side_txt(r, r)) in body, True)
+            for q_ in (90, 99):
                 self.eq("ov p%d %s" % (q_, k), ("p%d %s" % (q_, self.side_txt(a["pp"][q_], r))) in body, True)
             self.eq("ov first %s" % k, ("first %s" % self.side_txt(a["first"], r)) in body, True)
             self.eq("ov rows %s" % k, ("%s rows · %d queries" % (trows(a["rows"]), len(a["sc"]))) in body, True)
@@ -283,18 +352,20 @@ class Checker:
             x = a["st"][q]
             n += 1
             o50, c50 = x["os"][50], x["ch"][50]
+            y = f95(a, q)
             if q in a["sc"]:
                 v = a["v"].get(q)
                 if v == V_ND:
-                    self.eq("cell nd %s %s" % (k, q), (cls, H.unescape(big)), (" nd", "≈%.2f" % factor(x["r"])))
+                    self.eq("cell nd %s %s" % (k, q), (cls, H.unescape(big)), (" nd", "≈%s%.2f" % ("OS " if y["r"] < 1 else "", factor(y["r"]))))
                 else:
                     self.eq("cell %s %s" % (k, q), (cls, ver, H.unescape(big)),
-                            (None, "os" if v == V_OS else "ch", ("OS " if v == V_OS else "") + tx(x["r"])))
-                self.eq("cell ms %s %s" % (k, q), H.unescape(sub), "%s/%s" % (tms(o50), tms(c50)))
+                            (None, "os" if v == V_OS else "ch",
+                             (("OS " + t_os(y["r"])) if y["r"] < 1 else t_os(y["r"])) if v == V_OS else t_dir(y["r"], True)))
+                self.eq("cell ms %s %s" % (k, q), H.unescape(sub), t_sub(y))
             else:
                 lab = "fail" if q in a["failed"] else ("ref" if q in a["unsc"] else "n/s")
                 self.eq("cell ns %s %s" % (k, q), (cls, H.unescape(big), H.unescape(sub)),
-                        (" ns", tx(x["r"]), "%s · %s/%s" % (lab, tms(o50), tms(c50))))
+                        (" ns", tx(y["r"]), "%s · %s" % (lab, t_sub(y))))
         want = sum(1 for a in self.runs for q, x in a["st"].items() if x.get("r") is not None and x["os"]["n"]
                    and x["ch"]["n"] and q in self.titles_of(a["wl"]))
         self.eq("cell count", n, want)
@@ -305,12 +376,17 @@ class Checker:
             faster = "ClickHouse" if o[50] > c[50] else "OpenSearch"
             ci = "[%.3f, %.3f]" % (x["lo"], x["hi"]) if x["lo"] is not None else "not recorded"
             thr = "%.0f%%" % (x["thr"] * 100) if x["thr"] is not None else "not recorded"
+            y = f95(self.K[k], q)
+            p95 = (" P95 OS %s / CH %s ms, P95 ratio %.3f [%.3f, %.3f]; max OS %s / CH %s ms." % (
+                tms(y["o"]), tms(y["c"]), y["r"], y["lo"], y["hi"], tms(o["max"]), tms(c["max"]))
+                if y["p95"] else " No execution lists recorded: the cell shows the median.")
             self.eq("tip %s %s" % (k, q), all(s in t for s in (
                 "OpenSearch %s ms, ClickHouse %s ms (p50 of %d and %d runs)" % (tms(o[50]), tms(c[50]), o["n"], c["n"]),
                 "%s faster by %s ms (%.0f%% lower latency)" % (faster, tms(abs(o[50] - c[50])),
                                                                100 * (1 - min(o[50], c[50]) / max(o[50], c[50]))),
                 "Ratio %.3f, 95%% interval %s, noise limit %s" % (x["r"], ci, thr),
-                "p90 OS %s / CH %s ms; p99 OS %s / CH %s ms" % (tms(o[90]), tms(c[90]), tms(o[99]), tms(c[99])))), True)
+                "p90 OS %s / CH %s ms; p99 OS %s / CH %s ms." % (tms(o[90]), tms(c[90]), tms(o[99]), tms(c[99])) + p95)),
+                True)
 
     def titles_of(self, wl):
         best = {}
@@ -324,7 +400,8 @@ class Checker:
             k, c, big, n = m.groups()
             a = self.K[k]
             qs = [q for q in a["sc"] if c in ((a["cat"].get("categories") or {}).get(q) or [])]
-            g = geo([a["st"][q]["r"] for q in qs])
+            ys = [f95(a, q) for q in qs]
+            g = geo([y["r"] for y in ys]) if qs and all(y["p95"] for y in ys) else geo([a["st"][q]["r"] for q in qs])
             self.eq("cat %s %s" % (k, c), (H.unescape(big), int(n)), (("OS " if g < 1 else "") + tx(g), len(qs)))
 
     def osm(self, p):
@@ -335,8 +412,11 @@ class Checker:
             x = a["st"][q]
             per[k] = per.get(k, 0) + 1
             cells = [strip(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", m.group(3), re.S)]
-            self.eq("osm %s %s" % (k, q), cells[2:], [tms(x["os"][50]), tms(x["ch"][50]),
-                                                      tms(x["ch"][50] - x["os"][50]), "%s (%s lower)" % (tx(x["r"]), tlow(x["r"]))])
+            y = f95(a, q)
+            self.eq("osm %s %s" % (k, q), cells[2:], [tms(y["o"]) + t_n(y["no"]), tms(y["c"]) + t_n(y["nc"]),
+                                                      tms(y["c"] - y["o"]),
+                                                      ("%s (%s lower)" % (tx(y["r"]), tlow(y["r"]))) if y["r"] < 1
+                                                      else "not at P95 (CH %s)" % tx(y["r"])])
             self.eq("osm verdict %s %s" % (k, q), a["v"].get(q), V_OS)
         for k, n in per.items():
             self.eq("osm rows %s" % k, n, len(self.K[k]["cnt"]["o"]))
@@ -386,6 +466,8 @@ class Checker:
             def fr(s):
                 return tms(s["first"]) if s["first"] else ("failed" if s["ffail"] else "–")
             self.eq("row first %s %s" % (k, q), cells[16], "%s / %s" % (fr(o), fr(c)))
+            y = f95(a, q)
+            self.eq("row p95 ratio %s %s" % (k, q), cells[17], ("%.3f" % y["r"]) if y["p95"] else "–")
         self.eq("row count", n, sum(1 for a in self.runs for x in a["st"].values() if x.get("r") is not None and
                                     x["os"]["n"] and x["ch"]["n"]))
 
@@ -394,7 +476,8 @@ class Checker:
         g = {}
         for a in self.sorted_runs():
             if a["plan"].get("name") and a["plan"].get("hash") and a["code"]:
-                g.setdefault((a["wl"], a["tier"], a["plan"]["name"], a["plan"]["hash"], a["code"]), []).append(a)
+                g.setdefault((a["wl"], a["tier"], a["plan"]["name"], a["plan"]["hash"], a["code"], a["general"]),
+                             []).append(a)
         return g
 
     def abst(self, a, b):
@@ -429,14 +512,13 @@ class Checker:
     def claim_value(self, kind, args):
         R = self.runs
         if kind == "head":
-            a = self.K[args[0]]
-            return "%s %s" % (who(a["head"]), tx(a["head"]))
+            return t_head(self.K[args[0]])
         if kind == "oslist":
             q = self.K[args[0]]["cnt"]["o"]
             return ", ".join(q) if q else "none"
         if kind == "oslistx":
             a = self.K[args[0]]
-            return ", ".join("%s (%s)" % (q, tx(a["st"][q]["r"])) for q in sorted(a["cnt"]["o"],
+            return ", ".join("%s (%s)" % (q, t_os(f95(a, q)["r"])) for q in sorted(a["cnt"]["o"],
                                                                                   key=lambda q: a["st"][q]["r"]))
         if kind == "osn":
             return "%d" % len(self.K[args[0]]["cnt"]["o"])
@@ -454,9 +536,9 @@ class Checker:
             return ", ".join(q) if q else "none"
         if kind == "top":
             a = self.K[args[0]]
-            top = sorted(a["cnt"]["c"], key=lambda q: -a["st"][q]["r"])[:5]
-            return "; ".join("%s %s vs %s ms (%s)" % (q, tms(a["st"][q]["os"][50]), tms(a["st"][q]["ch"][50]),
-                                                      tx(a["st"][q]["r"])) for q in top)
+            top = sorted(a["cnt"]["c"], key=lambda q: -f95(a, q)["r"])[:5]
+            return "; ".join("%s %s vs %s ms (%s)" % (q, tms(f95(a, q)["o"]), tms(f95(a, q)["c"]),
+                                                      t_dir(f95(a, q)["r"], True)) for q in top)
         if kind == "nexec":
             return "{:,}".format(sum(x[s]["n"] for a in R for x in a["st"].values() for s in ("os", "ch")))
         if kind == "tail":
@@ -559,10 +641,11 @@ class Checker:
                     seen.add(a["tier"])
                     tiers.append(a)
             vals = re.findall(r'font-weight="600">([^<]*)</text>', m.group(3))
-            want = [tms(a["st"][q]["os"][50]) for a in tiers] + [tms(a["st"][q]["ch"][50]) for a in tiers]
+            want = [tms(f95(a, q)["o"]) for a in tiers] + [tms(f95(a, q)["c"]) for a in tiers]
             self.eq("mini %s %s" % (k, q), [H.unescape(v) for v in vals], want)
             r = big["st"][q]["r"]
-            self.eq("mini head %s %s" % (k, q), ("%s %s faster" % (who(r), tx(r))) in strip(m.group(3)), True)
+            self.eq("mini head %s %s" % (k, q), ("%s faster, P95 %s" % (who(r), t_dir(f95(big, q)["r"], r >= 1)))
+                    in strip(m.group(3)), True)
 
     def sorted_runs(self):
         def tr(t):

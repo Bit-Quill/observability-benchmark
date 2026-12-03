@@ -5,6 +5,7 @@ The labels of the documents, plans, specs and reports. Each term has one meaning
 | Term | Meaning | Defined in |
 |---|---|---|
 | OS-OPT | Amazon OpenSearch Service with the Optimized engine (`OPTIMIZED`, use case `OBSERVABILITY`): Parquet primary, Lucene secondary format. System id `os`. | [test plan 2](test-plan.md#2-systems-under-test-and-version-pinning) |
+| OS-GEN | Amazon OpenSearch Service with the general engine (engine mode `GENERAL`): Lucene indexes, no Parquet or composite format. System id `os`, like OS-OPT; the reports tell the two apart by the engine mode the run recorded. | [D-417](decisions.md) |
 | CH | Open-source ClickHouse on EC2, official arm64 release, unmodified. | [test plan 2](test-plan.md#2-systems-under-test-and-version-pinning) |
 | ClickStack schema | ClickStack's published tables `otel_logs` and `otel_traces` (`schemas/clickhouse/clickstack/`). System id `cs`; `ch` is the older exporter schema, not in the published runs. | [test plan 3.2](test-plan.md#32-topology) |
 | W1 | Generated OpenTelemetry logs and spans, queries `Q0`-`Q44`. | [workloads](workloads.md) |

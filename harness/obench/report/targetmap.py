@@ -174,3 +174,12 @@ DIFFERENCES = (
     'and totals with the dataset instead.</li></ul>' % (osmapping.typed_summary("logs"), osmapping.typed_summary("spans"),
                                        osmapping.typed_summary("logs", "legacy"),
                                        osmapping.typed_summary("spans", "legacy")))
+
+
+def differences() -> str:
+    """DIFFERENCES for the job being rendered: a general-engine job's leaves out the item on the Optimized engine's
+    index bodies on OpenSearch 3.7 (composite and Parquet settings, D-417)."""
+    from ..systems import is_general
+    if not is_general():
+        return DIFFERENCES
+    return re.sub(r"<li><b>OpenSearch 3\.7\.</b>.*?</li>", "", DIFFERENCES, flags=re.S)

@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-415: three systems on the five kept W1 stacks: ClickHouse 26.10.5.57, OpenSearch 3.9 on the Optimized engine
+# (OS-OPT, each stack's own domain) and OpenSearch 3.9 on the general engine (OS-GEN, the stack's second domain
+# obench-<run>g, created by `python -m obench.osgen create`: same version, service software, nodes, storage, subnet
+# and security group, engine mode GENERAL). The W2 half is campaigns/p1-os39-gen1-w2.yaml.
+# Each stack runs two jobs, one after the other (`needs`):
+#   job 1 (XS, S-A, S-B, M-A, M-B): the published run's job on OS-OPT and ClickHouse (campaigns/p1-os39-np2.yaml,
+#     renamed), both systems loaded fresh;
+#   job 2 (the same group with -GEN): plans/p1-gen1-os-<tier>.yaml on the OS-GEN domain (`params.os_domain: gen`):
+#     TC-ING-01 loads only OpenSearch, in the ch-exact-gen logs and improved-gen spans layouts (D-416: the Optimized
+#     layouts' fields, types, analyzers and sort, every field indexed, no composite or Parquet settings); every other
+#     test runs on OS-GEN and on ClickHouse again, on the tables job 1 loaded (the D-294 data check reads them first).
+# The two OpenSearch systems never run at the same time on one stack, so they share its two clients without a
+# measurement of one overlapping the other's; ClickHouse is measured in both jobs on the same data.
+# Caches: both OpenSearch index caches off on every index; ClickHouse runs every query of the timed units with
+# use_query_condition_cache = 0 and enable_filesystem_cache = 0 (D-321). Cluster settings: each domain holds
+# search.concurrent.max_slice_count equal to its data nodes' processor count (16), set by the operator; the run halts
+# before its first unit otherwise (D-378, D-403). The benchmark sets no cluster setting (D-270).
+# Bind the stacks with `deploy/campaign-add.sh --spec campaigns/p1-os39-gen1.yaml --stack XA=<XA run> --stack SA=<SA
+# run> --stack SB=<SB run> --stack MA=<MA run> --stack MB=<MB run> --tree <commit>`; adding the campaign starts it.
+# The stacks stay up after the rounds (teardown: false).
+schema: obench-campaign/1
+name: p1-os39-gen1
+topology: headline-v2-euw1         # infra/deploy/topologies.yaml: an OS-OPT domain of the stack's own, 3 CH, 2 clients
+region: eu-west-1
+# estimates: job 2 at 1.6x its job 1 until this run measures the OS-GEN load
+estimate_h: 23.4
+pins:
+  az_id: euw1-az2                  # the controller's AZ ID; the stacks' own come from `placements`
+  az_choice: "all five stacks in one AZ ID; every type of the topology is offered in each eu-west-1 AZ ID"
+  os_engine_version: OpenSearch_3.9   # the deploy's --os-version; the guard checks the domain's EngineVersion
+  os_label: OS 3.9                 # the OpenSearch system's name in the reports
+  # the domains' service software build; G-01 rejects a stack on any other build (D-343)
+  os_service_software: OpenSearch_3_9_R20261119-P2
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az2: [XA, SA, SB, MA, MB]
+dataset:
+  tier: M
+  # tiers XS, S and M of dataset v5 (generator seed 42, typed attribute values, D-164); each pin is the SHA-256 of the
+  # tier's manifest, samples/v5/<tier>.manifest.json. Tier XS: 10,006,642 log records and 9,975,987 spans in 21 files;
+  # tier S: 100,116,080 log records and 99,969,540 spans in 201 files; tier M: 1,001,747,257 log records and 999,936,151
+  # spans in 201 files. Each round installs only its own tier on its stack's clients (`params.tiers`). COMPAT's G-15
+  # reads the sample below.
+  tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42, M: datasets/v5/M/42}
+  pins:
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  prebuilt:
+    # the typed bodies built from the M pin above with this tree's document code (D-266 spans sort, D-273 logs
+    # sort; docs/operations.md section 7): 201 objects, 1,001,747,257 log and 999,936,151 span documents,
+    # 145,785,851,051 bytes compressed, code hash 04e1918f07b93d51...
+    M: {prefix: datasets/v5/M/42/os-bulk-d273, manifest_sha256: e4df2930658b9783354d009729de2ce481a4149d223bd4215f8cd6efc180e89d}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# Loader settings frozen from TC-ING-01 loader sweeps on the same instance types and client count (`evidence` names
+# the sweep and when it was frozen): every job's TC-ING-01 loads at them (`loader_from`); tier M also loads the
+# pre-built bodies, at the sweep-pb setting.
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+jobs:
+  # ---------------- XS: job 1 (OS-OPT + ClickHouse) and job 2 (OS-GEN, ClickHouse again) ----------------
+  - {id: p1-gen1-xs, kind: round, stack: XA, plan: plans/p1-np2-full-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 1.5,
+      teardown: false, params: {tiers: [XS], report_group: XS, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+        os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}}}
+  - {id: p1-gen1-xs-gen, kind: round, stack: XA, plan: plans/p1-gen1-os-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 2.4,
+      teardown: false, params: {tiers: [XS], report_group: XS-GEN, os_label: OS 3.9 general engine ch-exact single every field
+          indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}, os_domain: gen}, needs: [p1-gen1-xs]}
+  # ---------------- S-A: job 1 (OS-OPT + ClickHouse) and job 2 (OS-GEN, ClickHouse again) ----------------
+  - {id: p1-gen1-s-a, kind: round, stack: SA, plan: plans/p1-np2-full-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
+      teardown: false, params: {tiers: [S], report_group: S-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+        os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}}}
+  - {id: p1-gen1-s-a-gen, kind: round, stack: SA, plan: plans/p1-gen1-os-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4.0,
+      teardown: false, params: {tiers: [S], report_group: S-A-GEN, os_label: OS 3.9 general engine ch-exact single every field
+          indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}, os_domain: gen}, needs: [p1-gen1-s-a]}
+  # ---------------- S-B: job 1 (OS-OPT + ClickHouse) and job 2 (OS-GEN, ClickHouse again) ----------------
+  - {id: p1-gen1-s-b, kind: round, stack: SB, plan: plans/p1-np2-full-S.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
+      teardown: false, params: {tiers: [S], report_group: S-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+        os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}}}
+  - {id: p1-gen1-s-b-gen, kind: round, stack: SB, plan: plans/p1-gen1-os-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4.0,
+      teardown: false, params: {tiers: [S], report_group: S-B-GEN, os_label: OS 3.9 general engine ch-exact single every field
+          indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}, os_domain: gen}, needs: [p1-gen1-s-b]}
+  # ---------------- M-A: job 1 (OS-OPT + ClickHouse) and job 2 (OS-GEN, ClickHouse again) ----------------
+  - {id: p1-gen1-m-a, kind: round, stack: MA, plan: plans/p1-np2-full-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 9.0,
+      teardown: false, params: {tiers: [M], report_group: M-A, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+        os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}}}
+  - {id: p1-gen1-m-a-gen, kind: round, stack: MA, plan: plans/p1-gen1-os-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 14.4,
+      teardown: false, params: {tiers: [M], report_group: M-A-GEN, os_label: OS 3.9 general engine ch-exact single every field
+          indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}, os_domain: gen}, needs: [p1-gen1-m-a]}
+  # ---------------- M-B: job 1 (OS-OPT + ClickHouse) and job 2 (OS-GEN, ClickHouse again) ----------------
+  - {id: p1-gen1-m-b, kind: round, stack: MB, plan: plans/p1-np2-full-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 9.0,
+      teardown: false, params: {tiers: [M], report_group: M-B, os_label: OS 3.9 Optimized engine ch-exact single no pipeline,
+        os_logs_layout: {layout: ch-exact-np, name: obench-logs-r1}, os_spans_layout: {layout: improved-np, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}}}
+  - {id: p1-gen1-m-b-gen, kind: round, stack: MB, plan: plans/p1-gen1-os-M.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 14.4,
+      teardown: false, params: {tiers: [M], report_group: M-B-GEN, os_label: OS 3.9 general engine ch-exact single every field
+          indexed, os_logs_layout: {layout: ch-exact-gen, name: obench-logs-r1}, os_spans_layout: {layout: improved-gen, name: obench-spans-i1},
+        os_index_caches: 'off', ch_query_settings: {use_query_condition_cache: 0, enable_filesystem_cache: 0}, os_expect_cluster_settings: {
+          search.concurrent.max_slice_count: CPU}, os_domain: gen}, needs: [p1-gen1-m-b]}

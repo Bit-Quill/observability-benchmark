@@ -106,6 +106,19 @@ PURPOSE = {
         "ingest pipeline runs and the four attribute key and item arrays stay empty; span_attributes.http.route "
         "index: false (D-404), no span_name.text, resource_attributes.rum.sessionId not indexed",
         "TC-ING-01 creates it for an improved-np spans run; every timed OS-OPT spans query of such a run reads it"),
+    "opensearch/gen/obench-logs-gen-index.json": (
+        "OS-GEN ch-exact-gen logs index (D-416): the ch-exact-np index file for a general-engine domain, derived by "
+        "obench.genlayout: no composite or Parquet settings and every field indexed (index: false removed); the same "
+        "fields, types, analyzer, sort, 6 shards, best_compression and caches off",
+        "TC-ING-01 creates it for a ch-exact-gen-layout run; every timed OS-GEN logs query of such a run reads it"),
+    "opensearch/gen/obench-spans-gen-index.json": (
+        "OS-GEN improved-gen spans index (D-416): the improved-np index file for a general-engine domain, derived by "
+        "obench.genlayout: no composite or Parquet settings and every field indexed (index: false removed)",
+        "TC-ING-01 creates it for an improved-gen spans run; every timed OS-GEN spans query of such a run reads it"),
+    "opensearch/gen/obench-w2-gen-index.json": (
+        "OS-GEN W2 index (D-416): the W2 body for a general-engine domain, derived by obench.genlayout: no composite or "
+        "Parquet settings and every field indexed (index: false removed); the same fields, analyzer, norms and sort",
+        "TC-ING-01 creates it for a W2 run with os_w2_layout gen; every timed OS-GEN W2 query of such a run reads it"),
     "opensearch/chexact/obench-logs-chexact-pipeline.json": (
         "OS-OPT ch-exact logs layout (D-367): the ingest pipeline that writes the keys and key=value items of the "
         "resource, log and scope attributes into six arrays (the daily pipeline's attribute script, without the "
@@ -133,15 +146,24 @@ def _unit(run_path, suffix):
 
 # ------------------------------------------------------------------ schema files
 
-def schema_files(repo_root, workload: str = "w1") -> list:
+GEN_PREFIX = "opensearch/gen/"           # D-416: the OS-GEN index files (obench.genlayout)
+
+
+def schema_files(repo_root, workload: str = "w1", gen: bool = False) -> list:
     """Every schema file of a workload's runs: [(relative name under schemas/, path)], ClickHouse DDL then OS-OPT
     JSON, sorted. The W2 schemas (schemas/clickhouse/w2/, schemas/opensearch/w2/, D-306) belong to the W2 runs only
-    (workload w2: those files and the logs index body they are built from, D-308)."""
+    (workload w2: those files and the logs index body they are built from, D-308). D-416: the OS-GEN files
+    (schemas/opensearch/gen/) belong to the runs on a general-engine domain only (`gen`): the workload's OS-GEN file
+    or files beside its OS-OPT files."""
     base = os.path.join(repo_root, "schemas")
     out = []
     for sub, pat in (("clickhouse", "**/*.sql"), ("opensearch", "**/*.json")):
         for p in sorted(glob.glob(os.path.join(base, sub, pat), recursive=True)):
             rel = os.path.relpath(p, base).replace(os.sep, "/")
+            if rel.startswith(GEN_PREFIX):
+                if gen and (rel.endswith("-w2-gen-index.json") == (workload == "w2")):
+                    out.append((rel, p))
+                continue
             w2 = rel.split("/")[1] == "w2"
             if (workload == "w2" and (w2 or rel == "opensearch/obench-logs-index.json")) or \
                     (workload != "w2" and not w2):
@@ -149,13 +171,25 @@ def schema_files(repo_root, workload: str = "w1") -> list:
     return out
 
 
-def file_hashes(repo_root=None, workload: str = "w1") -> dict:
+def is_gen(env: dict | None) -> bool:
+    """D-416: a run on a general-engine layout (its env names ch-exact-gen, improved-gen or os_w2_layout gen)."""
+    e = env or {}
+    return ((e.get("os_logs_layout") or {}).get("layout") == "ch-exact-gen" or
+            (e.get("os_spans_layout") or {}).get("layout") == "improved-gen" or e.get("os_w2_layout") == "gen")
+
+
+def lock_gen(lock) -> bool:
+    """A run's versions.lock.json names OS-GEN files (D-416)."""
+    return any(str(k).startswith(GEN_PREFIX) for k in ((lock or {}).get("schema_files") or {}))
+
+
+def file_hashes(repo_root=None, workload: str = "w1", gen: bool = False) -> dict:
     """versions.lock.json `schema_files` (D-125): sha256 of every schema file the run's tree has."""
     if repo_root is None:
         from ..env import REPO
         repo_root = str(REPO)
     out = {}
-    for name, p in schema_files(repo_root, workload):
+    for name, p in schema_files(repo_root, workload, gen):
         with open(p, "rb") as f:
             out[name] = hashlib.sha256(f.read()).hexdigest()
     return out
@@ -175,7 +209,7 @@ def gone_text(repo_root, locks) -> str:
     """D-270: "; the runs also recorded X (sha256 ...), which this tree no longer has" for every schema file a run's
     versions.lock.json names that the repository no longer holds (opensearch/cluster-settings.json, removed by D-270),
     else ""."""
-    have = {n for n, _ in schema_files(repo_root)}
+    have = {n for n, _ in schema_files(repo_root, gen=True)} | {n for n, _ in schema_files(repo_root, "w2", True)}
     old = {}
     for lk in locks:
         for n, h in ((lk or {}).get("schema_files") or {}).items():
@@ -208,8 +242,9 @@ def hash_html(h):
 
 def files_html(repo_root, lock) -> tuple:
     """(html, rows) of every schema file verbatim, with its hash and the run's recorded hash."""
+    from .osengine import keep
     rows, blocks = [], []
-    for name, p in schema_files(repo_root):
+    for name, p in schema_files(repo_root, gen=lock_gen(lock)):
         with open(p, "rb") as f:
             b = f.read()
         h = hashlib.sha256(b).hexdigest()
@@ -217,7 +252,8 @@ def files_html(repo_root, lock) -> tuple:
         txt = b.decode("utf-8", "replace")
         what, used = _purpose(name, txt)
         st = "n/a" if rec is None else ("match" if rec == h else "mismatch")
-        rows.append([escape(name), escape(what), escape(used), hash_html(h),
+        # D-417: a file's description names the engine its layout is for, also in a general-engine job's report
+        rows.append([escape(name), keep(escape(what)), keep(escape(used)), hash_html(h),
                      status_span(st) if rec is not None else '<span class="note">not recorded by this run</span>'])
         blocks.append("<details><summary><code>schemas/%s</code> (%d bytes)</summary><p class=\"note\">%s</p>"
                       "<pre>%s</pre></details>" % (escape(name), len(b), hash_html(h), escape(txt)))
@@ -999,7 +1035,7 @@ def field_map_html(fm, ch_src, os_src) -> str:
 def other_os_files(lock, repo_root=None) -> list:
     """D-248, D-251: the OS-OPT index files whose sha256 the run recorded differs from this tree's."""
     rec = (lock or {}).get("schema_files") or {}
-    here = file_hashes(repo_root)
+    here = file_hashes(repo_root, gen=lock_gen(lock))
     return sorted(k for k, v in rec.items() if k.startswith("opensearch/obench-") and k in here and here[k] != v)
 
 
@@ -1229,7 +1265,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
     doc = {"ch_live": {i["id"]: i["ch"] for i in infos}, "ch_identical_across_rounds": ch_same,
            "os_identical_across_rounds": os_same, "field_map_issues": fm["issues"],
            "run_schema_files": run_schema_files(infos),                     # D-286: what the runs recorded
-           "build_tree_schema_files": file_hashes(repo_root)}               # the tree that built this report
+           "build_tree_schema_files": file_hashes(repo_root, gen=lock_gen(first["lock"]))}               # the tree that built this report
     return html, doc
 
 

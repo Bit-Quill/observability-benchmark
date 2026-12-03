@@ -456,10 +456,181 @@ def trace_ids_os(run_query, index: str, signal: str, single: str) -> tuple:
 RETRY_TRIES = 2
 RETRY_WAIT_S = 30.0
 
+# D-420: on a general-engine domain (obench.osgen) a whole-index scripted aggregation over 100M rows runs past the
+# engine's one-minute search timeout and a distinct count of a whole index's trace ids past the five-minute request
+# limit, so the same values are read in pieces that each stay well inside them: the totals per hour of the signal's
+# time field (summed; the pieces' rows must add up to the index's rows), the trace ids in prefix partitions sized
+# from the rows with a trace id (GEN_PART_ROWS per partition) through a prefix filter the engine answers from the
+# keyword's terms. An OPTIMIZED domain is read as before.
+GEN_WINDOW_S = 3600
+GEN_PART_ROWS = 400_000
+# D-440: a general-engine search that runs past that timeout answers HTTP 200 with what it had read by then (seen at
+# tier M: hourly totals windows of ~6M rows missed 2,963,632 of 1,001,747,257 rows). Each window's reading is therefore
+# checked against the window's own row count, a plain count the engine answers from the index, and a window whose
+# reading misses rows is read again as GEN_SPLIT equal parts, down to GEN_MIN_WINDOW_S. The day groups, read over the
+# whole index in one statement, are read the same way per window when they do not add up to the index's rows.
+GEN_SPLIT = 6
+GEN_MIN_WINDOW_S = 60
+TIME_FIELD = {"logs": "`@timestamp`", "spans": "timestamp", "w2": "timestamp"}
+
+
+def is_gen(env: dict | None) -> bool:
+    return str(((env or {}).get("os") or {}).get("engine_mode") or "").upper() == "GENERAL"
+
+
+def gen_depth(rows_with_trace: int) -> int:
+    """Hex digits of the first trace-id partitions: the fewest that keep GEN_PART_ROWS rows or fewer per partition."""
+    d = 1
+    while d < MAX_PREFIX and rows_with_trace / (16 ** d) > GEN_PART_ROWS:
+        d += 1
+    return d
+
+
+def os_trace_partition_gen(index: str, signal: str, prefix: str) -> str:
+    """D-420: one prefix partition of the trace ids on a general-engine domain: a like() prefix, which the engine
+    answers through the keyword's terms (a case-insensitive prefix; the generated ids are lower-case hex, and the
+    partitions' rows are checked against the rows with a trace id)."""
+    f = trace_field(signal)
+    return ("source=%s | where %s != '' and like(%s, '%s%%') | stats count() as c by %s | "
+            "stats count() as n, sum(c) as rows" % (index, f, f, prefix, f))
+
+
+def os_window(text: str, signal: str, a: str, b: str) -> str:
+    """A totals statement restricted to [a, b) of the signal's time field."""
+    head, rest = text.split(" | ", 1)
+    f = TIME_FIELD[signal]
+    return "%s | where %s >= '%s' and %s < '%s' | %s" % (head, f, a, f, b, rest)
+
+
+def _iso_s(ms: int) -> str:
+    import datetime as dt
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def trace_ids_gen(run_query, index: str, signal: str) -> tuple:
+    """(distinct trace ids, record) of one index on a general-engine domain (D-420)."""
+    cq = os_trace_rows(index, signal)
+    c = run_query(cq, "trace_rows")
+    if not c.ok:
+        raise RowCheckUnreadable("row check on %s (trace_rows): %s" % (index, c.error),
+                                 {"query": cq, "http_status": c.http_status, "error": c.error})
+    total = int(c.rows[0][0]) if c.rows else 0
+    depth = gen_depth(total)
+    rec = {"partitioned": True, "engine": "general", "queries": 1, "depth": depth, "partitions": {}, "split": []}
+    todo, n, rows = ["".join(x) for x in _prefixes(depth)], 0, 0
+    while todo:
+        p = todo.pop(0)
+        q = os_trace_partition_gen(index, signal, p)
+        t0 = time.monotonic()
+        x = run_query(q, "trace_ids-%s" % p)
+        rec["queries"] += 1
+        if x.ok:
+            v = dict(zip(x.columns, x.rows[0])) if x.rows else {"n": 0, "rows": 0}
+            rec["partitions"][p] = {"n": int(v.get("n") or 0), "rows": int(v.get("rows") or 0),
+                                    "s": round(time.monotonic() - t0, 2)}
+            n += rec["partitions"][p]["n"]
+            rows += rec["partitions"][p]["rows"]
+            continue
+        if len(p) < MAX_PREFIX:              # any failure of a piece is answered by smaller pieces
+            rec["split"].append({"prefix": p, "http_status": x.http_status, "error": str(x.error)[:200]})
+            todo = [p + h for h in HEX] + todo
+            continue
+        raise RowCheckUnreadable("row check on %s (trace_ids, partition %s): %s" % (index, p, x.error),
+                                 {"query": q, "http_status": x.http_status, "error": x.error})
+    rec.update(rows_with_trace=total, rows_in_partitions=rows)
+    if rows != total:
+        raise RowCheckUnreadable("row check on %s (trace_ids): the partitions hold %d rows, the index %d rows with a "
+                                 "trace id (a trace id outside the hex digits)" % (index, rows, total),
+                                 {"query": cq, "http_status": c.http_status, "error": None})
+    return n, rec
+
+
+def _prefixes(depth: int):
+    import itertools
+    return itertools.product(HEX, repeat=depth)
+
+
+def os_window_count(index: str, signal: str, a: str, b: str) -> str:
+    """D-440: the plain row count of [a, b) of the signal's time field."""
+    f = TIME_FIELD[signal]
+    return "source=%s | where %s >= '%s' and %s < '%s' | stats count() as rows" % (index, f, a, f, b)
+
+
+def gen_windows(run, index: str, signal: str, lo: int, hi: int, text: str, rows_of, rec: dict, tag: str):
+    """D-440: the readings of `text` over [lo, hi] in windows of GEN_WINDOW_S, each restricted to its window and
+    checked against the window's own row count; a window whose reading holds fewer (or more) rows is read again as
+    GEN_SPLIT equal parts (recorded in rec["split"]), down to GEN_MIN_WINDOW_S. Yields each complete reading."""
+    step0 = GEN_WINDOW_S * 1000
+    t = lo // step0 * step0
+    todo = []
+    while t <= hi:
+        todo.append((t, t + step0))
+        t += step0
+    while todo:
+        t, u = todo.pop(0)
+        a, b = _iso_s(t), _iso_s(u)
+        c = run(os_window_count(index, signal, a, b), "%s-count-%d" % (tag, rec["windows"]))
+        want = int(c.rows[0][0] or 0) if c.rows else 0
+        rec["windows"] += 1
+        if not want:
+            continue
+        q = os_window(text, signal, a, b)
+        w = run(q, "%s-%d" % (tag, rec["windows"]))
+        got = rows_of(w)
+        if got == want:
+            yield w
+            continue
+        step = (u - t) // GEN_SPLIT
+        if step < GEN_MIN_WINDOW_S * 1000:
+            raise RowCheckUnreadable("row check on %s (%s): the window %s to %s holds %d rows, its reading %d" % (
+                index, tag, a, b, want, got), {"query": q, "http_status": getattr(w, "http_status", None),
+                                               "error": None})
+        rec.setdefault("split", []).append({"read": tag, "from": a, "to": b, "rows": want, "rows_read": got})
+        todo = [(t + i * step, u if i == GEN_SPLIT - 1 else t + (i + 1) * step) for i in range(GEN_SPLIT)] + todo
+
+
+def _first_row(r) -> dict:
+    return dict(zip(r.columns, r.rows[0])) if r.rows else {}
+
+
+def bounds_gen(run, index: str, signal: str) -> tuple:
+    f = TIME_FIELD[signal]
+    bv = _first_row(run("source=%s | stats count() as rows, min(%s) as tmin, max(%s) as tmax" % (index, f, f),
+                        "bounds"))
+    return int(bv.get("rows") or 0), _ms(bv.get("tmin")), _ms(bv.get("tmax"))
+
+
+def totals_gen(run, index: str, signal: str, text: str) -> tuple:
+    """D-420: the totals of one index on a general-engine domain, read per window of its time field (gen_windows,
+    D-440) and combined (rows and sums added, min and max kept); the windows must hold the index's rows.
+    -> (values, record)."""
+    rows, lo, hi = bounds_gen(run, index, signal)
+    out = {"rows": 0}
+    rec = {"windows": 0, "window_s": GEN_WINDOW_S, "rows": rows, "lo": lo, "hi": hi}
+    if rows:
+        for w in gen_windows(run, index, signal, lo, hi, text, lambda r: int(_first_row(r).get("rows") or 0), rec,
+                             "totals"):
+            v = _first_row(w)
+            for k, x in v.items():
+                if k == "tmin":
+                    out[k] = x if out.get(k) is None or (x is not None and _ms(x) < _ms(out[k])) else out[k]
+                elif k == "tmax":
+                    out[k] = x if out.get(k) is None or (x is not None and _ms(x) > _ms(out[k])) else out[k]
+                else:
+                    out[k] = (out.get(k) or 0) + int(x or 0)
+    if out["rows"] != rows:
+        raise RowCheckUnreadable("row check on %s (totals): the hourly windows hold %d rows, the index %d" % (
+            index, out["rows"], rows), {"query": text, "http_status": None, "error": None})
+    return out, rec
+
 
 def retryable(r) -> bool:
-    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`)."""
+    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`), or (D-461) one that
+    got no HTTP answer because the connection failed (the backend's error starts with `connection:`, e.g. the domain
+    closed it without a response). A timeout is not retried."""
     e = str(getattr(r, "error", "") or "")
+    if getattr(r, "http_status", None) is None and e.startswith("connection:"):
+        return True
     return getattr(r, "http_status", None) == 503 and re.search(r'"retryable"\s*:\s*true', e) is not None
 
 
@@ -471,8 +642,9 @@ def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) 
 
     def query(text, tag):
         # D-304: a reading the engine answers 503 with `"retryable": true` (a node dropped the query stream under
-        # memory pressure; nothing restarted) is read again after RETRY_WAIT_S, at most RETRY_TRIES times; the
-        # attempts are recorded. Every other failure is final at once.
+        # memory pressure; nothing restarted) is read again after RETRY_WAIT_S, at most RETRY_TRIES times; D-461: so
+        # is a reading whose connection closed with no HTTP answer. The attempts are recorded. Every other failure
+        # is final at once.
         for k in range(RETRY_TRIES + 1):
             r = be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
             if r.ok or not retryable(r) or k == RETRY_TRIES:
@@ -486,14 +658,31 @@ def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) 
             raise RowCheckUnreadable("row check on %s (%s): %s" % (index, tag, r.error),
                                      {"query": text, "http_status": r.http_status, "error": r.error})
         return r
-    r = run(q["groups"], "groups")
-    ci = {c: r.columns.index(c) for c in list(q["group_cols"]) + ["n"]}
-    groups = Counter()
-    for row in r.rows:
-        s, d, g = (row[ci[c]] for c in q["group_cols"])
-        groups[_key(s, str(d)[:10], "" if g is None else int(g) if signal == "logs" else g)] += int(row[ci["n"]])
-    t = run(q["totals"], "totals")
-    v = dict(zip(t.columns, t.rows[0]))
+    def add_groups(r, groups):
+        ci = {c: r.columns.index(c) for c in list(q["group_cols"]) + ["n"]}
+        for row in r.rows:
+            s, d, g = (row[ci[c]] for c in q["group_cols"])
+            groups[_key(s, str(d)[:10], "" if g is None else int(g) if signal == "logs" else g)] += int(row[ci["n"]])
+        return groups
+    groups = add_groups(run(q["groups"], "groups"), Counter())
+    gen = is_gen(env)
+    if gen:                                   # D-420
+        v, wrec = totals_gen(run, index, signal, q["totals"])
+        if sum(groups.values()) != wrec["rows"]:
+            # D-440: the whole-index groups reading missed rows (a search past the engine's time limit): read per window
+            wrec["groups_whole_index"] = sum(groups.values())
+            groups, grec = Counter(), {"windows": 0}
+            for w in gen_windows(run, index, signal, wrec["lo"], wrec["hi"], q["groups"],
+                                 lambda r: sum(int(x[r.columns.index("n")] or 0) for x in r.rows), grec, "groups"):
+                add_groups(w, groups)
+            wrec["groups_read"] = grec
+            if sum(groups.values()) != wrec["rows"]:
+                raise RowCheckUnreadable("row check on %s (groups): the windows hold %d rows, the index %d" % (
+                    index, sum(groups.values()), wrec["rows"]), {"query": q["groups"], "http_status": None,
+                                                                 "error": None})
+    else:
+        t = run(q["totals"], "totals")
+        v = dict(zip(t.columns, t.rows[0]))
     tot = {"rows": int(v["rows"]), "ts_min_ms": _ms(v.get("tmin")), "ts_max_ms": _ms(v.get("tmax"))}
     for c in (LOG_PLACED if signal == "logs" else SPAN_PLACED if signal == "spans" else ()):
         tot[c] = int(v.get(c) or 0)
@@ -504,8 +693,13 @@ def read_os(env: dict, index: str, signal: str, backend=None, sleep=time.sleep) 
         tot["duration_mod_p"] = int(v.get("duration_mod_p") or 0)
     else:
         tot["access_lines"] = int(v.get("access_lines") or 0)
-    tot["trace_ids"], trec = trace_ids_os(query, index, signal, q["trace_ids"])
+    if gen:
+        tot["trace_ids"], trec = trace_ids_gen(query, index, signal)
+    else:
+        tot["trace_ids"], trec = trace_ids_os(query, index, signal, q["trace_ids"])
     out = {"groups": dict(sorted(groups.items())), "index": index, "totals": tot}
+    if gen:
+        out["totals_read"] = wrec             # D-420: how the totals were read (not compared)
     if trec.get("partitioned"):
         out["trace_ids_read"] = trec          # D-178: how the count was read (not compared)
     if retries:

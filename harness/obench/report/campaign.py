@@ -65,6 +65,21 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
         return _run_summary(path, build_dir)
 
 
+def load_override_state(path: str, s: str, r, res: dict | None) -> dict | None:
+    """D-448: what a rerun of round r's load unit of system s asked for, checked against the current attempt's own
+    load records (obench.loadapplied); None without a request. D-458: an OpenSearch load unit only, with `source`
+    "job" for a job's own override (D-455), as campaign_tests.override_state."""
+    from .. import loadapplied
+    ad, att = loadapplied.current_attempt(os.path.join(path, "r%s-TC-ING-01-%s" % (r, s)))
+    req = loadapplied.requested_for(s, res, att)
+    if not req:
+        return None
+    st = loadapplied.status(ad or "", req)
+    if loadapplied.source(path, att) == "job":
+        st["source"] = "job"
+    return st
+
+
 def _run_summary(path: str, build_dir: str | None = None) -> dict:
     import tempfile
     from .build import build
@@ -87,10 +102,19 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
     # again here would read a run folder synced without its telemetry (D-113) and fail G-10, dropping the unit's
     # samples from the scores and the confidence intervals
     m = RunModel(path, recorded_gates=True)
-    ing = {}
+    ing, lovs, lovs_na, lsrc = {}, {}, {}, {}
     for s in ("os", "ch"):
         for r in m.rounds("TC-ING-01"):
             res = m.scored_result("TC-ING-01", s, r) or {}
+            # D-437, D-446: a rerun's load ran with an override of its settings; D-448: only what the load's own
+            # records show applied counts as applied
+            st = load_override_state(path, s, r, res)
+            if st and st["applied"]:
+                lovs["%s|%s" % (s, r)] = st["applied"]
+            if st and st["not_applied"]:
+                lovs_na["%s|%s" % (s, r)] = st["not_applied"]
+            if st and st.get("source") == "job":             # D-458: a job's own override (D-455)
+                lsrc["%s|%s" % (s, r)] = "job"
             if res.get("rows_per_s"):
                 ing[s] = {"rows_per_s": res["rows_per_s"], "all_targets_rows_per_s": res.get("all_targets_rows_per_s"),
                           "loader": res.get("loader_setting"), "round": r}
@@ -124,6 +148,12 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             **({"warmup_failures": wf} if wf else {}),
             # D-294: only for a round without a load unit, so other summaries are unchanged
             **({"reused_data": rr} if rr else {}),
+            # D-446: only for a run with a rerun's load-setting override, so other summaries are unchanged
+            **({"load_overrides": lovs} if lovs else {}),
+            # D-448: only for a run whose rerun asked for settings its load did not run with
+            **({"load_overrides_not_applied": lovs_na} if lovs_na else {}),
+            # D-458: only for a run whose override is its job's own (D-455), so other summaries are unchanged
+            **({"load_overrides_source": lsrc} if lsrc else {}),
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
             **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
@@ -817,6 +847,30 @@ def earlier_cost_html(cost: dict) -> str:
     return ('<p class="note">Earlier attempts (D-213): %s.</p>' % "; ".join(rows)) if rows else ""
 
 
+def _overrides_text(ovs, applied=True, src=None) -> str:
+    """D-446: the settings a rerun's load ran with in place of the loader setting, per system and round; D-448
+    (`applied` False): the settings a rerun asked for that its load's own records do not show applied. D-458: `src`,
+    the run summary's load_overrides_source: the keys whose override is the job's own (D-455), named apart."""
+    if not ovs:
+        return ""
+    from .campaign_tests import NAME, override_text
+    src = src or {}
+    one = lambda k, v, so: "%s round %s: %s" % (NAME.get(k.split("|")[0], k.split("|")[0]), k.split("|")[1],  # noqa
+                                                override_text(v, so))
+    rr = {k: v for k, v in ovs.items() if src.get(k) != "job"}
+    jb = {k: v for k, v in ovs.items() if src.get(k) == "job"}
+    out = ""
+    if rr:
+        out += ("; applied to a rerun's load (D-437, D-446): " if applied else
+                "; requested for a rerun's load, not applied, the load ran with the setting above (D-448): ") + \
+            "; ".join(one(k, v, None) for k, v in sorted(rr.items()))
+    if jb:
+        out += ("; set for the job's loads (D-455): " if applied else
+                "; set for the job's loads, not applied, the load ran with the setting above (D-448): ") + \
+            "; ".join(one(k, v, "job") for k, v in sorted(jb.items()))
+    return out
+
+
 def _stack_rows(runs, common=None):
     """One row per run; `common`: each run's scores over the common query set (D-114), shown before its own set."""
     rows = []
@@ -832,7 +886,9 @@ def _stack_rows(runs, common=None):
                      _n0((r["ingest"].get("os") or {}).get("rows_per_s")),
                      _n0((r["ingest"].get("ch") or {}).get("rows_per_s")),
                      escape(_kv((r["record"] or {}).get("loader_setting") or (r["ingest"].get("os") or {}).get(
-                         "loader"))),
+                         "loader")) + _overrides_text(r.get("load_overrides"), src=r.get("load_overrides_source"))
+                            + _overrides_text(r.get("load_overrides_not_applied"), applied=False,
+                                              src=r.get("load_overrides_source"))),
                      # D-260: a run whose env holds no service software (an external domain) says so, not "None"
                      escape(str(r["service_software"])) if r.get("service_software") is not None else "not recorded",
                      len(r.get("invalid_units") or []),
@@ -1189,12 +1245,15 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     has = {s: any(os.path.isdir(p) and any(u.endswith("-" + s) for u in os.listdir(p)) for p in run_paths)
            for s in ("ch", "cs")}
     out = None
-    for s, both in comparisons(has["ch"], has["cs"]):
-        with ch_schema(s, both):
-            p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
-                                    secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
-                                    repro_post_path, attempts_path)
-            out = out or p
+    from ..systems import os_engine
+    from .osengine import runs_mode
+    with os_engine(runs_mode(run_paths)):            # D-417: the rounds' engine mode names their OpenSearch system
+        for s, both in comparisons(has["ch"], has["cs"]):
+            with ch_schema(s, both):
+                p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
+                                        secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
+                                        repro_post_path, attempts_path)
+                out = out or p
     return out
 
 
@@ -1268,17 +1327,31 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                  '(rounds that started after a change run the later tree, D-85). The common set is the queries every '
                  'round kept (D-114); the own set is the queries that round\'s answer gate kept.</p>'
                  + table(head, _stack_rows(runs, mg["per_run"]))))
+    from . import p95two
+    P95 = p95two.block({"runs": runs, "merged": mg, "tests": ct["data"]})      # D-442: the P95 figures shown
+    pv, pms, px = concise._pv, concise._ms, concise._x
+
+    def p95cat(k):
+        g = P95["cats"].get(k)
+        return pv("t|cat|%s|r95" % k, g, px(g)) if g else "n/a"
+
+    def p95ov():
+        o9 = P95["overall"]
+        return ("%s [%s, %s]" % (pv("t|ov|r95", o9["geo"], px(o9["geo"])), pv("t|ov|r95|lo", o9["lo"], px(o9["lo"])),
+                                 pv("t|ov|r95|hi", o9["hi"], px(o9["hi"])))) if o9["geo"] else "n/a"
+
     def crows(ks):
-        return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), _f(v["geomean"]), _f(v["spread"]),
+        return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), p95cat(k), _f(v["geomean"]), _f(v["spread"]),
                  ", ".join(_f(x) for x in v["per_stack"]), ", ".join(_f(x) for x in v["per_stack_own"])]
                 for k, v in mg["categories"].items() if k in ks]
     o = mg["overall"]
-    lrows = crows(CATS.levels()) + [["all (%d queries)" % o["n"], _f(o["geomean"]), _f(o["spread"]),
+    lrows = crows(CATS.levels()) + [["all (%d queries)" % o["n"], p95ov(), _f(o["geomean"]), _f(o["spread"]),
                                      ", ".join(_f(x) for x in o["per_stack"]),
                                      ", ".join("%s (%s)" % (_f(x), n if n is not None else "-")
                                                for x, n in zip(o["per_stack_own"], o["n_own"]))]]
     urows = crows(CATS.use_cases())
-    chead = ["OS-OPT/CH geomean", "between-round spread", "per round", "per round, own set (not merged)"]
+    chead = ["OS-OPT/CH P95 ratio, geomean (shown)", "OS-OPT/CH median geomean (the score)", "between-round spread",
+             "per round", "per round, own set (not merged)"]
     cview = [dict(p, run_id=r["run_id"]) for p, r in zip(mg["per_run"], runs)]
     from . import envinfo
     from ..catalog import REPO_ROOT as _ROOT
@@ -1296,7 +1369,9 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
                  'same %d queries, the ones every round kept (D-114, listed in the next section with the exclusions); '
                  'each round\'s own-set figure, over the queries its answer gate kept, is shown beside it and does not '
-                 'enter the merged figures. %s</p>' % (mg["common"]["n"], CATS.NOTE) + QLAYOUT_NOTE
+                 'enter the merged figures. %s The first column is the geometric mean of the per-query P95 ratios '
+                 '(D-442); every other column is on medians. %s</p>' % (mg["common"]["n"], CATS.NOTE, concise.P95_NOTE)
+                 + QLAYOUT_NOTE
                  + viz.categories(cview, mg) + "<h3>By level</h3>" + table(["level"] + chead, lrows)
                  + "<h3>By use case</h3>" + table(["use case"] + chead, urows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
@@ -1318,17 +1393,38 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     prev = any(r.get("ch_layout_previous") for r in runs)
     er = extra_round(runs)
     from . import readings_html
+    def p95q(q, s):
+        x = P95["q"].get(q) or {}
+        if x.get(s) is None:
+            return "n/a"
+        k = "t|q|%s|p95|%s" % (q, s)
+        n = x.get("n_" + s)
+        return ("n", pv(k, x[s], pms(x[s])) + ((" " + pv(k + "|n", n, "n=%d" % n)) if n and n < 20 else ""))
+
+    def r95q(q):
+        x = P95["q"].get(q) or {}
+        if x.get("ratio") is None:
+            return "n/a"
+        k = "t|q|%s|r95" % q
+        c = _ratio_cell((mg["queries"].get(q) or {}).get("geomean"))
+        return (c[0] if isinstance(c, tuple) else "n", "%s [%s, %s]" % (
+            pv(k, x["ratio"], px(x["ratio"])), pv(k + "|lo", x["lo"], px(x["lo"])), pv(k + "|hi", x["hi"], px(x["hi"]))))
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
-        chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
+        chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q),
+              p95q(q, "os"), p95q(q, "ch"), r95q(q), _f(v["geomean"]), _f(v["spread"]), v["n"],
               ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
-    secs.append(("queries", "Latency per query", mfl + '<p class="note">Levels: %s. OS-OPT/CH ratio of the hot medians per '
-                 'query, by level; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
-                 'latency). Each query id opens its texts on both systems, its latency per round and its answer '
-                 'check. Click a column heading to sort.</p>' % ", ".join(
+    secs.append(("queries", "Latency per query", mfl + ('<p class="note">Levels: %s. Per query, each system\'s P95 '
+                 'of its timed executions (n=&hellip; where a round had fewer than 20; the geometric mean over the '
+                 'rounds) and the OS-OPT/CH P95 ratio with its 95%% interval (D-442); the median ratio per query, the '
+                 'chart, the spread and the per-round ratios are the scored medians. Above 1: CH lower latency (the '
+                 'coloured edge of a ratio cell marks the system with the lower latency, decided on medians). ' +
+                 concise.P95_NOTE + ' Each query id opens its texts on both systems, its latency per round and its answer '
+                 'check. Click a column heading to sort.</p>') % ", ".join(
                      "<!--x:cat:%s=%s-->" % (k, CATS.short(k)) for k in mg["categories"] if k.startswith("lvl"))
                  + viz.ratios(mg["queries"], campaign_tests._qkey)
-                 + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
-                                                     "per round"], qrows) + "</div>" + extra_round_html(er)))
+                 + '<div class="sortable">' + table(["query", "OS-OPT P95 ms", "CH P95 ms", "OS-OPT/CH P95 ratio [95% CI]",
+                                                     "median ratio (the score)", "between-round spread", "rounds",
+                                                     "per round (median)"], qrows) + "</div>" + extra_round_html(er)))
     secs += ct["head"]
     ing2 = ingest_same_rows(list(run_paths) + list(post_paths or []))
     if ing2:
@@ -1429,6 +1525,17 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                     "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",
                     "knees": "throughput"}
     glance = reused_mod.html(doc.get("reused_data")) + ex.glance(deviation)       # D-294: the rerun's scope first
+    if P95["overall"]["geo"]:          # D-442: the P95 reading of the headline, which stays on medians
+        w95 = concise.p95_against(mg["overall"].get("geomean"), P95["overall"]["geo"])
+        glance += ('<p class="note" id="p95-glance">P95: OS-OPT/CH P95 ratio, geometric mean over the %d queries of the '
+                   'headline, %s; per round %s.%s %s</p>' % (P95["overall"]["n"], p95ov(), ", ".join(
+                       pv("t|ov|r95|%d" % i, x, px(x)) for i, x in enumerate(P95["overall"]["per_stack"]) if x),
+                       # D-459: said plainly when P95 favours the system the medians do not
+                       (" The two point different ways: on medians, which decide, %s has the lower hot latency; at "
+                        "P95 %s is lower." % (concise._pd("t|ov|side50", "ch" if w95 == "os" else "os",
+                                                          concise.NAME["ch" if w95 == "os" else "os"]),
+                                              concise._pd("t|ov|side95", w95, concise.NAME[w95]))) if w95 else "",
+                       concise.P95_NOTE))
     add_readings(secs, ex)
     body = "".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
         '<p class="note grpref">Test group: <!--x:grp:%s=%s--></p>' % (group_of_sec[a], escape(dict(
@@ -1449,19 +1556,31 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                          ('<p class="note" id="workload"><b>%s</b></p>' % escape(doc["workload"]["note"])
                           if doc.get("workload") else ""), comparison_banner(out_dir),
                          panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
-    from . import extos
+    from . import extos, ossystem
     ext_label = extos.label_of_runs(run_paths)          # D-171: None unless a round ran on an external domain or
     ext = extos.external_of_runs(run_paths)             # its spec pins a label (then only the name changes)
+    oss = ossystem.of_runs(runs)                        # D-453: the job's os_system names the system instead
+    if ossystem.label(oss):
+        ext_label = ossystem.label(oss)
     if ext_label:
         html = extos.relabel(html, ext_label, ext)
         if ext:
             html = html.replace("</header>", "</header>" + extos.note_html(extos.env_of(run_paths[0])), 1)
+    from ..systems import is_general, os_mode
+    from . import osengine
+    html = osengine.relabel(html, os_mode())          # D-417: a general-engine job's names; unchanged for OPTIMIZED
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     with open(p, "w") as f:
         f.write(html)
     if ext_label:          # D-177: the JSON names the external target as the pages do; else written as before
         txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label, ext), indent=1, default=str)
+    if is_general():       # D-417: and the general engine's names; an OPTIMIZED job's JSON is written as before
+        txt = json.dumps(osengine.relabel_obj(json.loads(txt), os_mode()), indent=1, default=str)
+    if oss:                # D-453: the record of each round's os_system, kept as written (no relabelling)
+        _d = json.loads(txt)
+        _d.setdefault("systems", {})["os_system"] = oss
+        txt = json.dumps(_d, indent=1, default=str)
     known = account_fills(run_paths)            # D-203: values recorded as <account>, filled from the stack's env
     txt = fill_accounts(txt, known)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
@@ -1470,7 +1589,12 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     cp = concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     if ext_label:
         extos.relabel_file(cp, ext_label, ext)
+    osengine.relabel_file(cp, os_mode())
     fill_files(out_dir, known)
+    from . import twosyscheck           # D-442: the build refuses a P95 figure the independent check does not reproduce
+    chk = twosyscheck.check_dir(out_dir)
+    if chk["differences"]:
+        raise RuntimeError("P95 check of %s: %d differences, first %s" % (out_dir, chk["differences"], chk["diffs"][:3]))
     return p
 
 

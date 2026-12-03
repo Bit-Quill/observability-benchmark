@@ -289,15 +289,19 @@ def _retry(fn, what, tries=8, delay=10, log=print):
 def host_policy(env: dict) -> dict:
     a, r, run, b = env["account"], env["region"], env["run_id"], env["bucket"]
     db = env.get("data_bucket") or b
-    dom = f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"
+    doms = [f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"]
+    for k in sorted(env):
+        # D-415, D-452: the stack's general-engine domains (obench.osgen: env.os_gen, env.os_gen8, ...), beside its own
+        if re.fullmatch(r"os_gen[a-z0-9]*", k) and (env.get(k) or {}).get("domain"):
+            doms.append(f"arn:aws:es:{r}:{a}:domain/{env[k]['domain']}")
     # D-171: an external domain is not in this account; the hosts get no OpenSearch permission at all
     es = [] if env["os"].get("external") else [
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
-                                       "es:ESHttpHead"], "Resource": [dom, dom + "/*"]},
+                                       "es:ESHttpHead"], "Resource": [x for d in doms for x in (d, d + "/*")]},
         {"Effect": "Allow", "Action": ["es:DescribeDomain", "es:DescribeDomains", "es:DescribeDomainNodes",
                                        "es:DescribeDomainConfig", "es:StartDomainMaintenance",
                                        "es:GetDomainMaintenanceStatus", "es:ListDomainMaintenances"],
-         "Resource": dom}]
+         "Resource": doms[0] if len(doms) == 1 else doms}]
     return {"Version": "2012-10-17", "Statement": es + [
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{b}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": f"arn:aws:s3:::{b}/runs/{run}/*"},
@@ -847,6 +851,23 @@ def refresh_known_hosts(kh: Path, drop: list, scan: list, keyscan=_keyscan, trie
     return {"dropped": sorted(gone), "recorded": added}
 
 
+def stop(env_path, aws: Aws, confirm: str | None = None) -> dict:
+    """Stop a stack's EC2 instances (`resources.instances`: the ClickHouse hosts and the clients) and keep them, their
+    volumes and data; `start` brings them back. The OpenSearch domain is managed and not stopped. Needs
+    `--confirm <run_id>`. Idempotent: stopped instances are not stopped again."""
+    env = load_env(env_path)
+    run = env["run_id"]
+    if confirm != run:
+        raise SystemExit("refusing stop: pass --confirm %s" % run)
+    ids = list(env["resources"]["instances"])
+    d = aws.must("ec2", "describe-instances", "--instance-ids", *ids)
+    st = {i["InstanceId"]: i["State"]["Name"] for r in d.get("Reservations", []) for i in r["Instances"]}
+    todo = [i for i in ids if st.get(i) in ("running", "pending")]
+    if todo:
+        aws("ec2", "stop-instances", "--instance-ids", *todo)
+    return {"run_id": run, "stopped": todo, "already": [i for i in ids if i not in todo], "states_before": st}
+
+
 def start(env_path, aws: Aws, timeout_s=1200, poll_s=15.0, keyscan=_keyscan, upload=True) -> dict:
     """Start a stopped stack: its EC2 instances (`resources.instances`) are started and waited for until they are
     running with their instance and system status checks ok. The new public addresses go into every host record of
@@ -1094,6 +1115,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("start", help="start a stopped stack's hosts; refresh env.json addresses and known_hosts")
     common(s)
     s.add_argument("--timeout", type=int, default=1200, help="seconds for running + status checks ok")
+    so = sub.add_parser("stop", help="stop a stack's EC2 hosts (kept with their data); start brings them back")
+    common(so)
+    so.add_argument("--confirm", required=True, help="the stack's run id")
     t = sub.add_parser("teardown")
     common(t)
     t.add_argument("--force", action="store_true")
@@ -1131,6 +1155,8 @@ def main(argv=None) -> int:
         print(json.dumps(extend(a.env, aws, a.ttl)))
     elif a.cmd == "start":
         print(json.dumps(start(a.env, aws, timeout_s=a.timeout), indent=1))
+    elif a.cmd == "stop":
+        print(json.dumps(stop(a.env, aws, a.confirm), indent=1))
     elif a.cmd == "teardown":
         r = teardown(a.env, aws, a.force, a.confirm)
         print(json.dumps(r, indent=1))

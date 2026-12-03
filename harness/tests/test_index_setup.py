@@ -660,6 +660,27 @@ def case_a_retryable_503_is_read_again_then_final():
     assert be.calls == 1
 
 
+RCONN = SimpleNamespace(ok=False, http_status=None, rows=[], columns=[],
+                        error="connection: ('Connection aborted.', RemoteDisconnected('Remote end closed connection "
+                              "without response'))")
+RTIME = SimpleNamespace(ok=False, http_status=None, rows=[], columns=[], error="timeout: read timed out after 1800 s")
+
+
+def case_a_closed_connection_is_read_again_and_recorded_a_timeout_is_not():
+    """D-461: a row-check reading that got no HTTP answer because the domain closed the connection is read again,
+    as a retryable 503 is (D-304); the retry is recorded; a timeout stays final at once."""
+    slept = []
+    be = Be([RCONN])
+    with pytest.raises(rowcheck.RowCheckUnreadable):
+        rowcheck.read_os({}, "obench-spans-r1", "spans", backend=be, sleep=slept.append)
+    assert be.calls == 3 and slept == [rowcheck.RETRY_WAIT_S] * 2
+    assert rowcheck.retryable(RCONN) and not rowcheck.retryable(RTIME)
+    be = Be([RTIME])
+    with pytest.raises(rowcheck.RowCheckUnreadable):
+        rowcheck.read_os({}, "obench-spans-r1", "spans", backend=be, sleep=slept.append)
+    assert be.calls == 1
+
+
 # ---------------------------------------- domain deploy and load placement
 NODES = ["d-c", "d-a", "d-b"]                    # data node names; reports number them in name order
 
@@ -939,7 +960,8 @@ def test_partitioned_row_checks_of_a_large_index(tmp_path):
            case_read_os_on_an_external_target_partitions_the_same_way,
            case_g03_and_both_views_show_an_unreadable_check,
            case_an_unreadable_partition_and_an_uncovered_id_are_refused_with_the_query,
-           case_a_retryable_503_is_read_again_then_final)
+           case_a_retryable_503_is_read_again_then_final,
+           case_a_closed_connection_is_read_again_and_recorded_a_timeout_is_not)
 
 
 def test_the_domain_deploy_keeps_encryption_and_https_and_records_its_configuration(tmp_path):

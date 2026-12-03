@@ -1025,3 +1025,52 @@ def test_ndjson_worker_merge_gates_and_stream_row_counts(tmp_path):
            case_stream_verify_compares_written_with_counted,
            case_a_stream_whose_rows_are_not_all_counted_fails,
            case_fake_stream_marker_is_a_trace_id_the_fake_backend_finds)
+
+
+# ------------------------------------------------------------------------------------------------ D-439
+def _g07_serial(ad, statuses, typ):
+    rq = Requests()
+    for i, st in enumerate(statuses):
+        rq.add(_res(st), qid="Q30", query_id="Q30-%d" % i, purpose="hot", step="7d", t_sched_ns=1_000_000)
+    rq.write(os.path.join(ad, "requests.parquet"))
+    write_json(os.path.join(ad, "result.json"), {})
+    return {x["gate"]: x for x in gates.evaluate(ad, {"type": typ, "params": {"timeout_s": 60}})}["G-07"]
+
+
+def test_d439_engine_side_timeouts_of_a_time_range_unit_are_a_result(tmp_path):
+    a = tmp_path / "w"
+    a.mkdir()
+    g = _g07_serial(str(a), ["ok"] * 20 + ["timeout"] * 10, "window")
+    assert g["status"] == "warn" and "time-range section" in g["detail"] and g["values"]["engine_side"] == 10
+    b = tmp_path / "e"
+    b.mkdir()
+    g = _g07_serial(str(b), ["ok"] * 20 + ["error"], "window")           # a client error, no HTTP status
+    assert g["status"] == "fail"
+    c = tmp_path / "s"
+    c.mkdir()
+    g = _g07_serial(str(c), ["ok"] * 20 + ["timeout"] * 10, "serial")    # D-184 as before
+    assert g["status"] == "warn" and "left out of scoring, D-184" in g["detail"]
+    from obench import serialfail
+    assert "window" not in serialfail.SERFAIL_TYPES                    # the query stays in the latency scores
+
+
+def test_d451_engine_side_failures_of_the_aa_unit_are_a_result_and_listed(tmp_path):
+    import json as _json
+    from obench.report import campaign_tests, concise
+    a = tmp_path / "aa"
+    a.mkdir()
+    g = _g07_serial(str(a), ["ok"] * 30 + ["rejected"] * 4 + ["timeout"] * 2, "aa")
+    assert g["status"] == "warn" and "A/A section" in g["detail"] and g["values"]["engine_side"] == 6
+    b = tmp_path / "aa-err"
+    b.mkdir()
+    assert _g07_serial(str(b), ["ok"] * 30 + ["error"], "aa")["status"] == "fail"      # a client error still fails
+    (a / "gates.json").write_text(_json.dumps([g]))
+    us = [{"round": 1, "system": "os", "dir": str(a), "result": {"status": "ok", "drift_p90": 0.04},
+           "status": "done", "current": 1, "run": "r"}]
+    data = {}
+    page = campaign_tests.sec_generic("TC-AA-01", us, [1], data)
+    fl = data["TC-AA-01"]["failed"]
+    assert len(fl) == 1 and fl[0].startswith("round 1 ") and "Q30: 6 of 36 timed executions failed" in fl[0]
+    assert "rejected 4" in fl[0] and "timeout 2" in fl[0] and "Failed timed executions (D-451)" in page
+    doc = {"tests": {"per_test": {"TC-AA-01": data["TC-AA-01"]}}}
+    assert "Q30: 6 of 36" in concise.aa_errors_html(doc) and concise.aa_errors_html({}) == ""

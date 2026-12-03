@@ -11,6 +11,8 @@
     obench report --compare REPORT.. --out DIR   comparison of campaigns (their campaign-report.json, D-189)
     obench report --summary REPORT.. --out DIR   one-page summary of one or more campaigns (D-366)
     obench report --combined CAMPAIGN.. --out DIR   combined summary from the raw unit records (D-406)
+    obench report --combined CAMPAIGN.. --multi --out DIR   every system of each stack (D-454; --three-way, D-418)
+    obench report --three-system G_DIR G_GEN_DIR --out OUT   one stack's round: ClickHouse, OS-OPT and OS-GEN (D-423)
     obench report --public-copy IN OUT           repository copy of a results page, AWS identifiers masked (D-409)
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
@@ -133,6 +135,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "report" and "--combined" in argv:     # D-406: the combined summary from raw records
         from .report.combined import main as combined_main
         return int(combined_main(argv[1:]) or 0)
+    if argv and argv[0] == "report" and "--three-system" in argv:  # D-423: one stack's three-system round report
+        from .report.threesys import main as threesys_main
+        return int(threesys_main(argv[1:]) or 0)
     if argv and argv[0] == "report" and "--summary" in argv:      # D-366: a one-page summary of campaigns
         from .report.summary import main as summary_main
         return int(summary_main(argv[1:]) or 0)
@@ -202,6 +207,9 @@ def main(argv=None) -> int:
     p.add_argument("--env", default=None)
     p.add_argument("--runs", default=None)
     p.add_argument("--reason", default=None, help="label the earlier attempts superseded, with this reason")
+    p.add_argument("--loader-override", default=None,
+                   help="D-437, D-446: JSON object of load settings for this rerun only (keys in "
+                        "obench.loadoverride.LOADER_OVERRIDE)")
     for name in ("stop", "report", "live"):
         p = sub.add_parser(name)
         p.add_argument("run_id")
@@ -243,7 +251,8 @@ def main(argv=None) -> int:
         return 0 if res["state"] in ("archived", "reported", "done") else 3
     if a.cmd == "rerun":
         from . import conductor
-        res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None, reason=a.reason)
+        res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None, reason=a.reason,
+                              loader_override=json.loads(a.loader_override) if a.loader_override else None)
         print(json.dumps(res))
         return 0 if res.get("status") == "done" else 3
     if a.cmd == "stop":

@@ -57,6 +57,57 @@ FAILED_UNITS_HALT = re.compile(r"^\d+ failed units?$")
 HOME_ACCT_PROFILE = None
 
 
+OS_DOMAIN_RE = re.compile(r"gen[a-z0-9]*")         # D-452: gen, gen8, ...: the env record os_<name> (obench.osgen)
+OS_GEN_KEY_RE = re.compile(r"os_gen[a-z0-9]*")
+
+
+def os_gen_keys(env: dict) -> list:
+    """D-452: the env keys of the stack's general-engine domains (os_gen, os_gen8, ...) that name a domain."""
+    return sorted(k for k in env if OS_GEN_KEY_RE.fullmatch(k) and (env.get(k) or {}).get("domain"))
+
+
+def job_loader(job, loader: dict) -> dict:
+    """D-455: the run env `loader` of a round job: its frozen setting (Engine.loader_env) with the job's own
+    `params.loader_override` on top (the keys and checks of a rerun's override, D-437, D-446: OpenSearch bulk size,
+    whole-bulk re-send cap, index settings added at create), so every load of the job uses it from its first attempt.
+    The loads record it as a rerun's (loadoverride.of, D-447) and the reports name it applied only from the load's
+    own records (D-448). A job without one gets its frozen setting unchanged."""
+    lo = (job.params or {}).get("loader_override")
+    if not lo:
+        return loader
+    from ..loadoverride import check
+    return dict(loader, **check(lo))
+
+
+def os_type_pin(pins: dict, env: dict) -> str | None:
+    """D-452: the data node type the guards expect of the job's domain: `pins.types.<env key>` when the job runs on
+    one of the stack's general-engine domains and the spec pins that key (e.g. os_gen8), else `pins.types.os`."""
+    types = (pins or {}).get("types") or {}
+    okey = next((k for k in os_gen_keys(env) if env[k]["domain"] == (env.get("os") or {}).get("domain")), "os")
+    return types.get(okey) or types.get("os")
+
+
+def job_env(job, env: dict | None) -> dict | None:
+    """D-415: the stack env as a job sees it. A job with `params.os_domain: gen` runs on the stack's general-engine
+    domain (obench.osgen, env `os_gen`): its env's `os` is that record, so the guards, the run env and every record
+    of the job name that domain. Any other job sees the stack env unchanged. D-452: `params.os_domain: <name>` for
+    any name gen followed by letters or digits runs on env `os_<name>` the same way (e.g. gen8, env `os_gen8`)."""
+    if env is None:
+        return None
+    dom = str((job.params or {}).get("os_domain") or "own")
+    if dom != "own" and not OS_DOMAIN_RE.fullmatch(dom):
+        raise ValueError("job %s: params.os_domain %r (own, or gen followed by letters or digits)" % (job.id, dom))
+    if dom == "own":
+        return env
+    key = "os_" + dom
+    if not (env.get(key) or {}).get("endpoint"):
+        raise ValueError("job %s runs on the general-engine domain env.%s, but stack %s has none (obench.osgen "
+                         "create%s)" % (job.id, key, env.get("run_id"), "" if key == "os_gen" else " --key " + key))
+    e = dict(env)
+    e["os"] = dict(env[key])
+    return e
+
+
 def now() -> float:
     return time.time()
 
@@ -232,7 +283,7 @@ class Engine:
         self.log("stack %s: env.json and known_hosts copied from %s" % (run, src.parent))
         return None
 
-    def stack_env(self, run: str) -> dict | None:
+    def stack_env(self, run: str, job=None) -> dict | None:
         p = self.stack_env_path(run)
         if not p.exists():
             self.env_from_problem(run)          # a leased or existing stack: its owner's env, copied once
@@ -240,7 +291,7 @@ class Engine:
             return None
         e = json.loads(p.read_text())
         e["ssh"]["key_file"] = str(Path(self.bind["key_dir"]) / ("obench-%s.pem" % e["run_id"]))
-        return e
+        return job_env(job, e) if job is not None else e
 
     def is_existing(self, job) -> bool:
         """The job's stack is bound `existing: true` (D-170): it was deployed elsewhere and is never deployed, torn
@@ -424,7 +475,10 @@ class Engine:
         ev = exp.get("os_engine_version")                     # D-276: the spec's engine version of our own domain
         if ev and ds.get("EngineVersion") and ds["EngineVersion"] != ev:
             problems.append("G-01: EngineVersion %s, not %s" % (ds["EngineVersion"], ev))
-        if exp.get("types", {}).get("os") and cc.get("InstanceType") and cc["InstanceType"] != exp["types"]["os"]:
+        # D-452: a job on one of the stack's general-engine domains (job_env) checks that domain's data node type
+        # against `pins.types.<its env key>` (e.g. os_gen8) when the spec pins one, else against `pins.types.os`
+        want_os = os_type_pin(exp, env)
+        if want_os and cc.get("InstanceType") and cc["InstanceType"] != want_os:
             problems.append("domain type %s" % cc.get("InstanceType"))
         sub_az = None
         try:
@@ -710,7 +764,7 @@ class Engine:
     def step_adopt(self, job, js):
         sb = self.stack_bind(job.stack)
         run = sb["run_id"]
-        env = self.stack_env(run)
+        env = self.stack_env(run, job)
         js.setdefault("run", run)
         js["account"] = sb["account"]
         if js["phase"] == "pending":
@@ -776,7 +830,7 @@ class Engine:
         sb = self.stack_bind(job.stack)
         run = sb["run_id"]
         js["run"], js["account"] = run, sb["account"]
-        env = self.stack_env(run)
+        env = self.stack_env(run, job)
         ph = js["phase"]
         if ph == "aborting":
             return self.poll_abort(job, js, env)
@@ -1151,7 +1205,7 @@ class Engine:
                 return
             return self.infra_failure(job, js, "deploy/wait rc=%s: %s" % (rc, self.bg_tail(js["deploy"], 600)),
                                       redeploy=True)
-        env = self.stack_env(run)
+        env = self.stack_env(run, job)
         if ph == "aborting":
             return self.poll_abort(job, js, env)
         if ph == "checking":
@@ -1286,7 +1340,7 @@ class Engine:
             js["after_teardown"] = "deploy"
             self.set_phase(job.id, "recovering", "teardown before the retry")
         elif reprepare:
-            js["prep"] = self.start_prepare(job, js, self.stack_env(run))
+            js["prep"] = self.start_prepare(job, js, self.stack_env(run, job))
             self.set_phase(job.id, "preparing", "retry")
         else:
             self.set_phase(job.id, "checking", "retry")
@@ -1519,7 +1573,7 @@ class Engine:
         last = (js.get("history") or [{}])[-1]
         reason = reason or "operator signal %s while %s%s" % (sig, js["phase"], (" (%s)" % last.get("note")) if
                                                               js["phase"] == "halted" and last.get("note") else "")
-        env = self.stack_env(run)
+        env = self.stack_env(run, job)
         cr = js.get("conductor_run") or self.conductor_run_id(job, run)
         a = self.acct(js["account"])
         info = {"n": n, "conductor_run": cr, "signal": sig, "reason": reason[:1500], "from_phase": js["phase"],
@@ -1528,7 +1582,11 @@ class Engine:
                 **({"auto": True} if auto else {})}
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
         tb, _h, _n = self.code_tarball()
+        # D-415: a job on the general-engine domain loads only OpenSearch; its restart drops only that domain's
+        # targets and keeps the ClickHouse tables the stack's first job loaded
+        systems = " --systems os" if (job.params.get("os_domain") or "own") != "own" else ""          # D-452
         script = ABORT_SCRIPT.format(job=job.id, n=n, cr=cr, cli_b=cli_b, round=int(job.round or 1), tb=tb.name,
+                                     systems=systems,
                                      wait_s=int(self.bind.get("restart_stop_wait_s", 120)), archive=info["archive"])
         sp = self.home / "stacks" / run / ("abort-%s-%d.sh" % (job.id, n))
         sp.write_text(script)
@@ -1719,7 +1777,7 @@ class Engine:
         else:
             cr = self.conductor_run_id(job, run)
             js["conductor_run"] = cr
-            loader = self.loader_env(job, frozen)
+            loader = job_loader(job, self.loader_env(job, frozen))      # D-455
             extra = {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]), "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
@@ -1748,6 +1806,14 @@ class Engine:
             extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
             extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
             extra["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
+            # D-415: on a stack with a general-engine domain (env.os_gen), every round job writes the OpenSearch
+            # record of its own domain (job_env), so the shared run env names the job's domain whichever job of the
+            # stack wrote it last; a stack without one is unchanged
+            if os_gen_keys(env):                                    # D-452: any of them
+                extra["os"] = dict(env["os"])
+                if (job.params.get("workload") or "w1") == "w2":     # D-416: the W2 index layout of the job's domain
+                    from .. import w2schema
+                    extra["os_w2_layout"] = w2schema.layout(job.params)
             # D-378, D-403: the job's overrides of the cluster settings the run expects the domain's owner to have set
             # (G-14 fails every OS-OPT unit while one differs); written on every round job, so a job without them
             # inherits none: the conductor puts them over its plan's and DEFAULT_EXPECTED (null drops a key)
@@ -1949,7 +2015,7 @@ class Engine:
             self.event(job.id, "repost_ignored", "%s: %s ignored (phase %s, post-plan %s, spec %s)" % (
                 js.get("run"), sig, js.get("phase"), post.get("plan"), job.post_plan), "warn")
             return
-        env = self.stack_env(js["run"])
+        env = self.stack_env(js["run"], job)
         self.ssh(env, "touch ~/runs/%s/STOP" % post["run"], timeout=30)
         if js["phase"] == "halted":
             # the earlier post-plan halted (its units failed under the old rule): the job runs again for the new one
@@ -2390,7 +2456,7 @@ cd ~/camp && rm -rf abort-code-{n} && mkdir abort-code-{n} && tar -xzf ~/camp/{t
 cd ~/camp/abort-code-{n}/harness      # the current code tree: the stack may still hold an older one
 rm -f ~/runs/$CR/.archive-state.json
 $PY -m obench.archive ~/runs/$CR {archive} || fail archive
-$PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round {round} --out ~/runs/$CR.dropped.json || fail "drop targets"
+$PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round {round}{systems} --out ~/runs/$CR.dropped.json || fail "drop targets"
 mv ~/runs/$CR ~/runs/$CR.aborted-{n}
 echo "ABORT=ok archived {archive}" > ~/camp/abort-{job}-{n}.done
 }} >> ~/camp/abort-{job}-{n}.log 2>&1
