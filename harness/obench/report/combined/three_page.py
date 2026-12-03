@@ -345,17 +345,21 @@ def errors_block(R, b):
             'Query</th><th scope=col>Test</th><th scope=col>Kind</th><th scope=col class=num>Time to failure</th>'
             '<th scope=col>Reason</th></tr></thead><tbody>%s</tbody></table></div><p class=cap>Engine-side failed '
             'scored executions (D-184: no answer within the time limit, refused, or HTTP 5xx), as the client recorded '
-            'them. ClickHouse (job 2) failures leave a query out of the run-to-run spread only.</p>') % (
-        e(b["wl"]), e(b["label"]), rows)
+            'them. ClickHouse (%s) failures leave a query out of the run-to-run spread only.</p>') % (
+        e(b["wl"]), e(b["label"]), rows, "a later job" if R.multi else "job 2")
 
 
 def domains_block(R, b):
     N, k = R.N, R.k
     D = b["dom"]
-    info = "".join("<tr><th scope=row>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+    # D-463: on a page of more than two jobs each domain's own shape, as its job recorded it
+    shape = R.multi and all("nodes" in D[s] for s in bos(b))
+    info = "".join("<tr><th scope=row>%s</th><td>%s</td><td>%s</td><td>%s</td>%s</tr>" % (
         R.sysname(s), N(k(b, "dom", s, "mode"), str(D[s]["mode"]), str(D[s]["mode"])),
         N(k(b, "dom", s, "version"), str(D[s]["version"]), str(D[s]["version"])),
-        N(k(b, "dom", s, "sw"), str(D[s]["sw"]), str(D[s]["sw"]))) for s in bos(b))
+        N(k(b, "dom", s, "sw"), str(D[s]["sw"]), str(D[s]["sw"])),
+        "<td>%s</td>" % N(k(b, "dom", s, "nodes"), str(D[s]["nodes"]), str(D[s]["nodes"])) if shape else "")
+        for s in bos(b))
     srows = ""
     for key in b["set_keys"]:
         cells = ""
@@ -367,25 +371,37 @@ def domains_block(R, b):
             " class=alt" if key in b["set_diff"] else "", e(key), cells)
     nd = len(b["set_diff"])
     return ('<h3>%s %s</h3><div class=tw><table class="t"><thead><tr><th scope=col>Domain</th><th scope=col>Engine '
-            'mode</th><th scope=col>Version</th><th scope=col>Service software</th></tr></thead><tbody>%s</tbody>'
+            'mode</th><th scope=col>Version</th><th scope=col>Service software</th>%s</tr></thead><tbody>%s</tbody>'
             '</table></div><div class=tw><table class="t small"><thead><tr><th scope=col>Tracked cluster setting</th>'
             '%s</tr></thead><tbody>%s</tbody></table></div><p class=cap>%s '
             'of the tracked settings differ between the %s domains%s.</p>') % (
-        e(b["wl"]), e(b["label"]), info, "".join("<th scope=col>%s</th>" % R.sysname(s) for s in bos(b)), srows,
+        e(b["wl"]), e(b["label"]), "<th scope=col>Nodes</th>" if shape else "", info,
+        "".join("<th scope=col>%s</th>" % R.sysname(s) for s in bos(b)), srows,
         N(k(b, "set_diff"), nd, str(nd)), "two" if len(bos(b)) == 2 else str(len(bos(b))), " (shaded)" if nd else "")
 
 
-def setup_text(M):
+def setup_text(M, R=None):
     try:
         hw = M["hw"]
         dc = hw["os"]["domain_config"]
         chh = hw["ch"]["hosts"]
+        rest = "ClickHouse: %d \u00d7 %s, %d GB per node. Load clients: %d \u00d7 %s per stack. %s (%s)." % (
+            len(chh), e(chh[0]["instance_type"]), hw["ch"]["data"]["gb"], len(hw["clients"]),
+            e(hw["clients"][0]["instance_type"]), e(hw["region"]), e(hw["az_id"]))
+        if R is not None and R.multi:
+            # D-463: each OpenSearch system's own domain, as its job recorded it (a later job can run on another
+            # instance type); systems with the same shape on every stack share one line
+            by = {}
+            for s in union(bos(b) for b in R.blocks):
+                shapes = sorted({(b["dom"].get(s) or {}).get("nodes") or "not recorded" for b in R.blocks
+                                 if s in bos(b)})
+                by.setdefault("; ".join(shapes), []).append(R.name[s])
+            return "OpenSearch domains: %s. %s" % ("; ".join(
+                "%s: %s" % (e(words_list(ns)), e(t)) for t, ns in by.items()), rest)
         return ("Each OpenSearch domain: %d \u00d7 %s data nodes and %d \u00d7 %s dedicated masters, %d GB gp3 per data "
-                "node. ClickHouse: %d \u00d7 %s, %d GB per node. Load clients: %d \u00d7 %s per stack. %s (%s).") % (
+                "node. %s") % (
             dc["data_nodes"]["count"], e(dc["data_nodes"]["instance_type"]), dc["masters"]["count"],
-            e(dc["masters"]["instance_type"]), dc["ebs"]["gb"], len(chh), e(chh[0]["instance_type"]),
-            hw["ch"]["data"]["gb"], len(hw["clients"]), e(hw["clients"][0]["instance_type"]), e(hw["region"]),
-            e(hw["az_id"]))
+            e(dc["masters"]["instance_type"]), dc["ebs"]["gb"], rest)
     except (KeyError, TypeError, IndexError):
         return "The hardware is in each run's merged report."
 
@@ -419,20 +435,29 @@ def render3(M, runs_uri="", built="", title=None):
     dl.append("    <dt>Systems</dt><dd>%s</dd>" % "; ".join(
         e(LONG[s] if s in LONG and R.name[s] == NAME[s] else "%s (job %d)" % (R.name[s], job_of(s)) if s != "ch"
           else LONG[s]) for s in WS))
-    dl.append("    <dt>Set-up</dt><dd>%s</dd>" % setup_text(M))
+    dl.append("    <dt>Set-up</dt><dd>%s</dd>" % setup_text(M, R))
     answers = "".join(answer_wl(R, wl) for wl in R.wls)
     sp = M.get("serial_params") or {}
+    # D-463: a page of more than two jobs names every later job, not job 2 alone
+    jobs_os = words_list(["%s in job %d" % (R.name[s], job_of(s)) for s in union(bos(b) for b in R.blocks)])
     method = [
         ("Systems", "The OpenSearch system of a run is named from the engine mode it recorded: GENERAL is OS-GEN, "
-                    "OPTIMIZED (or a mode not recorded) is OS-OPT. In both jobs' records the OpenSearch system key is "
-                    "<code>os</code>; job 2 ran on its own domain."),
+                    "OPTIMIZED (or a mode not recorded) is OS-OPT. " + (
+                        "In every job's records the OpenSearch system key is <code>os</code>; each later job ran on "
+                        "its own domain: %s." % e(jobs_os) if R.multi else
+                        "In both jobs' records the OpenSearch system key is <code>os</code>; job 2 ran on its own "
+                        "domain.")),
         ("Hot latency", "TC-SER-01, per system: %s warm-up executions, then timed executions until %s are done or %s s "
                         "have passed, with at least %s, a %s s limit per execution, one query at a time. Latency is "
                         "measured on the client." % tuple(e(str(sp.get(x, "?"))) for x in (
                             "warmup", "max_iter", "max_s", "min_iter", "timeout_s"))),
-        ("ClickHouse", "ClickHouse's figures are job 1's, as on the two-system page. Job 2 times ClickHouse again on "
-                       "the same data; those executions give the run-to-run spread under "
-                       "<a href=\"#spread\">ClickHouse measured twice</a> and are not used in any pair."),
+        ("ClickHouse", "ClickHouse's figures are job 1's, as on the two-system page. " + (
+            "Every later job times ClickHouse again on the same data; those executions give the run-to-run spread "
+            "under <a href=\"#spread\">ClickHouse measured twice</a> and are not used in any pair, so an OS-GEN / "
+            "ClickHouse figure here can differ from its job's own report, which compares with that job's "
+            "ClickHouse." if R.multi else
+            "Job 2 times ClickHouse again on the same data; those executions give the run-to-run spread under "
+            "<a href=\"#spread\">ClickHouse measured twice</a> and are not used in any pair.")),
         ("Verdict", "A query counts as faster on one system of a pair only when the 95% bootstrap interval of its ratio "
                     "excludes 1 and the gap is larger than the pair's noise limit: the larger of 5% and the TC-AA-01 "
                     "drift (90th percentile, two passes back to back) of each of its two systems. Otherwise it is "
@@ -452,8 +477,11 @@ def render3(M, runs_uri="", built="", title=None):
         ("Drift", "; ".join("%s: %s" % ("%s %s" % (e(b["wl"]), e(b["label"])), ", ".join(
             "%s %s" % (R.name[s], R.N(R.k(b, "aa", s), b["aa"][s], lim(b["aa"][s])) if b["aa"][s] is not None
                        else "%s not measured" % R.name[s]) for s in bsys(b))) for b in R.blocks) + "."),
-        ("Run-to-run spread", "Per query, ClickHouse's job 2 median divided by its job 1 median, for the queries "
-                              "ClickHouse scores in job 1 and that have no failed execution in job 2. The typical "
+        ("Run-to-run spread", ("Per query, ClickHouse's median in each later job divided by its job 1 median, "
+                               "for the queries ClickHouse scores in job 1 and that have no failed execution in that "
+                               "job. The typical " if R.multi else
+                               "Per query, ClickHouse's job 2 median divided by its job 1 median, for the queries "
+                               "ClickHouse scores in job 1 and that have no failed execution in job 2. The typical ") +
                               "change is the median of |log ratio| as a percent; \"nine in ten\" its 90th percentile."),
     ]
     set_rule = ("A query is compared on a pair of systems only when both of them score it, and the three-system "
@@ -464,6 +492,11 @@ def render3(M, runs_uri="", built="", title=None):
                 "same data, and ClickHouse's data is the same in both jobs, so a query a job leaves out for its "
                 "answers, or for another reason of its scoring, is left out on that job's OpenSearch system: job 1 "
                 "for OS-OPT, job 2 for OS-GEN. The OS-OPT / ClickHouse queries are exactly job 1's scored queries.")
+    if R.multi:
+        set_rule = set_rule.replace("the three-system typical query uses the queries scored on all three",
+                                    "the typical query uses the queries scored on all of a stack's systems").replace(
+            "the same in both jobs", "the same in every job").replace(
+            "job 1 for OS-OPT, job 2 for OS-GEN", "each OpenSearch system's own job (%s)" % e(jobs_os))
     font = {w: base64.b64encode(asset("vendor/plex-%d.woff2" % w, "rb")).decode() for w in (400, 600)}
     files = M["raw_files"]
     srcs = "".join("<tr><td>%s</td><td><code>%s</code></td></tr>" % (e(i["file"]), i["sha256"]) for i in M["inputs"])
@@ -492,10 +525,13 @@ def render3(M, runs_uri="", built="", title=None):
         title=e(t), title_h1=e(t), scope=scope, scope_dl="\n".join(dl), font400=font[400], font600=font[600],
         css=asset("page.css"),
         answer_lead=("Per stack: the typical query on each system, and each pair's overall ratio. ClickHouse's figures "
-                     "are job 1's; OS-OPT is timed in job 1 and OS-GEN in job 2, on the same data."),
+                     "are job 1's; " + ("%s, on the same data." % e(jobs_os) if R.multi else
+                                        "OS-OPT is timed in job 1 and OS-GEN in job 2, on the same data.")),
         answers=answers, queries=queries, set_rule=set_rule, leftout=leftout,
-        spread_lead=("Job 2 timed ClickHouse again on the same data and hardware, after a different OpenSearch domain "
-                     "was loaded beside it. The ratio of the two medians of a query shows how much a second "
+        spread_lead=(("Every later job timed ClickHouse again on the same data and hardware, after a different "
+                      "OpenSearch domain was loaded beside it. The ratio" if R.multi else
+                      "Job 2 timed ClickHouse again on the same data and hardware, after a different OpenSearch domain "
+                      "was loaded beside it. The ratio") + " of the two medians of a query shows how much a second "
                      "measurement of the same system moves, a scale to read the gaps between systems against."),
         spread=spread, load=load, checks=checks, errors=errors, domains=domains, method=mtxt, runs_uri=e(runs_uri),
         files_text=ftxt, crosscheck="No difference was found.", verify=CHECK_MARK, srcs=srcs, rawlist=rawlist,

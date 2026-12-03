@@ -280,6 +280,9 @@ def multi_page(tmp_path_factory):
         doc = json.loads(p.read_text())
         doc.setdefault("systems", {})["os_system"] = {run: {"XS": NAMES[1], "XS-GEN": NAMES[2],
                                                             "XS-GEN8": NAMES[3]}[g]}
+        if g == "XS-GEN8":           # D-463: job 3's domain on another instance type, as its run recorded it
+            dc = doc["systems"]["hardware"][run]["os"]["domain_config"]
+            dc["data_nodes"] = dict(dc["data_nodes"], instance_type="r8g.4xlarge.search")
         p.write_text(json.dumps(doc))
     state = {"campaign_reports": {}, "jobs": {}}
     for label, reps_ in (("XS", reps), ("S-A", data["S-A"]["reps"])):
@@ -311,6 +314,31 @@ def test_the_combined_page_compares_every_system_and_is_checked(multi_page):
     page = (multi_page["out"] / "summary.html").read_text()
     assert NAMES[3] in page and "not measured" in page             # S-A did not run the third system
     assert "ClickHouse, job 3" in page
+
+
+def test_the_combined_page_names_each_domain_and_every_later_job(multi_page):
+    """D-463: on a page of more than two jobs the set-up line and the domains table give each OpenSearch domain's own
+    shape (checked), and the text names every later job, not job 2 alone."""
+    import html as H
+    import re
+    M = json.loads((multi_page["out"] / "model.json").read_text())
+    b = {x["label"]: x for x in M["blocks"]}["XS"]
+    assert b["dom"]["os3"]["nodes"].startswith("3 \u00d7 r8g.4xlarge.search data nodes, 3 \u00d7 m8g.large.search")
+    assert b["dom"]["opt"]["nodes"].startswith("3 \u00d7 r8g.2xlarge.search data nodes")
+    nums = json.loads((multi_page["out"] / "page-numbers.json").read_text())
+    keys = nums if isinstance(nums, list) else list(nums.get("numbers") or nums)
+    assert any("dom" in str(k) and "nodes" in str(k) and "os3" in str(k) for k in keys)
+    page = (multi_page["out"] / "summary.html").read_text()
+    text = " ".join(H.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>|<script.*?</script>", "", page,
+                                                                 flags=re.S))).split())
+    assert "OpenSearch domains: OS-OPT and OS-GEN (or2.4xlarge): 3 \u00d7 r8g.2xlarge.search data nodes" in text
+    assert "OS-GEN (r8g.4xlarge): 3 \u00d7 r8g.4xlarge.search data nodes" in text
+    assert "Each OpenSearch domain:" not in text
+    assert "OS-OPT in job 1, OS-GEN (or2.4xlarge) in job 2 and OS-GEN (r8g.4xlarge) in job 3, on the same data" in text
+    for old in ("OS-GEN in job 2, on the same data", "In both jobs' records", "job 2 for OS-GEN",
+                "Job 2 timed ClickHouse again", "ClickHouse (job 2) failures"):
+        assert old not in text, old
+    assert "Every later job times ClickHouse again" in text and "Every later job timed ClickHouse again" in text
 
 
 def test_multi_is_the_three_way_option(tmp_path):

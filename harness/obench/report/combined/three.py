@@ -237,6 +237,22 @@ def med(xs):
     return float(np.median(np.asarray(xs, float))) if xs else None
 
 
+def domain_shape(hw) -> str:
+    """D-463: one OpenSearch domain's shape as its run recorded it (merged report systems.hardware[run].os): data
+    nodes, dedicated masters and the data nodes' volume; "not recorded" when the run has no domain config."""
+    dc = ((hw or {}).get("os") or {}).get("domain_config") or {}
+    try:
+        dn, ms, eb = dc["data_nodes"], dc.get("masters") or {}, dc.get("ebs") or {}
+        t = "%d \u00d7 %s data nodes" % (int(dn["count"]), dn["instance_type"])
+        if ms.get("count"):
+            t += ", %d \u00d7 %s dedicated masters" % (int(ms["count"]), ms.get("instance_type"))
+        if eb.get("gb"):
+            t += ", %d GB %s per data node" % (int(eb["gb"]), eb.get("type") or "")
+        return t.rstrip()
+    except (KeyError, TypeError, ValueError):
+        return "not recorded"
+
+
 def p95_seed(k: str, run1: str, run2: str, q: str) -> int:
     """D-444: the bootstrap seed of a pair's P95 ratio: OS-OPT/ClickHouse uses the two-system report's
     (crc32('p95two:<job 1 run>:<query>'), obench.report.p95two), the OS-GEN pairs the three-system report's
@@ -470,7 +486,7 @@ def block(raw, M1job: dict, J1: dict, j2, R2, problems: list, R1=None) -> dict:
     from .settings import tracked
     dom = {"opt": {"mode": mode1 or "not recorded", "version": (M1job.get("versions") or {}).get("os_version_number"),
                    "sw": M1job.get("service_software"), "settings": tracked(M1job)[0],
-                   "domain": env_os(raw, rdir1).get("domain")}}
+                   "domain": env_os(raw, rdir1).get("domain"), "nodes": domain_shape(M1job.get("hw"))}}
     for k, (j, R) in enumerate(zip(js, Rs), 2):
         sysdk = R.get("systems") or {}
         ossk = list((sysdk.get("os_cluster_settings") or {}).values())
@@ -478,7 +494,7 @@ def block(raw, M1job: dict, J1: dict, j2, R2, problems: list, R1=None) -> dict:
                           "version": ((sysdk.get("versions") or {}).get(j["run"]) or {}).get("os_version_number"),
                           "sw": R["runs"][0].get("service_software"),
                           "settings": tracked({"os_settings": ossk[0] if len(ossk) == 1 else None})[0],
-                          "domain": env_os(raw, rdirs[k]).get("domain")}
+                          "domain": env_os(raw, rdirs[k]).get("domain"), "nodes": domain_shape(hws[k])}
     oss = [os_key(k) for k in range(1, n + 1)]
     keys = sorted(set().union(*[set(dom[s]["settings"]) for s in oss]))
     set_diff = [k for k in keys if any(dom[s]["settings"].get(k) != dom["opt"]["settings"].get(k) for s in oss[1:])]

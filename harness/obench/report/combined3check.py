@@ -300,6 +300,18 @@ class Stack:
                        .get("engine_mode") or "not recorded")
         if f == "version":
             return str((((R.get("systems") or {}).get("versions") or {}).get(run) or {}).get("os_version_number"))
+        if f == "nodes":            # D-463: the domain's shape as its own run recorded it
+            dc = ((((R.get("systems") or {}).get("hardware") or {}).get(run) or {}).get("os") or {}).get(
+                "domain_config") or {}
+            dn, ms, eb = dc.get("data_nodes") or {}, dc.get("masters") or {}, dc.get("ebs") or {}
+            if not dn.get("instance_type"):
+                return "not recorded"
+            t = "%s \u00d7 %s data nodes" % (dn.get("count"), dn["instance_type"])
+            if ms.get("count"):
+                t += ", %s \u00d7 %s dedicated masters" % (ms["count"], ms.get("instance_type"))
+            if eb.get("gb"):
+                t += ", %s GB %s per data node" % (eb["gb"], eb.get("type") or "")
+            return t.rstrip()
         return str(R["runs"][0].get("service_software"))
 
     def settings(self, s):
