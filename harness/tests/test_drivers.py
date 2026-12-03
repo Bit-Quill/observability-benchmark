@@ -255,6 +255,9 @@ def test_extra_space_is_named_with_live_segments_and_checked(tmp_path):
     assert keys["W1|XS|sto|os_live|logs"]["v"] == 180_000_000 and keys["W1|XS|sto|os_extra|logs"]["v"] == 120_000_000
     assert keys["W1|XS|sto|ratio_live|logs"]["text"] == "180000.00\u00d7"         # ClickHouse holds 1,000 B
     assert keys["sto|os_extra_min"]["v"] == 10 ** 7
+    # D-460: the page counts live segments; this block gives the store on disk beside them
+    assert keys["W1|XS|sto|os_store|logs"]["v"] == 300_000_000 and M["jobs"][0]["sto"]["os"]["targets"]["logs"] == \
+        180_000_000 and "W1|XS|sto|os|logs" not in keys
     res = combinedcheck.check(C.nb.kv, str(tmp_path / "raw"), runs)
     assert res["diffs"] == [] and res["checked"] == 2 * len(C.nb.kv)
     bad = [dict(k) for k in C.nb.kv]
@@ -263,6 +266,38 @@ def test_extra_space_is_named_with_live_segments_and_checked(tmp_path):
             k["v"] += 1
     assert {d["key"] for d in combinedcheck.check(bad, str(tmp_path / "raw"), runs)["diffs"]} == \
         {"W1|XS|sto|os_live|logs"}
+
+
+def test_storage_counts_opensearch_live_segments_as_clickhouse_counts_active_parts():
+    """D-460 on the records of p1-os39-np2 W2 S (attempt 1, read 2026-11-28T06:08Z): the store held 70,853,203,085 B
+    and the live segments 39,345,823,199 B; the record's `bytes` is the store, a report counts the live segments,
+    ClickHouse keeps the bytes of its active parts, and the store is shown beside the live segments."""
+    from obench.loaders import sizes
+    from obench.report import storage as rst
+    old = {"index": "obench-w2-r1", "bytes": 70_853_203_085, "store_bytes": 70_853_203_085,
+           "pri_store_bytes": 70_853_203_085, "rows": 100_000_000,
+           "segments": {"primary": {"bytes": 39_345_823_199, "count": 71}}}
+    assert sizes.os_live_bytes(old) == sizes.os_counted_bytes(old) == 39_345_823_199
+    assert sizes.os_counted_bytes({"bytes": 5}) == 5               # no segment sizes: the record's own figure
+    ch = {"bytes": 39_839_491_196, "bytes_on_disk": 39_839_491_196, "rows": 100_000_000}
+    ds = {"w2": {"manifest_bytes": 20_428_678_438, "manifest_rows": 100_000_000}}
+    units = [{"system": "os", "round": 1, "result": {"targets": {"w2": old}, "checks": [], "dataset": ds}},
+             {"system": "cs", "round": 1, "result": {"targets": {"w2": ch}, "checks": [], "dataset": ds}}]
+    b = rst.summarize(units)["1"]["bytes"]
+    assert b["os_disk"]["w2"] == 39_345_823_199 and b["os_store"]["w2"] == 70_853_203_085
+    assert b["ch_disk"]["w2"] == 39_839_491_196 and round(b["os_vs_ch"]["w2"], 4) == 0.9876
+
+
+def test_storage_reports_recompute_per_row_figures_from_the_live_segments():
+    """D-460: the record's bytes per row and ratio to Parquet were computed from the store when it was read; a report
+    computes them again from the live segments, and leaves a ClickHouse-like record without segments as it is."""
+    from obench.loaders import sizes
+    rec = {"bytes": 900, "store_bytes": 900, "rows": 10, "parquet_bytes": 300, "bytes_per_row": 90.0,
+           "ratio_vs_parquet": 3.0, "segments": {"primary": {"bytes": 500, "count": 2}}}
+    c = sizes.os_counted(rec)
+    assert (c["bytes"], c["bytes_per_row"], c["ratio_vs_parquet"], c["store_bytes"]) == (500, 50.0, 500 / 300, 900)
+    assert rec["bytes"] == 900                                      # the record itself is not changed
+    assert sizes.os_counted({"bytes": 7, "bytes_per_row": 1.0}) == {"bytes": 7, "bytes_per_row": 1.0}
 
 
 def _parquet(path, rows):

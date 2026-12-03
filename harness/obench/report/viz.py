@@ -145,13 +145,14 @@ def storage(js: dict) -> str:
             gb.append({"label": lab, "s": s, "v": v.get("gb"), "k": "TC-STO-01/%s/%s/%s/gb" % (s, r, t)})
             bpr.append({"label": lab, "s": s, "v": v.get("bytes_per_row"),
                         "k": "TC-STO-01/%s/%s/%s/bytes_per_row" % (s, r, t)})
-    a = C.hbars("TC-STO-01-gb", gb, "bytes on disk GB", "GB")
+    a = C.hbars("TC-STO-01-gb", gb, "stored GB", "GB")
     b = C.hbars("TC-STO-01-bpr", bpr, "bytes per row", "B/row")
     if not (a or b):
         return ""
-    return '<div class="charts">%s%s</div>' % (C.wrap(a, "Bytes on disk per system, target and round (GB).",
+    cap = "Stored bytes per system, target and round (GB): OS-OPT live segments, ClickHouse active parts (D-460)."
+    return '<div class="charts">%s%s</div>' % (C.wrap(a, cap,
                                                       _sys_legend()) if a else "",
-                                               C.wrap(b, "Bytes on disk per row (B/row).") if b else "")
+                                               C.wrap(b, "Stored bytes per row (B/row).") if b else "")
 
 
 # ------------------------------------------------------------------------------------------------ sweeps

@@ -57,6 +57,12 @@ def _r1(v):
     return Decimal(v).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
 
 
+def _os_live(v):
+    """D-460, written again here: an OpenSearch table counts its live segments (the store when none were read)."""
+    seg = v.get("segments") or {}
+    return sum(d["bytes"] for d in seg.values()) if seg else (v.get("bytes") or 0)
+
+
 class Run:
     """One run's numbers recomputed from its raw records (and its report's scoring decisions)."""
 
@@ -141,6 +147,8 @@ class Run:
 
     def tbytes(self, s, t):
         v = self.sto[s]["targets"][t]
+        if s == "os":
+            return _os_live(v)
         return v.get("bytes_on_disk") or v.get("bytes")
 
     def total(self, s):
@@ -240,7 +248,7 @@ def value(key, R, live, F=None):
                 L = (live or {}).get("%s|%s" % (wl, lb)) or {}
                 if not L.get("os") or not L.get("ch") or L.get("busy"):
                     continue
-                lo = sum(v.get("bytes") or 0 for v in L["os"].values())
+                lo = sum(_os_live(v) for v in L["os"].values())
                 lc = sum(v.get("bytes") or v.get("bytes_on_disk") or 0 for v in L["ch"].values())
                 o, c = x.total("os"), x.total("ch")
                 wc = max(wc, abs(lo - o) / o, abs(lc - c) / c)
@@ -248,7 +256,7 @@ def value(key, R, live, F=None):
             return wc if p[1] == "chg_worst" else wr
         x = R[(p[1], p[2])]
         L = live["%s|%s" % (p[1], p[2])]
-        lo = sum(v.get("bytes") or 0 for v in L["os"].values())
+        lo = sum(_os_live(v) for v in L["os"].values())
         lc = sum(v.get("bytes") or v.get("bytes_on_disk") or 0 for v in L["ch"].values())
         return {"os": lo - x.total("os"), "ch": lc - x.total("ch")}[p[3]] if p[3] != "ratio" else lo / lc
     if p[0] == "price":
@@ -352,12 +360,12 @@ def value(key, R, live, F=None):
         return x.prows(p[3])
     if k == "os_segments":
         return x.sto["os"]["targets"][p[3]]["stats"]["segments_count"]
-    if k == "sto" and p[3] in ("os_live", "os_extra", "ratio_live"):
+    if k == "sto" and p[3] in ("os_live", "os_extra", "ratio_live", "os_store", "ratio_store"):
         t, ts = p[4], list(x.sto["os"]["targets"])
         g = sum(x.os_seg(z)[1] for z in ts) if t == "both" else x.os_seg(t)[1]
-        o = x.total("os") if t == "both" else x.tbytes("os", t)
+        o = sum(x.os_seg(z)[0] for z in ts) if t == "both" else x.os_seg(t)[0]      # the store on disk (D-460)
         c = x.total("ch") if t == "both" else x.tbytes("ch", t)
-        return {"os_live": g, "os_extra": o - g, "ratio_live": g / c}[p[3]]
+        return {"os_live": g, "os_extra": o - g, "ratio_live": g / c, "os_store": o, "ratio_store": o / c}[p[3]]
     if k == "sto":
         m = p[3]
         t = p[4] if len(p) > 4 else None

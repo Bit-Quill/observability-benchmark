@@ -55,6 +55,41 @@ def _utc(t=None) -> str:
 
 
 # ------------------------------------------------------------------ OS-OPT
+# D-460: a report counts an OS-OPT index by its live segments, the bytes `_cat/segments` lists for the segments the
+# index is made of now (every copy kind), as it counts ClickHouse by the bytes of its active parts (`system.parts ...
+# AND active`, read_ch). The record keeps the store in `bytes` (`store.size`), which also holds the files of segments a
+# merge replaced while the shard's last commit still names them: a shard commits about 5 minutes after its last write,
+# so a merge that ends later leaves those files on disk until the next write or flush (at tier M, for the life of the
+# index). Every report reads an OS-OPT size through os_counted_bytes, never from `bytes`.
+def os_live_bytes(rec: dict) -> int | None:
+    """The bytes of the live segments of one OS-OPT record (every copy kind), or None when none were read."""
+    seg = (rec or {}).get("segments") or {}
+    vals = [d.get("bytes") for d in seg.values() if isinstance(d, dict)]
+    return sum(vals) if vals and all(isinstance(v, int) for v in vals) else None
+
+
+def os_counted_bytes(rec: dict) -> int | None:
+    """D-460: the size a report counts for one OS-OPT record: its live segments, or the record's own `bytes` (the
+    store) when it has no segment sizes (no counted record since D-295)."""
+    live = os_live_bytes(rec)
+    return live if live is not None else (rec or {}).get("bytes")
+
+
+def os_counted(rec: dict) -> dict:
+    """D-460: an OS-OPT record with `bytes`, `bytes_per_row` and `ratio_vs_parquet` of the counted size (the record
+    computed the last two from the store when it was read); the store stays in `store_bytes`."""
+    out = dict(rec or {})
+    b, read = os_counted_bytes(rec), out.get("bytes")
+    if b == read or not read or b is None:
+        return out
+    # both figures are the size over a fixed quantity (rows, Parquet bytes), so they scale with the size
+    for k in ("bytes_per_row", "ratio_vs_parquet"):
+        if out.get(k) is not None:
+            out[k] = out[k] * b / read
+    out["bytes"] = b
+    return out
+
+
 def os_index(idx: str, cat: list, stats: dict, segs: list, rows) -> dict:
     """The record of one index from the raw responses (pure): `cat` the _cat/indices JSON rows, `stats` the
     /<idx>/_stats JSON, `segs` the _cat/segments JSON rows, `rows` the PPL count (None when unreadable)."""

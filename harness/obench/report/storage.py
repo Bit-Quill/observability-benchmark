@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """TC-STO-01 in the reports: one table per round of the tier (Parquet, ClickHouse uncompressed column data,
-ClickHouse on disk and its secondary (text) indexes, OS-OPT on disk, OS-OPT / ClickHouse; columns logs, spans,
+ClickHouse on disk and its secondary (text) indexes, OS-OPT live segments and its store on disk (D-460), OS-OPT /
+ClickHouse; columns logs, spans,
 total, bytes per row), the copies the bytes hold, when the reading was taken and whether the targets had settled,
 the cross-checks and the errors. Exact bytes in the JSON (`summary`), decimal GB in the views. The same function
 feeds the full report (campaign_tests.sec_storage, the per-round report) and the concise view, so both show the
@@ -8,6 +9,8 @@ same values."""
 from __future__ import annotations
 
 from html import escape
+
+from ..loaders.sizes import os_counted_bytes
 
 TGTS = ("logs", "spans")
 W1_TGTS = TGTS
@@ -20,8 +23,9 @@ ROWS = (("parquet", "Parquet (the dataset files)"),
         ("ch_uncompressed", "CH column data, uncompressed"),
         ("ch_disk", "CH on disk"),
         ("ch_secondary", "of which secondary (text) indexes"),
-        ("os_disk", "OS-OPT on disk"),
-        ("os_vs_ch", "OS-OPT / CH (on disk)"))
+        ("os_disk", "OS-OPT live segments"),
+        ("os_store", "OS-OPT store on disk, with files no live segment uses"),
+        ("os_vs_ch", "OS-OPT / CH (live segments / active parts)"))
 RAW_JSON = "Raw JSON size: not measured (no exact source)."
 
 
@@ -57,14 +61,17 @@ def _one(d: dict) -> dict:
          "ch_uncompressed": {t: (ct.get(t) or {}).get("data_uncompressed_bytes") for t in TGTS},
          "ch_disk": {t: (ct.get(t) or {}).get("bytes") for t in TGTS},
          "ch_secondary": {t: (ct.get(t) or {}).get("secondary_indices_compressed_bytes") for t in TGTS},
-         "os_disk": {t: (ot.get(t) or {}).get("bytes") for t in TGTS}}
+         # D-460: OS-OPT is counted by its live segments, as ClickHouse by its active parts; the store is shown too
+         "os_disk": {t: os_counted_bytes(ot[t]) if t in ot else None for t in TGTS},
+         "os_store": {t: (ot.get(t) or {}).get("store_bytes") for t in TGTS}}
     rows = {"parquet": {t: (ds.get(t) or {}).get("manifest_rows") for t in TGTS},
             "os": {t: (ot.get(t) or {}).get("rows") for t in TGTS},
             "ch": {t: (ct.get(t) or {}).get("rows") for t in TGTS}}
     for k in b:
-        b[k] = {t: b[k].get(t) for t in TGTS if t in (ot if k == "os_disk" else ct if k.startswith("ch") else ds)}
+        b[k] = {t: b[k].get(t) for t in TGTS if t in (ot if k.startswith("os") else ct if k.startswith("ch") else ds)}
         b[k]["total"] = _sum(b[k][t] for t in TGTS if t in b[k]) if all(t in b[k] for t in TGTS) else None
-    rk = {"parquet": "parquet", "ch_uncompressed": "ch", "ch_disk": "ch", "ch_secondary": "ch", "os_disk": "os"}
+    rk = {"parquet": "parquet", "ch_uncompressed": "ch", "ch_disk": "ch", "ch_secondary": "ch", "os_disk": "os",
+          "os_store": "os"}
     bpr = {}
     for k, v in b.items():
         rr = rows[rk[k]]
@@ -184,7 +191,7 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
             else:
                 rws.append([escape(lab)] + [_gb(b[k].get(t)) for t in TGTS + ("total",)] + [_bpr(bpr[k].get("total"))])
         r = s["ratios"]
-        rat = [["OS-OPT on disk / Parquet"] + [_x(r["os_vs_parquet"].get(t)) for t in TGTS + ("total",)],
+        rat = [["OS-OPT live segments / Parquet"] + [_x(r["os_vs_parquet"].get(t)) for t in TGTS + ("total",)],
                ["CH on disk / Parquet"] + [_x(r["ch_vs_parquet"].get(t)) for t in TGTS + ("total",)],
                ["CH uncompressed / compressed column data"] + [_x(r["ch_uncompressed_vs_compressed"].get(t))
                                                                for t in TGTS] + [""],
@@ -192,10 +199,10 @@ def html(summary: dict, table, tier: str | None = None, cls: str = "note", mark=
                                                                for t in TGTS + ("total",)]]
         bp = [["Parquet"] + [_bpr(bpr["parquet"].get(t)) for t in TGTS],
               ["CH on disk"] + [_bpr(bpr["ch_disk"].get(t)) for t in TGTS],
-              ["OS-OPT on disk"] + [_bpr(bpr["os_disk"].get(t)) for t in TGTS]]
+              ["OS-OPT live segments"] + [_bpr(bpr["os_disk"].get(t)) for t in TGTS]]
         c = s["copies"]
-        copies = ("Copies the bytes hold (on disk counts every copy): OS-OPT: %s replica%s per primary shard; CH: %s "
-                  "shard%s with %s replica%s each." % (
+        copies = ("Copies the bytes hold (every size counts every copy): OS-OPT: %s replica%s per primary shard; "
+                  "CH: %s shard%s with %s replica%s each." % (
                       c.get("os_replicas"), "" if c.get("os_replicas") == 1 else "s", c.get("ch_shards"),
                       "" if c.get("ch_shards") == 1 else "s", c.get("ch_replicas_per_shard"),
                       "" if c.get("ch_replicas_per_shard") == 1 else "s"))
