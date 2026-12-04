@@ -4,32 +4,6 @@ This repository contains the benchmark machinery behind the [Beyond the Stopwatc
 
 The blog post reports the findings, and summarizes some of the benchmarking process. This README is intended to augment the post, and provide full detail on the benchmark.
 
-## Results
-
-Typical query time in the published run:
-
-| Workload | Data size | OpenSearch Service | ClickHouse | OpenSearch Service takes |
-|---|---|---|---|---|
-| OpenTelemetry | 10 million logs + 10 million spans | 48.7 ms | 25.4 ms | 1.91× as long |
-| OpenTelemetry | 100 million + 100 million | 84.6–87.0 ms | 41.9–42.4 ms | 2.00–2.08× as long |
-| OpenTelemetry | 1 billion + 1 billion | 176.7–178.1 ms | 73.7–77.0 ms | 2.31–2.40× as long |
-| Container-log | 1 million rows | 20.1 ms | 12.7 ms | 1.58× as long |
-| Container-log | 100 million rows | 32.2 ms | 20.4 ms | 1.58× as long |
-| Container-log | 1 billion rows | 51.1 ms | 34.1 ms | 1.50× as long |
-
-The typical query time is the geometric mean across the queries of a workload. The ranges cover the two copies of the setup that ran at that size.
-
-The OpenTelemetry figures leave out one query at 10 million, which didn't pass the answer check. They leave out two at 1 billion, where OpenSearch Service returned errors or hit the 60-second limit.
-
-The benchmark [results page](results/p1-os39-np2/rr-p1-os39-np2-np2-w2-combined-summary.html) contains the full results of the published run. Beyond what's in the blog post, it has:
-
-- All 44 queries of the OpenTelemetry workload
-- All 19 queries of the container-log workload
-- Every data size, and both copies of the setup
-- Intervals, errors, storage sizes, and settings used
-
-GitHub doesn't display HTML files as pages. Download the file, or clone the repository, and open it in a browser.
-
 ## Names used in this repository
 
 The blog post uses full names for some things that are abbreviated in the repository.
