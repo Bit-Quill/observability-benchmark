@@ -55,12 +55,9 @@ def _utc(t=None) -> str:
 
 
 # ------------------------------------------------------------------ OS-OPT
-# D-467: a report counts an OS-OPT index by its live segments, the bytes `_cat/segments` lists for the segments the
-# index is made of now (every copy kind), as it counts ClickHouse by the bytes of its active parts (`system.parts ...
-# AND active`, read_ch). The record keeps the store in `bytes` (`store.size`), which also holds the files of segments a
-# merge replaced while the shard's last commit still names them: a shard commits about 5 minutes after its last write,
-# so a merge that ends later leaves those files on disk until the next write or flush (at tier M, for the life of the
-# index). Every report reads an OS-OPT size through os_counted_bytes, never from `bytes`.
+# D-467: a report counts an OS-OPT index by its live segments (`_cat/segments`, every copy kind), as it counts
+# ClickHouse by its active parts. The record's `bytes` is the store, which also holds segments a merge replaced after
+# the shard's last commit (until the next write or flush), so reports read OS-OPT sizes through os_counted_bytes.
 def os_live_bytes(rec: dict) -> int | None:
     """The bytes of the live segments of one OS-OPT record (every copy kind), or None when none were read."""
     seg = (rec or {}).get("segments") or {}

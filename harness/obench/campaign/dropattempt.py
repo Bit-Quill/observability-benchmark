@@ -4,9 +4,9 @@
     python -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id <old conductor run> --round N [--out F]
 
 Drops the round's load targets (OS-OPT indexes, the ClickHouse database; `--systems os`: the OpenSearch indexes only,
-D-415) and the volume-scaling targets
-(suffixes `scl`, `scl2`) under the names the aborted attempt used, so the next attempt starts from empty engines and
-its row identity check (G-03) compares against its own load only. A target that does not exist is not an error.
+D-415) and the volume-scaling targets (suffixes `scl`, `scl2`) under the names the aborted attempt used, so the next
+attempt starts from empty engines and its row identity check (G-03) compares against its own load only. A target that
+does not exist is not an error.
 """
 from __future__ import annotations
 

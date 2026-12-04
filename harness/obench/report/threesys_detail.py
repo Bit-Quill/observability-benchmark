@@ -1,19 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-431 to D-433: the parts of the three-system pages added in round 3, used by threesys_page.
 
-- D-433 `lanes`: the per-query mini chart of the latency table: one lane per system on one shared log axis, the
-  p10-p90 range of its timed executions as a bar, the p99 as a tick and the p50 as the system's marker, with a
-  tooltip (an SVG title) on every lane giving system, p10, p50, p90, p99 and n.
-- D-432 `detail`: a detail view per query, opened by its link (#q-<query>) with no script: a CSS :target overlay
-  holding the distribution of every timed execution of each system (a strip of every execution over its p25-p75
-  box, p10-p90 whisker and median line, on a log axis), the statistics per system, the failed executions, the three
-  pairs, the first run, the time-range points, the exact texts each system was sent and every answer-check literal
-  set with its outcome and the differing rows, and links to each job's raw responses.
+- D-433 `lanes`: the per-query chart of the latency table: one lane per system on a shared log axis, a p10-p90 bar,
+  a p99 tick and a p50 marker, with a tooltip (system, p10, p50, p90, p99, n).
+- D-432 `detail`: a detail view per query (#q-<query>, a CSS :target overlay, no script): every timed execution per
+  system over its box and whiskers, statistics, failures, pairs, first run, time-range points, the texts sent, every
+  answer-check literal set and links to the raw responses.
 - D-431 `appendix`: the versions and configuration of each system.
 
-Every number is written with data-k / data-v (Numbers), every tooltip with data-t and its title, so
-obench.report.threesyscheck recomputes both. Percentiles are numpy's linear interpolation over the execution list
-the merged report keeps (TC-SER-01 round 1, 0.01 ms).
+Every number carries data-k / data-v and every tooltip data-t, so obench.report.threesyscheck recomputes both.
+Percentiles are numpy's linear interpolation over the merged report's execution list (TC-SER-01 round 1).
 """
 from __future__ import annotations
 
@@ -63,9 +59,8 @@ details.ap{margin:6px 0}details.ap summary{cursor:pointer;font-weight:600}
 
 
 def qstats(xs) -> dict | None:
-    """The statistics of one execution list, computed exactly on the recorded decimal values (then as floats, so the
-    rounding of a value on a half step is defined): linear-interpolation percentiles (numpy's default), sd with
-    ddof 0, cv = sd / mean."""
+    """The statistics of one execution list, exact on the recorded decimals (then floats): linear-interpolation
+    percentiles, sd with ddof 0, cv = sd / mean."""
     if not xs:
         return None
     from decimal import Decimal, getcontext
@@ -228,9 +223,8 @@ def timeout_ms(M) -> float:
 
 
 def lanes(P, pfx, q, lo, hi) -> str:
-    """D-433, D-435, D-436: the row chart of one query in the all-three latency table: three 10 px lanes, a track
-    each, the p10-p90 range as a bar, the p99 as a tick and the p50 as the marker; a failed or timed-out execution as
-    a hollow marker with an arrow at the client timeout. A tooltip on every lane."""
+    """D-433, D-435, D-436: the row chart of one query in the all-three latency table: a 10 px lane per system
+    (p10-p90 bar, p99 tick, p50 marker, a tooltip); a failed execution as a hollow marker at the client timeout."""
     M = P.M
     Q = M["queries"][q]
     to = timeout_ms(M)

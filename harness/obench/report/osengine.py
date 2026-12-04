@@ -1,28 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-417: which OpenSearch engine a report describes, and the report texts of a general-engine job.
 
-A job's OpenSearch system is always the system `os`; its domain runs either the Optimized engine (OS-OPT) or the
-general engine (OS-GEN, obench.systems). The engine mode of a run is read from its records, in this order (the first
-that names one wins):
+The system `os` runs the Optimized engine (OS-OPT) or the general engine (OS-GEN, obench.systems). A run's engine
+mode is the first its records name: the run env's `os.engine_mode` (env.redacted.json, env.json, env-run.json), its
+`os.domain_config.engine_mode`, G-01's describe-domain (the newest compat/g01.json), then the describe-domain after
+the load (the newest TC-ING-01 os-indices.json). A run that records none is OPTIMIZED; a merged report is GENERAL only
+when every round is.
 
-1. the run env's `os.engine_mode` (env.redacted.json, else env.json, else env-run.json in the run folder): the
-   stack's deploy config;
-2. the run env's `os.domain_config.engine_mode`: describe-domain when the domain was ready;
-3. G-01's describe-domain (`os_identity.config.engine_mode` of the newest compat/g01.json, report.osident._g01);
-4. the describe-domain after the load (`domain.engine_mode` of the newest TC-ING-01 os-indices.json).
-
-A run that records none is OPTIMIZED: every run before the general-engine runs used the Optimized engine. A merged
-report is GENERAL only when every one of its rounds is GENERAL (a campaign job runs on one domain).
-
-The report code names the system OS-OPT in several hundred places and quotes the plan's own texts (docs/test-plan.md,
-the query catalog), which describe the Optimized engine. A general-engine job's pages are therefore written as an
-OPTIMIZED job's and then passed through `relabel`: the names become the general engine's, and the clauses that state
-a property of the Optimized engine only (its snapshot refusal, its join plan, its missing _count API) are taken out,
-so no page says something about the general-engine domain that only holds for the Optimized engine. Decision entries
-(docs/decisions.md rows quoted in the Explanations) are left as written: they record what was decided about OS-OPT.
-Texts that depend on what the run recorded (the storage reading's compression, the index layout's description) are
-written from the records themselves, inside `systems.os_engine`. An OPTIMIZED job's pages are never passed through
-`relabel`, so they stay byte for byte as before.
+The report code names OS-OPT in many places and quotes plan texts written for the Optimized engine, so a
+general-engine job's pages are written as an OPTIMIZED job's and passed through `relabel`: the names change and the
+clauses true of the Optimized engine only (snapshot refusal, join plan, no _count API) are removed. Quoted decision
+rows stay as written; texts drawn from the records are written inside `systems.os_engine`. An OPTIMIZED job's pages
+never pass through `relabel`, so they stay byte for byte as before.
 """
 from __future__ import annotations
 

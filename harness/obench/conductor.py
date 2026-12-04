@@ -1137,10 +1137,8 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
-# D-437, D-446: the load settings a rerun may override, for that rerun's own load only, with their checks
-# (obench.loadoverride: the OpenSearch bulk re-send cap per client, the OpenSearch bulk size, index settings of the
-# indices the load creates). The override goes into the load's env and so into the load result's loader_setting, and
-# into the unit attempt's record.
+# D-437, D-446: the load settings a rerun may override for its own load (obench.loadoverride); the override goes
+# into the load's env, so into the load result's loader_setting, and into the unit attempt's record.
 from .loadoverride import LOADER_OVERRIDE  # noqa: E402,F401  (re-exported)
 from .loadoverride import check as check_loader_override  # noqa: E402,F401
 

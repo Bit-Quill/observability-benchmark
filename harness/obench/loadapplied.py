@@ -1,21 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-448: whether a rerun's load-setting override (D-437, D-446) reached the load, from the attempt's own load
-records, not from the rerun record (no engine access, no pyarrow).
+"""D-448: whether a rerun's load-setting override (D-437, D-446) reached the load, read from the attempt's own load
+records (no engine access, no pyarrow).
 
-The rerun record, the unit attempt and the load result's `loader_setting` hold what the rerun asked for: the
-coordinator's env. Each client's loader reads the job's env file instead, so a key reached the loaders only when the
-client's own records show it:
-
-- `<client dir>/worker.json` `loader_effective` (D-448, written by the loader): the bulk size, the re-send cap and
-  the override keys the loader ran with;
-- else `<client dir>/jobs.json` `loader_override` (D-447): what the coordinator handed the client; a jobs.json
-  without it (loader code before D-447) means the client got none;
-- `os_index_settings` is applied by the coordinator when it creates the indices: `created-indices.json` (D-390)
-  records it per index (`override_settings`, D-448).
-
-A key is applied when every client of the load (every index, for index settings) shows the requested value. The
-whole-bulk re-sends each client made (request records with outcome `re-sent`, D-176, D-278) and its bulk requests
-are counted, so a reader sees whether the re-send cap mattered."""
+The rerun record and the load result hold what was asked for; each client's loader reads the job's env file, so a key
+reached it only when the client's records show it: `worker.json` `loader_effective` (D-448), else `jobs.json`
+`loader_override` (D-447; a jobs.json without it means none). `os_index_settings` is read from `created-indices.json`
+(`override_settings` per index, D-390). A key is applied when every client (every index) shows the requested value.
+Each client's bulk requests and whole-bulk re-sends (D-176, D-278) are counted, so a reader sees whether the cap
+mattered."""
 from __future__ import annotations
 
 import glob
@@ -145,17 +137,15 @@ def requested_of(result: dict | None, attempt: dict | None) -> dict:
 
 
 def requested_for(system: str, result: dict | None, attempt: dict | None) -> dict:
-    """D-458: requested_of for one load unit: every key of LOADER_OVERRIDE is an OpenSearch loader setting, so a
-    load unit of another system (ClickHouse) never has a request, even when the job's run env `loader` holds such
-    keys and its load result's loader_setting copies them."""
+    """D-458: requested_of for one load unit; {} for a ClickHouse unit, since every LOADER_OVERRIDE key is an
+    OpenSearch loader setting (its loader_setting may still copy them from the run env)."""
     return requested_of(result, attempt) if system == "os" else {}
 
 
 def source(run_dir: str, attempt: dict | None) -> str:
-    """D-458: where a load's override came from. `rerun` when the attempt record holds the override it ran with
-    (conductor.rerun writes it, D-437); `job` when it does not and the run's own env (env.redacted.json, written at
-    the run's start) holds override keys in its `loader`: the job's own `params.loader_override` (D-455), which
-    every load of the job runs with from its first attempt. Otherwise `rerun`, as every report named it before."""
+    """D-458: where a load's override came from: `job` when the attempt record holds none (conductor.rerun writes
+    it, D-437) and the run env (env.redacted.json) `loader` holds override keys (the job's `params.loader_override`,
+    D-455); else `rerun`."""
     if (attempt or {}).get("loader_override"):
         return "rerun"
     from .loadoverride import of
@@ -164,9 +154,8 @@ def source(run_dir: str, attempt: dict | None) -> str:
 
 
 def not_applied_text(st: dict, override_text, name: str) -> str:
-    """The plain sentence of a request that did not reach the load (both views and the three-system page). D-458:
-    for a job's own override (`st["source"]` "job") it says the setting was set for the job, and that the load ran
-    with the frozen loader setting's bulk size."""
+    """The plain sentence of a request that did not reach the load (both views and the three-system page); D-458:
+    a job's own override (`st["source"]` "job") is named as set for the job."""
     na = st["not_applied"]
     job = st.get("source") == "job"
     keys = set(na)

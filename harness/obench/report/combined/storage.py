@@ -81,10 +81,9 @@ DAG = '<sup class=xmark title="its store on disk is larger: files no live segmen
 
 
 def extra_block(C) -> str:
-    """D-408, D-467: the OpenSearch indexes whose store on disk exceeds their live segments by more than X.EXTRA_MIN.
-    Every size and ratio of the page counts live segments (D-467); this block gives those indexes' store on disk and
-    the OpenSearch / ClickHouse ratio of the store beside them; with --live, what the re-read shows about those
-    shards. Empty when no index exceeds it."""
+    """D-408, D-467: the OpenSearch indexes whose store on disk exceeds their live segments (which the page counts)
+    by more than X.EXTRA_MIN, with their store and its OpenSearch / ClickHouse ratio; with --live, what the re-read
+    shows. Empty when no index exceeds it."""
     N = C.N
     aff = X.affected(C.jobs)
     if not aff:

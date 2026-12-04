@@ -1,19 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """The OS-GEN index layouts (D-416): the Optimized-engine layouts rewritten for a general-engine domain (obench.osgen).
 
-Each OS-GEN body is derived from the Optimized-engine body that the published runs create (the logs `ch-exact-np`
-file, the spans `improved-np` file, the W2 body of obench.w2schema), so the two OpenSearch systems hold the same
-fields with the same types, analyzers, index sort, shard and replica counts, codec and cache settings:
+Each body is derived from the Optimized-engine body the published runs create (logs `ch-exact-np`, spans
+`improved-np`, the W2 body of obench.w2schema), with the same fields, types, analyzers, sort, shards, replicas, codec
+and caches:
 
-- settings: the data format, composite and Parquet settings are dropped (the general engine stores every index in
-  Lucene and has none of them); everything else stays.
-- mappings: `index: false` is dropped, so every field is indexed as the general engine does by default (a filter on a
-  field without an index would read every document's value). Everything else stays: a general-engine OpenSearch 3.9
-  domain accepts each body and keeps every mapping parameter it sends (`multi_value`, `disable_objects`, `norms`,
-  `index_options`, `ignore_above`, the analyzers), so no other parameter is dropped.
+- settings: the data format, composite and Parquet settings are dropped (a general-engine index is Lucene only);
+- mappings: `index: false` is dropped, so every field is indexed (the general engine's default); every other
+  parameter is kept, as a general-engine 3.9 domain keeps each one.
 
-The bodies are committed under schemas/opensearch/gen/ (`python -m obench.genlayout --write`; `--check` fails when a
-committed file is not what the derivation gives, so a change to an Optimized-engine file is carried over on purpose).
+The bodies are committed under schemas/opensearch/gen/ (`--write`; `--check` fails on a file the derivation does not
+give, so a change to an Optimized-engine file is carried over on purpose).
 """
 from __future__ import annotations
 

@@ -1,17 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-453: the short name of a campaign job's OpenSearch system (`params.os_system`, e.g. "OS-GEN (r8g.4xlarge)").
 
-The name reaches a merged report in one of two ways, the first that names one wins:
-
-1. the run env's `os.system` (env.redacted.json, else env.json, else env-run.json in the run folder), when the
-   campaign engine writes it there;
-2. the environment variable OBENCH_OS_SYSTEM, a JSON object {conductor run id: name} that the campaign's report job
-   (campaign.campreport) sets for its merged report build from the spec's jobs.
-
-The merged report keeps it as `systems.os_system` {run id: name}, so the multi-system report and the combined page
-read it from the record, not from the spec. When a job names its system, the merged report's pages and JSON name the
-OpenSearch system by it wherever they name it today (report.extos.relabel, which a pinned `os_label` drives
-otherwise); a job without `os_system` is written exactly as before.
+Read from the run env's `os.system` (env.redacted.json, env.json, env-run.json), else from OBENCH_OS_SYSTEM ({run
+id: name}, set by campaign.campreport for its merged report build). The merged report keeps it as
+`systems.os_system`, and its pages and JSON use it wherever they name the OpenSearch system (report.extos.relabel). A
+job without one is written as before.
 """
 from __future__ import annotations
 

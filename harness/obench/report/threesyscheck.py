@@ -689,9 +689,7 @@ def check(pages: dict, f1: str, f2: str, *more: str) -> dict:
             if html.unescape(text) != want:
                 diffs.append({"page": name, "key": k, "page_text": html.unescape(text), "recomputed_text": want})
     diffs += [{"page": p, "key": k, "unknown": why} for p, k, why in unknown]
-    # D-459: where a pair's P95 ratio favours the system its medians do not, the matrix cell and the overall line
-    # that show it name both systems. D-460: where the medians call no side and the whole P95 interval is on one
-    # side of 1, they name the P95-lower system (the cell also its P95 ratio). Neither names a side otherwise.
+    # D-459, D-460: a matrix cell and an overall line name a P95 side only where a rule calls for one
     for name, page in pages.items():
         shown = {html.unescape(k) for k, _, _ in SPAN.findall(page)}
         for k in shown:

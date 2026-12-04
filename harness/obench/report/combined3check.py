@@ -1,17 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-418: the independent check of the three-system combined page (obench.report.combined.three).
 
-A second implementation that shares no code with the generator. From the raw unit records of both jobs of each
-stack (job 1: OS-OPT + ClickHouse, job 2: OS-GEN + ClickHouse) it recomputes every number on the page (the manifest:
-data-k, data-v, text): the value must equal its recomputation (relative 1e-9) and the text must be the recomputed
-value formatted by the page's rules, written again here. From the merged reports it takes only the scoring decisions
-(scored queries, exclusions, catalog `unscored`), job 1's OS-OPT/ClickHouse verdicts and intervals, the recorded
-versions, service software, engine modes and cluster settings. The OS-GEN pairs' intervals are recomputed with a
-bootstrap written again here (one round: B draws of the median, numerator first, seed crc32('<pair>:<run>:<q>')).
-A key it does not know is a difference. D-444: the P95 figures (per query and system, per pair and query with
-intervals, per pair, the typical query) are recomputed with a type-7 P95 and a P95 bootstrap written again here
-(the same draws, seeds crc32('p95two:<job 1 run>:<q>') for OS-OPT/ClickHouse and crc32('p95:<pair>:<job 2 run>:<q>')
-for the OS-GEN pairs).
+A second implementation sharing no code with the generator. From the raw unit records of both jobs of each stack
+it recomputes every number on the page (manifest data-k, data-v, text): the value must match (relative 1e-9) and the
+text must be the value formatted by the page's rules, written again here. From the merged reports it takes only the
+scoring decisions, job 1's OS-OPT/ClickHouse verdicts and intervals, versions, service software, engine modes and
+cluster settings. The OS-GEN pairs' intervals and (D-444) the P95 figures are recomputed with a type-7 P95 and a
+bootstrap written again here, on the generator's seeds. An unknown key is a difference.
 
     check(numbers, raw_root, blocks, files=None) -> {checked, diffs: [...], keys}
 
@@ -409,10 +404,9 @@ def value(p, X):
 
 
 def marks(X, multi):
-    """D-466, recomputed: the verdict mark each system's cells show. A page of two jobs: CH, OPT, GEN. A page of more:
-    from each OpenSearch system's name as its job's merged report records it (systems.os_system, the first stack's
-    that has one): "OS-GEN (r8g.4xlarge)" is GEN.r8g; without such a name the two-job mark or the key in capitals; a
-    mark two systems would share is replaced by each one's key in capitals."""
+    """D-466, recomputed: each system's verdict mark. Two jobs: CH, OPT, GEN. More: from the recorded os_system
+    ("OS-GEN (r8g.4xlarge)" is GEN.r8g), else the two-job mark or the key in capitals, which also replaces a mark two
+    systems would share."""
     if not multi:
         return dict(VMARK)
     names, keys = {}, []

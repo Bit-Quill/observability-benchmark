@@ -67,11 +67,9 @@ def os_gen_keys(env: dict) -> list:
 
 
 def job_loader(job, loader: dict) -> dict:
-    """D-455: the run env `loader` of a round job: its frozen setting (Engine.loader_env) with the job's own
-    `params.loader_override` on top (the keys and checks of a rerun's override, D-437, D-446: OpenSearch bulk size,
-    whole-bulk re-send cap, index settings added at create), so every load of the job uses it from its first attempt.
-    The loads record it as a rerun's (loadoverride.of, D-447) and the reports name it applied only from the load's
-    own records (D-448). A job without one gets its frozen setting unchanged."""
+    """D-455: the run env `loader` of a round job: its frozen setting with the job's `params.loader_override` on
+    top (the keys and checks of a rerun's, D-437, D-446), so every load of the job uses it from its first attempt;
+    the reports name it applied only from the load's own records (D-448)."""
     lo = (job.params or {}).get("loader_override")
     if not lo:
         return loader
@@ -88,10 +86,9 @@ def os_type_pin(pins: dict, env: dict) -> str | None:
 
 
 def job_env(job, env: dict | None) -> dict | None:
-    """D-415: the stack env as a job sees it. A job with `params.os_domain: gen` runs on the stack's general-engine
-    domain (obench.osgen, env `os_gen`): its env's `os` is that record, so the guards, the run env and every record
-    of the job name that domain. Any other job sees the stack env unchanged. D-452: `params.os_domain: <name>` for
-    any name gen followed by letters or digits runs on env `os_<name>` the same way (e.g. gen8, env `os_gen8`)."""
+    """D-415: the stack env as a job sees it: with `params.os_domain: gen` (D-452: or gen plus letters or digits,
+    e.g. gen8) its `os` is env `os_gen` (`os_gen8`), so the guards, the run env and its records name that domain;
+    any other job sees the stack env unchanged."""
     if env is None:
         return None
     dom = str((job.params or {}).get("os_domain") or "own")
@@ -1806,9 +1803,8 @@ class Engine:
             extra[caches.POLICY_KEY] = str(job.params.get(caches.POLICY_KEY) or "default")
             extra["os_cache_convert"] = bool(job.params.get("os_cache_convert"))
             extra["ch_query_settings"] = dict(job.params.get("ch_query_settings") or {})
-            # D-415: on a stack with a general-engine domain (env.os_gen), every round job writes the OpenSearch
-            # record of its own domain (job_env), so the shared run env names the job's domain whichever job of the
-            # stack wrote it last; a stack without one is unchanged
+            # D-415: with a general-engine domain on the stack, each round job writes its own domain's record
+            # (job_env), so the shared run env names the job's domain
             if os_gen_keys(env):                                    # D-452: any of them
                 extra["os"] = dict(env["os"])
                 if (job.params.get("workload") or "w1") == "w2":     # D-416: the W2 index layout of the job's domain

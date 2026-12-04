@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """TC-STO-01 in the reports: one table per round of the tier (Parquet, ClickHouse uncompressed column data,
 ClickHouse on disk and its secondary (text) indexes, OS-OPT live segments and its store on disk (D-467), OS-OPT /
-ClickHouse; columns logs, spans,
-total, bytes per row), the copies the bytes hold, when the reading was taken and whether the targets had settled,
-the cross-checks and the errors. Exact bytes in the JSON (`summary`), decimal GB in the views. The same function
-feeds the full report (campaign_tests.sec_storage, the per-round report) and the concise view, so both show the
-same values."""
+ClickHouse; columns logs, spans, total, bytes per row), the copies the bytes hold, when the reading was taken and
+whether the targets had settled, the cross-checks and the errors. Exact bytes in the JSON (`summary`), decimal GB in
+the views. One function feeds the full report and the concise view, so both show the same values."""
 from __future__ import annotations
 
 from html import escape

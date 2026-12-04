@@ -47,8 +47,7 @@ P95 = 95.0       # D-441: the percentile the reports show; linear interpolation 
 
 def p95(values) -> float:
     """D-441: the P95 of one execution list by the rule of pct (k = (n - 1) * 0.95, linear between order
-    statistics), computed exactly on the recorded decimal values and returned as a float, so that its rounding for
-    display is defined (a binary sum could land on either side of a half step)."""
+    statistics), computed exactly on the recorded decimals so that its display rounding is defined."""
     from decimal import Decimal, localcontext
     a = sorted(Decimal(repr(float(x))) for x in values)
     if not a:
@@ -61,9 +60,8 @@ def p95(values) -> float:
 
 
 def boot_quantile(rounds, q: float, B: int = BOOT, rng=None) -> np.ndarray:
-    """D-441: B hierarchical bootstrap replicates of the pooled q-th percentile (0..100, linear interpolation), drawn
-    exactly as boot_medians draws them (the same generator calls in the same order), so a seed gives the same
-    resamples for the median and for the percentile."""
+    """D-441: B hierarchical bootstrap replicates of the pooled q-th percentile (0..100, linear interpolation),
+    drawn as boot_medians draws them, so a seed gives the same resamples for the median and the percentile."""
     d = _boot_draws(rounds, B, rng or np.random.default_rng(0))
     # np.nanpercentile walks the rows one by one; with no gap (every drawn round as long as the longest) the
     # vectorised np.percentile gives the same values far faster

@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-453: the systems of a multi-system round report (threesys.py) and how the pages show each one.
 
-The pages (threesys_page.py, threesys_detail.py) read module tables (names, markers, colours, views, lanes). They are
-set from the model by `tables` before a page is written, so a stack of two jobs (three systems) gets exactly the
-tables of the three-system report and a stack of more jobs one more system per job.
+The pages (threesys_page.py, threesys_detail.py) read module tables that `tables` sets from the model before a page
+is written: a stack of two jobs gets the three-system report's tables, each further job one more system.
 
-Each system has one colour (Okabe-Ito and Tol's colour-blind-safe sets), one marker shape and its name everywhere,
-so the colour is never the only signal; seven OpenSearch systems are distinguishable by shape alone. Every
-ClickHouse control (job k's ClickHouse) is drawn as ClickHouse with a hollow square and named by its job.
+Each system has one colour-blind-safe colour (Okabe-Ito, Tol), one marker shape and its name, so colour is never the
+only signal. A ClickHouse control (job k's ClickHouse) is drawn as ClickHouse with a hollow square.
 """
 from __future__ import annotations
 
