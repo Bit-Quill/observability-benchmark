@@ -1,22 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-437, D-446: the load settings a rerun of an OpenSearch load unit may override, for that rerun's own load only,
-with their checks (no engine access, no pyarrow: the conductor, the campaign engine, the loaders and the reports
-import it).
+"""D-437, D-446: the load settings a rerun of an OpenSearch load unit may override for its own load, and their checks
+(no engine access, no pyarrow).
 
 - `os_bulk_resend_cap` (D-437): the per-client cap on whole-bulk re-sends (502 or no response), 1 to 10,000.
-- `os_bulk_mb` (D-446): the OpenSearch bulk size of the load in MB (MiB, as `bulk_mb`), 1 to 64; it replaces the
-  job's OpenSearch bulk size on the Parquet path and on the pre-built path, whose fixed bodies are then cut again into
-  bulks of that size (obench.loaders.prebuilt.rechunk: the same documents in the same order, each exactly once).
-- `os_index_settings` (D-446): index settings added to the create body of every index the load creates (never a
-  cluster setting), only the keys in INDEX_SETTINGS: the translog batch-append sizes and the append-only index, and
-  (D-456) the most primary shards of the index on one node (`index.routing.allocation.total_primary_shards_per_node`,
-  1 to 1024; the service accepts it only on a remote-store domain and refuses the create otherwise). The
-  layout's own settings are never removed, and a key the layout sets itself is refused (os_bulk.index_body). The
-  created-indices check (D-390) reads them back: a setting the domain did not keep fails the load.
+- `os_bulk_mb` (D-446): the OpenSearch bulk size in MB (MiB, as `bulk_mb`), 1 to 64, on the Parquet and the pre-built
+  path, whose bodies are cut again (os_bulk.rechunk: the same documents in the same order, each once).
+- `os_index_settings` (D-446): settings added to the create body of every index the load creates, never a cluster
+  setting; only the INDEX_SETTINGS keys: the translog batch-append sizes, the append-only index and (D-456)
+  `index.routing.allocation.total_primary_shards_per_node` (1 to 1024; accepted on a remote-store domain only). A key
+  the layout sets itself is refused (os_bulk.index_body); the created-indices check (D-390) reads them back.
 
-check() returns the override with each value in one normal form (sizes and booleans as lower-case strings, the
-operation count as a decimal string, as the engine's flat `_settings` give them back), so the records, the read-back
-and the reports compare the same text."""
+check() returns each value in the normal form of the engine's flat `_settings` (lower-case strings, decimal counts),
+so the records, the read-back and the reports compare the same text."""
 from __future__ import annotations
 
 import re

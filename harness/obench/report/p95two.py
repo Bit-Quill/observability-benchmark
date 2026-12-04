@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-442: the P95 figures the two-system merged report shows (concise and full view), from campaign-report.json alone.
 
-The stored scores stay on medians (merged.*); this module derives the display numbers only and stores nothing.
+The stored scores stay on medians; this module derives display numbers only.
 
-Per query and system, each round's P95 of the timed executions TC-SER-01 recorded for it (obench.stats.p95), in the
-rounds the merge compared the query on (merged.queries[q].per_stack_<s>_ms not None); the shown value is the geometric
-mean of those per-round P95s, as the median shown is the geometric mean of the per-round medians. The count shown
-beside it is the fewest timed executions of any of those rounds. The per-query ratio is the geometric mean over the
-rounds of each round's OS-OPT P95 / CH P95. Its 95% interval: per round B = 10,000 bootstrap replicates of each
-side's P95 (obench.stats.boot_quantile, OS-OPT first, one generator seeded p95_seed(run_id, q)), their ratio, the
-replicate-index geometric mean over the rounds, the 2.5th and 97.5th percentiles. Summaries (overall, per round,
-per category) are the geometric mean of those per-query ratios over the merge's common, scored queries (the set of
-the median headline), the overall interval from the replicate-index geometric mean (as obench.stats.suite_score).
+Per query and system: the geometric mean of the per-round P95s of TC-SER-01's timed executions (obench.stats.p95)
+over the rounds the merge compared the query on, with the fewest executions of those rounds as its count. Per query:
+the geometric mean over rounds of OS-OPT P95 / CH P95, with a 95% interval from B = 10,000 bootstrap replicates per
+round of each side's P95 (obench.stats.boot_quantile, OS-OPT first, seed p95_seed(run_id, q)) combined by
+replicate-index geometric mean. Overall, per round and per category: the geometric mean of the per-query ratios over
+the merge's common, scored queries, the interval as obench.stats.suite_score's.
 """
 from __future__ import annotations
 

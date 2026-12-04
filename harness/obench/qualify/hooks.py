@@ -48,11 +48,9 @@ _SECRET_WORDS = {"masterkey", "password", "passwd", "secret", "secrets", "creden
                  "arn", "role", "endpoint", "endpoints", "uri", "url", "host", "hosts", "config", "auth"}
 _SECRET_VALUE = re.compile(r"(arn:aws|\b\d{12}\b|https?://|\b(?:\d{1,3}\.){3}\d{1,3}\b|amazonaws\.com)", re.I)
 SOURCES = {"transient": "transient", "persistent": "persistent", "defaults": "default"}
-# D-421: a tracked change the managed service makes on its own, which G-14 records as accepted instead of failing the
-# unit: {key: (reading at the round's first unit, reading now)}. `cluster.ignore_dot_indexes` true only exempts
-# dot-prefixed (system) indices, data streams excepted, from the cluster shard-limit check when such an index is
-# created or opened (OpenSearch's ShardLimitValidator); it changes nothing a benchmark index or query uses. The service
-# sets it to true (persistent) on its domains, on a new domain some hours after it is created.
+# D-421: tracked changes the managed service makes on its own, which G-14 records as accepted instead of failing:
+# {key: (reading at the round's first unit, reading now)}. `cluster.ignore_dot_indexes` only exempts system indices
+# from the shard-limit check, which no benchmark index or query uses; the service sets it some hours after creation.
 G14_SERVICE_SET = {"cluster.ignore_dot_indexes": ({"value": "false", "source": "default"},
                                                   {"value": "true", "source": "persistent"})}
 

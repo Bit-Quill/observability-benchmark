@@ -29,7 +29,7 @@ verdicts, storage, load, answer checks, errors, exclusions, each domain's settin
   were installed; the commits between them change the reports, the Mission Control publisher and the row check's
   retry of a closed connection, not how a query is loaded or timed, and the client load code (code hash `04e1918f`)
   is the same in all of them. The page was built with `obench report --combined p1-os39-gen2 p1-os39-gen2-w2 --multi`
-  from the code of the D-466 commit (tree `b797b8de7254ba9843cdb37f6ae20a9d39bbfee4`).
+  from the code of the D-467 commit (tree `26f4596f2d076e596d3b8e32fd58f8779a28bdd9`).
 - The [test plan](../../docs/test-plan.md) describes the method.
 
 ## How to read it
@@ -42,6 +42,9 @@ verdicts, storage, load, answer checks, errors, exclusions, each domain's settin
   data; those timings give the run-to-run spread ("ClickHouse measured in every job") and are not used in any pair.
   The per-stack four-system reports compare each OpenSearch system with the ClickHouse of its own job, so their
   OS-GEN / ClickHouse figures can differ a little from this page's.
+- Storage counts an OpenSearch index by its live segments and a ClickHouse table by its active parts (D-467). On
+  some indexes the OpenSearch store was larger when it was read, because it still held the files of segments a
+  merge had replaced; each stack's report gives that store beside the live segments.
 
 ## How it was checked
 
@@ -63,8 +66,8 @@ version string is left. For this page it replaced one string, the data bucket in
 
 | File | SHA-256 |
 |---|---|
-| generated page | `ac28eae8ad433d2959d4b562572db076d986f041cd2f7b0dea62209e74a2f571` |
-| this copy | `fcb18827b7e741455b03a59e63bf4978dfec140411fcd5ddeeb905cca0bad242` |
+| generated page | `345c01aa368e894dba88acbd6e039673068e0f876809d921b75326f5e041ae55` |
+| this copy | `ef43b8341d456b2e1d8777a8150a5b0418ea6412522de955e86ff7224d976c7c` |
 
 ## Regenerate it
 

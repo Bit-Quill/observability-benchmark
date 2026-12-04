@@ -60,7 +60,7 @@
 
 <section id="load">
   <h2>Load and storage</h2>
-  <p class="cap">Load: rows loaded per second (TC-ING-01), the counted attempt. Disk: the bytes each system stores after the load (TC-STO-01), with the Parquet source files the load read. ClickHouse's figures are job 1's: job 2 loads only the OS-GEN domain.</p>
+  <p class="cap">Load: rows loaded per second (TC-ING-01), the counted attempt. Disk: the bytes each system stores after the load (TC-STO-01), counted as OpenSearch's live segments and ClickHouse's active parts (D-467), with the Parquet source files the load read; each stack's report also gives the OpenSearch store. ClickHouse's figures are job 1's: job 2 loads only the OS-GEN domain.</p>
 {load}
 </section>
 

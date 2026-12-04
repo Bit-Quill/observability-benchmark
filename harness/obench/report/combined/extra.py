@@ -4,9 +4,9 @@
 Each run's storage test (TC-STO-01) records, per OpenSearch index, the primaries' store size (`pri_store_bytes`, from
 `_cat/indices` and `_stats`) and the bytes of its live primary segments (`segments.primary.bytes`, from
 `_cat/segments`). Their difference is the space on disk that no live segment uses. In the benchmark's counted records it
-is at most a few hundred KB, except where it is gigabytes; an index above EXTRA_MIN is named on the page, with its live
-segment size and the OpenSearch / ClickHouse ratio counting only live segments, beside the on-disk numbers the page keeps
-everywhere else.
+is at most a few hundred KB, except where it is gigabytes; an index above EXTRA_MIN is named on the page, with its store
+on disk and the OpenSearch / ClickHouse ratio of the store, beside the live segments the page counts everywhere else
+(D-467). The primaries are read here: every run recorded so far has no replica (rep 0), so they are the whole index.
 
 With --live, the re-read gives each primary shard's store (`_cat/shards`) and its segments with their `committed` flag
 (`_cat/segments`, GET only), so the page says whether the shards holding the space are the shards whose segments are

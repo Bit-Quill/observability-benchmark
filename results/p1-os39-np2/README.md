@@ -14,14 +14,19 @@ run, with intervals, verdicts, storage, load, errors, exclusions and the method.
 - Systems: OpenSearch 3.9.0 with the Optimized engine (service software `OpenSearch_3_9_R20261119-P2`) against
   ClickHouse 26.10.5.57, in eu-west-1, on 8 stacks of topology `headline-v2-euw1` in one AZ ID. All OpenSearch
   domains had the same tracked settings; the page's settings section lists them.
-- Code: the runs used commit `b4831cb` (tag `p1-os39-np2`). The page was built at commit `7a994b0` with
-  `obench report --combined`.
+- Code: the runs used commit `b4831cb` (tag `p1-os39-np2`). The page was built from the code of the D-467 commit
+  (tree `26f4596f2d076e596d3b8e32fd58f8779a28bdd9`) with `obench report --combined p1-os39-np2 p1-os39-np2-w2`,
+  without `--live`: the stacks have since been loaded again for later runs, so a reading now would not be of these
+  indexes. The copy built on 2026-11-28 with `--live` is in the repository history.
+- Storage counts an OpenSearch index by its live segments and a ClickHouse table by its active parts (D-467). The
+  W1 M-A and M-B spans indexes had a larger store when they were read, because it still held the files of segments
+  a merge had replaced; the page's storage section gives that store beside the live segments.
 - The [test plan](../../docs/test-plan.md) describes the method; its section 13 gives the run matrix.
 
 ## How it was checked
 
 `obench.report.combinedcheck` is a second implementation that shares no code with the page generator. It recomputed
-every number on the page from the raw run records: 1,727 values, 0 differences. The page's method section states the
+every number on the page from the raw run records: 1,639 values, 0 differences. The page's method section states the
 check with its time and the SHA-256 of every merged report it compared.
 
 ## How this copy differs from the generated page
@@ -34,15 +39,13 @@ obench report --public-copy GENERATED.html rr-p1-os39-np2-np2-w2-combined-summar
 
 The step replaces each data or Mission Control bucket name by `<bucket>`, each ARN by `<arn>` and each AWS endpoint
 by `<endpoint>`. It refuses to write while an account id, ARN, AWS host, instance id, or IPv4 address other than a
-version string is left. For this page it replaced one string, the data bucket in `s3://<bucket>/runs/`. The page was
-built before it carried the licence texts of the d3 script and the IBM Plex Sans font it inlines, so the step also
-added them, at the end of the "Where the numbers come from" section, as a current build writes them (D-413). Nothing
-else differs, and the embedded data model is byte-identical.
+version string is left. For this page it replaced one string, the data bucket in `s3://<bucket>/runs/`. Nothing else
+differs, and the embedded data model is byte-identical.
 
 | File | SHA-256 |
 |---|---|
-| generated page | `b31d8163f593433a579f2d45801729118ed46999331d4aae26862cde29c87ceb` |
-| this copy | `b8b8e6113f2dd392e720436e8e95701ce58983b77a0d110fb9137b7ebd48171a` |
+| generated page | `cded995cca21b29bc5db5d885f58a43abc695448f5e7481851800a80e9183010` |
+| this copy | `1015809092e5b52349a0f8ed2d4f27baae5f94f333fbc13822dfecb1c819b1bc` |
 
 ## Regenerate it
 

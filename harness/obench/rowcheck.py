@@ -456,19 +456,14 @@ def trace_ids_os(run_query, index: str, signal: str, single: str) -> tuple:
 RETRY_TRIES = 2
 RETRY_WAIT_S = 30.0
 
-# D-420: on a general-engine domain (obench.osgen) a whole-index scripted aggregation over 100M rows runs past the
-# engine's one-minute search timeout and a distinct count of a whole index's trace ids past the five-minute request
-# limit, so the same values are read in pieces that each stay well inside them: the totals per hour of the signal's
-# time field (summed; the pieces' rows must add up to the index's rows), the trace ids in prefix partitions sized
-# from the rows with a trace id (GEN_PART_ROWS per partition) through a prefix filter the engine answers from the
-# keyword's terms. An OPTIMIZED domain is read as before.
+# D-420: on a general-engine domain whole-index totals and distinct trace-id counts run past the engine's search
+# and request time limits, so they are read in pieces: totals per hour of the time field (the rows must add up), and
+# trace ids in prefix partitions of about GEN_PART_ROWS rows. An OPTIMIZED domain is read as before.
 GEN_WINDOW_S = 3600
 GEN_PART_ROWS = 400_000
-# D-440: a general-engine search that runs past that timeout answers HTTP 200 with what it had read by then (seen at
-# tier M: hourly totals windows of ~6M rows missed 2,963,632 of 1,001,747,257 rows). Each window's reading is therefore
-# checked against the window's own row count, a plain count the engine answers from the index, and a window whose
-# reading misses rows is read again as GEN_SPLIT equal parts, down to GEN_MIN_WINDOW_S. The day groups, read over the
-# whole index in one statement, are read the same way per window when they do not add up to the index's rows.
+# D-440: a general-engine search past that time limit answers HTTP 200 with a partial reading (tier M missed 2,963,632
+# of 1,001,747,257 rows), so each window is checked against its own plain row count and read again as GEN_SPLIT parts
+# when short, down to GEN_MIN_WINDOW_S; whole-index day groups that do not add up are read per window the same way.
 GEN_SPLIT = 6
 GEN_MIN_WINDOW_S = 60
 TIME_FIELD = {"logs": "`@timestamp`", "spans": "timestamp", "w2": "timestamp"}
@@ -557,9 +552,8 @@ def os_window_count(index: str, signal: str, a: str, b: str) -> str:
 
 
 def gen_windows(run, index: str, signal: str, lo: int, hi: int, text: str, rows_of, rec: dict, tag: str):
-    """D-440: the readings of `text` over [lo, hi] in windows of GEN_WINDOW_S, each restricted to its window and
-    checked against the window's own row count; a window whose reading holds fewer (or more) rows is read again as
-    GEN_SPLIT equal parts (recorded in rec["split"]), down to GEN_MIN_WINDOW_S. Yields each complete reading."""
+    """D-440: the readings of `text` over [lo, hi] per GEN_WINDOW_S window, each checked against the window's row
+    count and read again as GEN_SPLIT parts when it differs (rec["split"]), down to GEN_MIN_WINDOW_S."""
     step0 = GEN_WINDOW_S * 1000
     t = lo // step0 * step0
     todo = []
@@ -625,9 +619,8 @@ def totals_gen(run, index: str, signal: str, text: str) -> tuple:
 
 
 def retryable(r) -> bool:
-    """A failed OS-OPT reading the engine itself marks retryable (HTTP 503, `"retryable": true`), or (D-461) one that
-    got no HTTP answer because the connection failed (the backend's error starts with `connection:`, e.g. the domain
-    closed it without a response). A timeout is not retried."""
+    """A failed OS-OPT reading the engine marks retryable (HTTP 503, `"retryable": true`), or (D-461) one whose
+    connection failed with no HTTP answer (error `connection:...`). A timeout is not retried."""
     e = str(getattr(r, "error", "") or "")
     if getattr(r, "http_status", None) is None and e.startswith("connection:"):
         return True

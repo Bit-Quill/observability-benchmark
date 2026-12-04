@@ -4,29 +4,21 @@ on the general engine (OS-GEN), from the raw unit records.
 
     obench report --combined CAMPAIGN [CAMPAIGN ...] --three-way --out DIR [...]
 
-Each stack runs two jobs on the same data: job 1 (merged-report group G) times OS-OPT and ClickHouse, job 2 (group
-G-GEN) times OS-GEN and ClickHouse again. In both jobs' records the OpenSearch system is `os`; which engine it ran is
-the engine mode the run recorded (the run env's `os.engine_mode`, else the merged report's domain config): GENERAL
-is OS-GEN, OPTIMIZED or an unrecorded mode is OS-OPT. Each group G is paired with G-GEN of the same campaign; a group
-without its counterpart stops the build.
+Each stack runs two jobs on the same data: job 1 (group G) times OS-OPT and ClickHouse, job 2 (group G-GEN) OS-GEN
+and ClickHouse again. The engine is the run's recorded engine mode (run env `os.engine_mode`, else the merged report's
+domain config): GENERAL is OS-GEN, anything else OS-OPT. A group without its counterpart stops the build.
 
-ClickHouse's figures are job 1's (the published method); job 2's ClickHouse executions give the run-to-run spread
-only. Job 1 is read and cross-checked exactly as the two-system page reads a run (collect.job, model.build). Job 2 is
-read unit by unit (ClickHouse may not be loaded again in it, so its ClickHouse load and storage units are optional)
-and cross-checked against its own merged report: execution lists, p90 and p99, errors, first runs, medians, the
-overall result, the OpenSearch load rate and storage, and the answer counts.
+ClickHouse's figures are job 1's; job 2's give the run-to-run spread only. Job 1 is read and cross-checked as the
+two-system page reads a run (collect.job, model.build); job 2 is read unit by unit (its ClickHouse load and storage
+units are optional) and cross-checked against its own merged report.
 
-Query sets (stated on the page): a query not scored on a system is left out of the pairs that include it, and the
-three-system row uses the queries scored on all three. A system's query is not scored when it is an unscored catalog
-query, when a scored execution of it on that system failed on the engine side (D-184: timeout, rejected, HTTP 5xx)
-in TC-SER-01, TC-SER-02 or TC-SER-04, when no timed execution of it succeeded, or, for the job's OpenSearch system,
-when the job's run left it out for its answers (TC-VAL-01) or another reason of its scoring: the answer check
-compares the job's OpenSearch answers with ClickHouse's on the same data, and ClickHouse's data is the same in both
-jobs.
+Query sets: a query a system does not score is left out of that system's pairs; the three-system row uses the
+queries scored on all three. Not scored: an unscored catalog query, an engine-side failed scored execution (D-184) in
+TC-SER-01, -02 or -04, no successful timed execution, or, for the job's OpenSearch system, a query its run left out
+(for its answers, TC-VAL-01, or another scoring reason).
 
-Verdicts: the existing rule (obench.stats.compare_query): faster only when the 95% percentile bootstrap interval of
-the ratio of medians excludes 1 and the gap exceeds the pair's noise limit, max(5%, the TC-AA-01 drift p90 of each of
-its two systems). OS-OPT/ClickHouse is job 1's own scoring (its seeds; equal to the two-system page). OS-GEN pairs:
+Verdicts: obench.stats.compare_query's rule (the 95% bootstrap interval of the ratio of medians excludes 1 and the
+gap exceeds max(5%, each system's TC-AA-01 drift p90)). OS-OPT/ClickHouse is job 1's own scoring; the OS-GEN pairs use
 B = 10,000 replicates by obench.stats.boot_medians, numerator first, seed crc32('<pair>:<job 2 run>:<query>').
 """
 from __future__ import annotations
@@ -178,7 +170,8 @@ def side(raw, rdir: str, s: str) -> dict:
         out["ing"] = {"rows": cur.get("rows"), "rows_per_s": cur.get("rows_per_s"), "seconds": cur.get("seconds")}
     if _exists(rdir, "r1-TC-STO-01-" + sfx):
         cur = [a for a in collect.attempts(raw, rdir, "r1-TC-STO-01-" + sfx) if a["current"]][0]["result"] or {}
-        tg = {t: (v.get("bytes_on_disk") or v.get("bytes")) for t, v in (cur.get("targets") or {}).items()}
+        tg = {t: (v.get("bytes_on_disk") or collect.sto_target(s, v)["bytes"])
+              for t, v in (cur.get("targets") or {}).items()}
         out["sto"] = {"total": sum(v or 0 for v in tg.values()), "targets": tg}
         out["dataset"] = {t: {"bytes": v.get("manifest_bytes"), "rows": v.get("manifest_rows")}
                           for t, v in (cur.get("dataset") or {}).items()}
@@ -263,11 +256,9 @@ def p95_seed(k: str, run1: str, run2: str, q: str) -> int:
 
 
 def p95_add(Q: dict, pairs: dict, S: dict, run1: str, run2: str, keys=("ch", "opt", "gen", "ch2")) -> None:
-    """D-444 (the rule of D-441): per query and system the P95 of its timed executions (obench.stats.p95); per pair
-    and query the P95 ratio with a 95% interval from B bootstrap replicates of each side's P95
-    (obench.stats.boot_quantile, numerator first, one generator seeded p95_seed); per pair the geometric mean of the
-    P95 ratios over the pair's queries with the interval of the replicates' geometric mean. Verdicts, counts, the
-    noise limits and the ClickHouse run-to-run spread stay on medians."""
+    """D-444, the rule of D-441: per query and system the P95; per pair and query the P95 ratio with a 95%
+    interval from B bootstrap replicates (obench.stats.boot_quantile, numerator first, seed p95_seed); per pair their
+    geometric mean. Verdicts, counts, noise limits and the ClickHouse spread stay on medians."""
     for q, x in Q.items():
         x["p95"] = {s: (stats.p95(S[s]["hot"][q]) if S[s]["hot"].get(q) else None) for s in keys}
     for k, P in pairs.items():

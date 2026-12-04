@@ -9,8 +9,6 @@ import re
 import shutil
 from pathlib import Path
 
-import pytest
-
 import compare_fixtures as CF
 import test_publishing
 import test_reports
@@ -127,13 +125,14 @@ def test_the_storage_compression_of_a_general_engine_index_names_its_codec_only(
 
 # ------------------------------------------------------------------ the merged report of a general-engine job
 
-def _flip_build(tmp_path, monkeypatch, mode):
+def _flip_build(tmp_path, monkeypatch, mode, **os_):
+    """The synthetic campaign (test_reports._build) with every run env's `os` {engine_mode: mode, **os_}."""
     orig = test_reports.main_run
 
     def mr(tmp, rid, rnd, k):
         r = orig(tmp, rid, rnd, k)
         e = json.loads((r[0] / "env.redacted.json").read_text())
-        e["os"] = {"engine_mode": mode}
+        e["os"] = dict(engine_mode=mode, **os_)
         (r[0] / "env.redacted.json").write_text(json.dumps(e))
         return r
     monkeypatch.setattr(test_reports, "main_run", mr)

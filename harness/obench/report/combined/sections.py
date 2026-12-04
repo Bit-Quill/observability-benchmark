@@ -202,7 +202,8 @@ def load_reading(C):
     a, b = min(ing, key=lambda x: x[1]), max(ing, key=lambda x: x[1])
     c, d = min(sto, key=lambda x: x[1]), max(sto, key=lambda x: x[1])
     return ('<p class=reading><b>Our reading.</b> ClickHouse loads %s (%s %s) to %s (%s %s) as many rows per second as '
-            'OpenSearch. OpenSearch uses %s (%s %s) to %s (%s %s) the disk space of ClickHouse.</p>') % (
+            'OpenSearch. OpenSearch stores %s (%s %s) to %s (%s %s) the bytes of ClickHouse (live segments against '
+            'active parts, D-467).</p>') % (
         N("%s|%s|ing|ratio" % (a[0]["wl"], a[0]["label"]), a[1], "%s\u00d7" % rhu(a[1], 1)), a[0]["wl"], a[0]["label"],
         N("%s|%s|ing|ratio" % (b[0]["wl"], b[0]["label"]), b[1], "%s\u00d7" % rhu(b[1], 1)), b[0]["wl"], b[0]["label"],
         N("%s|%s|sto|ratio" % (c[0]["wl"], c[0]["label"]), c[1], "%s\u00d7" % rhu(c[1], 2)), c[0]["wl"], c[0]["label"],

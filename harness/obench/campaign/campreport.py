@@ -837,15 +837,12 @@ def installed_builder(d, n_jobs: int = 2) -> str | None:
 
 
 def build_threesys(eng) -> list:
-    """D-429: the three-system round report (obench.report.threesys) of each group G whose group G-GEN of the same
-    campaign has a ready merged report too, built into <home>/www/reports/<campaign>-<G>-3SYS/ (concise.html,
-    index.html, report-3sys.json, check.json) and installed in one rename, beside the other report directories.
-    It is built again only when either input's campaign-report.json is newer than the installed report (or than
-    the inputs a failed build was refused on). State `campaign_threesys[<G>]` {state: ready|failed, started, ended,
-    inputs, dir, error, inputs_mtime}; events threesys_ready and threesys_failed. A campaign without a -GEN group
-    does nothing. A -GEN group without its G, or a G with no -GEN group in a campaign that has them, writes nothing
-    and is logged once. A failure (a refused pair, a check difference, any error) is logged and recorded, and never
-    stops or fails the campaign or another report (nothing is raised). Returns the records written this call."""
+    """D-429: the three-system round report (obench.report.threesys) of each group G and its G-GEN once both
+    merged reports are ready, built into <home>/www/reports/<campaign>-<G>-3SYS/ and installed in one rename; built
+    again only when an input is newer than the installed report (or the inputs a failed build was refused on).
+    State `campaign_threesys[<G>]`, events threesys_ready and threesys_failed. A group without its pair is logged
+    once; a failure is logged and recorded and never stops the campaign (nothing is raised). Returns the records
+    written this call."""
     out = []
     try:
         gs = [g for g in groups(eng) if g]

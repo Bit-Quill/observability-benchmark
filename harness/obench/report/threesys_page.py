@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-423: the pages of the three-system round report (threesys.py): concise.html and index.html (the full view).
 
-Static HTML with no script, in the two-system reports' styles (report.html CSS). Every number is written through
-combined.fmt.Numbers (data-k names the figure, data-v holds the value it was formatted from), so that
-obench.report.threesyscheck can recompute each one from the two merged reports and compare.
+Static HTML with no script, in the two-system reports' styles. Every number goes through combined.fmt.Numbers
+(data-k, data-v), so obench.report.threesyscheck can recompute it from the merged reports.
 
-Presentation (the reasons are in docs/operations.md, D-423):
-- one colour and one marker shape per system everywhere, colour-blind-safe (Okabe-Ito): ClickHouse vermillion
-  square, OS-OPT blue circle (the two-system reports' colours), OS-GEN reddish purple triangle; the shape and the
-  name always go with the colour;
-- a view selector (radio inputs and :checked, no script) at the top of each comparison section: All three, OS-OPT vs
-  CH, OS-GEN vs CH, OS-GEN vs OS-OPT; All three is the default;
-- the headline is a 3 x 3 pairwise matrix (row system / column system);
-- per query, a dot plot on one shared log latency axis inside the table row, so each row carries the three markers,
-  the three medians and the three pair verdicts; a pair view shows a diverging ratio bar on a log axis centred on 1.
+Presentation (reasons in docs/operations.md, D-423): one colour-blind-safe colour (Okabe-Ito) and marker per system,
+always with its name (ClickHouse vermillion square, OS-OPT blue circle, OS-GEN reddish purple triangle); a CSS-only
+view selector (All three, the default, and each pair) on each comparison section; a 3 x 3 pairwise matrix headline;
+per query a dot plot on one shared log axis, and in a pair view a diverging ratio bar on a log axis centred on 1.
 """
 from __future__ import annotations
 
@@ -633,7 +627,8 @@ class Page:
                     if t in S[s]["targets"] else "&ndash;") for s in ss)) for t in tg)
             head = "<tr><th>target</th>%s</tr>" % "".join(
                 "<th>%s GB</th><th>bytes/row</th><th>vs Parquet</th>" % sysname(s) for s in ss)
-            return ("%s%s<p class='small'>Total on disk (TC-STO-01), lower is smaller. Ratios of the totals:</p>%s"
+            return ("%s%s<p class='small'>Stored data (TC-STO-01: OpenSearch live segments, ClickHouse active "
+                    "parts, D-467), lower is smaller. Ratios of the totals:</p>%s"
                     "<table>%s%s</table>" % (
                         same, self._hbars(pfx, vals, None, lambda b: "%s GB" % rhu(b / 1e9, 2)),
                         self._ratios(pfx, "sto|" + v, vals, "smaller", None), head, rows))

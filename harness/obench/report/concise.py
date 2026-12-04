@@ -347,7 +347,8 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
             b = sm.get("bytes") or {}
             o, c = (b.get("os_disk") or {}).get("total"), (b.get("ch_disk") or {}).get("total")
             if isinstance(o, (int, float)) and isinstance(c, (int, float)) and c:
-                out.append("round %s on disk, logs and spans: OS-OPT %.2f GB, CH %.2f GB, OS-OPT / CH %s" % (
+                out.append("round %s stored, logs and spans (OS-OPT live segments, CH active parts): OS-OPT %.2f "
+                           "GB, CH %.2f GB, OS-OPT / CH %s" % (
                     r, o / 1e9, c / 1e9, _x(o / c)))
         if out:
             return "; ".join(out)
@@ -1349,8 +1350,8 @@ def storage_html(doc: dict) -> str:
     ao = append_only_html([tuple(x) for x in (sto_pt.get("append_only") or [])], cls="mut sm",
                           job=[tuple(x) for x in (sto_pt.get("append_only_job") or [])])      # D-458
     return ('<p class="mut sm">What the stored data takes on each system, %s. The figures '
-            'come from the systems\' own statistics, in exact bytes, shown in GB (10^9 bytes). "On disk" counts '
-            'every stored copy. The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % (when, FULL)
+            'come from the systems\' own statistics, in exact bytes, shown in GB (10^9 bytes). Every size counts '
+            'every stored copy; OS-OPT is counted by its live segments, ClickHouse by its active parts (D-467). The <a href="%s#test-TC-STO-01">full report</a> has the same tables.</p>' % (when, FULL)
             + ao + sto.html(sm, table, tier=tiers[0] if len(tiers) == 1 else None, cls="mut sm",
                             mark=lambda r: mf_mark(doc, [r])))
 

@@ -116,10 +116,9 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
 
 
 def override_settings(env: dict, target: str, layout_settings: dict) -> dict:
-    """D-446: the index settings a rerun's load-setting override adds to the create body of `target`'s index ({}
-    when none). Refused (ValueError, before any index is created) for a key the layout's body sets itself, which the
-    override would replace, and for the daily logs layout, whose day indices the template creates at the first row of
-    each day, after the created-indices check (D-390) that reads the settings back."""
+    """D-446: the index settings a rerun's override adds to the create body of `target`'s index ({} when none).
+    ValueError, before any index is created, for a key the layout sets itself and for the daily logs layout (its day
+    indices are created after the created-indices check, D-390)."""
     from .. import loadoverride, oslayout
     add = loadoverride.index_settings(env)
     if not add:
@@ -230,11 +229,9 @@ PREBUILT_ACTION = b'{"index":{}}'         # the action line of a pre-built body 
 
 
 def rechunk(bodies, limit: int):
-    """D-446: the pre-built bodies (raw body, docs) cut again into bulks of at most `limit` bytes, as the Parquet
-    path cuts its own (a pair that alone exceeds `limit` goes alone): every (action, document) pair of the input,
-    in the input's order, each exactly once. A body that is not whole pairs of the pre-built action line and one
-    document line, or whose pair count differs from its manifest's docs, raises ValueError before it is sent (the
-    documents are JSON on one line each, so a newline always ends a line)."""
+    """D-446: the pre-built bodies (raw body, docs) cut again into bulks of at most `limit` bytes (a pair over
+    `limit` goes alone), every (action, document) pair once, in order. ValueError, before anything is sent, for a
+    body that is not whole pairs of the pre-built action line and one document line, or whose pair count differs."""
     buf, n, k = [], 0, 0
     for raw, nd in bodies:
         lines = raw.split(b"\n")

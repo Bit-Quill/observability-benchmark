@@ -4,32 +4,23 @@ reports only.
 
     obench report --three-system G_DIR G_GEN_DIR --out OUT
 
-G_DIR is the merged report of job 1 (group G: OS-OPT and ClickHouse, loaded fresh), G_GEN_DIR the merged report of
-job 2 (group G-GEN: OS-GEN and ClickHouse again on job 1's ClickHouse data). Each holds campaign-report.json; nothing
-else is read (no run folders, no network), so the report can be built wherever the two merged reports are. OUT gets
-concise.html, index.html (the full view), report-3sys.json (every figure the pages show) and check.json (the
-independent check, obench.report.threesyscheck); the build stops, writing nothing, when the check finds a difference.
+G_DIR is job 1's merged report (group G: OS-OPT and ClickHouse), G_GEN_DIR job 2's (group G-GEN: OS-GEN and
+ClickHouse again on the same data); only their campaign-report.json is read. OUT gets concise.html, index.html,
+report-3sys.json and check.json (obench.report.threesyscheck); nothing is written when the check finds a difference.
+The pair is refused unless G is OPTIMIZED and G-GEN GENERAL (report.osengine.doc_mode), both are one round of the same
+stack, tier, workload and campaign, and their dataset manifests match.
 
-Which engine a job ran is read from its own document (report.osengine.doc_mode: the hardware records of its rounds).
-A pair of documents is refused unless G is OPTIMIZED and G-GEN GENERAL, both are one round of the same stack, tier,
-workload and campaign, and their dataset manifests are the same file (systems.datasets manifest_sha256).
+Pairs: OS-OPT vs ClickHouse and OS-GEN vs ClickHouse are each job's own scoring, equal to its merged report. OS-GEN vs
+OS-OPT uses obench.stats.compare_query's rule with the D-418 conventions (combined/three.py): B = 10,000 replicates by
+obench.stats.boot_medians from the TC-SER-01 round 1 execution lists, OS-GEN first, seed
+crc32('gen_opt:<job 2 run>:<query>'), noise limit max(5%, each system's TC-AA-01 drift p90), overall interval as
+obench.stats.suite_score's.
 
-Pairs:
-- OS-OPT vs ClickHouse: job 1's own scoring (summary.runs[run].queries, runs[0].overall), every figure equal to G's.
-- OS-GEN vs ClickHouse: job 2's own scoring, every figure equal to G-GEN's (job 2's ClickHouse).
-- OS-GEN vs OS-OPT: across the two jobs, by the verdict rule of obench.stats.compare_query with the conventions of
-  the D-418 combined page (combined/three.py): B = 10,000 replicates by obench.stats.boot_medians, numerator (OS-GEN)
-  first, one generator seeded crc32('gen_opt:<job 2 run>:<query>'); the noise limit is max(5%, each system's
-  TC-AA-01 drift p90). The replicates are drawn from the execution lists the merged reports keep (TC-SER-01 round 1,
-  in execution order, 0.01 ms resolution); the ratio is the ratio of the two documents' medians. The overall interval
-  is obench.stats.suite_score's (the replicates' geometric mean, same replicate index).
-
-Query sets: a system scores a query when the query is not an unscored catalog query, the job's merged report has
-its median, the job's run did not leave it out for its answers (TC-VAL-01; the job's OpenSearch system only) or for
-a reason other than a failed execution, and no scored execution of it failed on that system (runs[0].serial_failures
-names the system; a failed query the document does not attribute counts against both systems of its job). A pair
-uses the queries scored on both of its systems; "all three" the queries scored on all three. ClickHouse in the
-all-three view is job 1's (the published method); job 2's ClickHouse is the stability control (job 2 / job 1).
+Query sets: a system scores a query unless it is an unscored catalog query, has no median, was left out by its job's
+run (for its answers, TC-VAL-01, on the job's OpenSearch system only, or for a reason other than a failed execution),
+or a scored execution of it failed on that system (a failure the document does not attribute counts against both
+systems of its job). A pair uses the queries both its systems score, "all three" those all three score. ClickHouse in
+the all-three view is job 1's; job 2's is the stability control (job 2 / job 1).
 """
 from __future__ import annotations
 
@@ -62,10 +53,8 @@ OUT_TEXT = {"failed": "a scored execution failed", "no_timing": "the job's merge
 
 # ------------------------------------------------------------------ D-453: N systems
 #
-# A stack's systems are its jobs in spec order: job 1 gives ClickHouse (`ch`) and its OpenSearch system (`opt`), job 2
-# one more OpenSearch system (`gen`) and its ClickHouse (`ch2`), each later job k another (`os<k>`, `ch<k>`). Job k's
-# ClickHouse is the stability control of job 1's (job k / job 1). The keys of jobs 1 and 2 are the three-system
-# report's, so a stack of two jobs gives the same model and pages as before.
+# Systems by job in spec order: job 1 `ch` and `opt`, job 2 `gen` and `ch2`, job k `os<k>` and `ch<k>`; job k's
+# ClickHouse is the stability control of job 1's. Two jobs give the three-system report's model and pages.
 
 def os_key(j: int) -> str:
     return {1: "opt", 2: "gen"}.get(j, "os%d" % j)
@@ -566,13 +555,10 @@ def p95_seed(k: str, run2: str, q: str) -> int:
 
 
 def p95_block(Q: dict, pairs: dict, cand: list, scored: dict, three: list, run2: str, sides=None, ctl=("ch2",)) -> None:
-    """D-441: the numbers the pages show. Per query and system the P95 of its timed executions (obench.stats.p95)
-    and their count; per pair and query the P95 ratio (first system over second, ClickHouse of job 2 in OS-GEN vs
-    CH) with a 95% interval from B bootstrap replicates of each side's P95 (obench.stats.boot_quantile, numerator
-    first, one generator seeded p95_seed); per pair the geometric mean of the P95 ratios over the pair's queries
-    with the interval of the replicates' geometric mean (as obench.stats.suite_score); per system the geometric
-    mean of the P95s over the queries scored on all three; the ClickHouse control as job 2 / job 1 P95. Verdicts,
-    counts and the stored scores stay on medians."""
+    """D-441: the P95 numbers the pages show: per query and system the P95 and its count; per pair and query the
+    P95 ratio with a 95% interval from B bootstrap replicates (obench.stats.boot_quantile, numerator first, seed
+    p95_seed); per pair their geometric mean (interval as obench.stats.suite_score); per system the geometric mean
+    over the queries scored on all three; the ClickHouse control on P95. Verdicts and scores stay on medians."""
     for q, x in Q.items():
         x["p95"] = {s: (stats.p95(v) if v else None) for s, v in x["ms"].items()}
         x["nx"] = {s: len(v or []) for s, v in x["ms"].items()}

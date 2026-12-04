@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-442: the independent check of the P95 figures of the two-system merged report (concise.html and index.html).
 
-A second implementation: it reads campaign-report.json with its own code, takes each round's timed executions of
-every query from TC-SER-01 (the rounds the merge compared the query on), computes each P95 by its own type-7 rule on
-the recorded decimals, the geometric means, the per-query, per-round, category and overall P95 ratios and their 95%
-intervals, formats each by the page's rule and compares value and text with every P95 span (data-k / data-v) of both
-pages. The one primitive it shares with the generator is obench.stats.boot_quantile, whose draws define the
-documented seeds (crc32('p95two:<run id>:<query>')). Result: {values, differences, diffs}; a key the check does not
-know is a difference, and so is a compared query whose ratio a page does not show.
+A second implementation: from TC-SER-01's timed executions in campaign-report.json it recomputes each P95 (its own
+type-7 rule on the recorded decimals), the geometric means and the P95 ratios with their 95% intervals, formats them
+by the page's rules and compares value and text with every P95 span (data-k / data-v) of both pages. It shares only
+obench.stats.boot_quantile with the generator (seeds crc32('p95two:<run id>:<query>')). Result: {values,
+differences, diffs}; an unknown key, or a compared query whose ratio a page does not show, is a difference.
 """
 from __future__ import annotations
 

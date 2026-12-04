@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """A second OpenSearch domain on a kept stack, on the general engine (D-415): OS-GEN.
 
-`python -m obench.osgen create --env <stack env.json>` creates, beside the stack's own domain (`env.os.domain`), the
-domain `<that name><suffix>` (default suffix `g`) with the same engine version, data and manager nodes, gp3 volumes,
-subnet, security group, encryption, endpoint options, advanced options and access policy (the stack's host role), and
-the engine mode GENERAL with the use case OBSERVABILITY; automatic software update off. It adds the domain to the host
-role's policy (`host_policy` covers `env.os_gen`), waits until the domain is active with an endpoint, and writes
-`env.os_gen`: the same record as `env.os` for that domain. A round job with `params.os_domain: gen` runs on it
-(campaign engine `job_env`): the engine's guards, the run env and every report read that domain as the job's
-OpenSearch system. Nothing of the stack's own domain, its ClickHouse hosts or its clients changes.
+`python -m obench.osgen create --env <stack env.json>` creates the domain `<env.os.domain><suffix>` (suffix `g`) as a
+copy of the stack's domain (version, nodes, volumes, network, encryption, options, access policy) with engine mode
+GENERAL, use case OBSERVABILITY and automatic software update off, adds it to the host role's policy, waits until it
+is active and writes its record as `env.os_gen`. A round job with `params.os_domain: gen` runs on it (campaign engine
+`job_env`). Nothing else of the stack changes. Idempotent (an existing domain must be GENERAL); `--dry-run` prints
+the calls.
 
-`create` is idempotent: a domain that exists is not created again (its engine mode must be GENERAL). `--dry-run`
-prints the calls without making them.
-
-D-452: `--instance-type T` gives the new domain data nodes of type T instead of the stack domain's (everything else
-as before), and `--key K` writes its record as `env.K` instead of `env.os_gen` (K is `os_gen` followed by letters or
-digits, e.g. `os_gen8`); a job with `params.os_domain: <K without os_>` runs on it. A stack can hold several such
-domains; the host role's policy covers each (`env.host_policy`). An existing domain of another data node type is
-refused, as one of another engine mode is.
+D-452: `--instance-type T` sets the data node type; `--key K` (`os_gen` plus letters or digits, e.g. `os_gen8`) writes
+`env.K`, which `params.os_domain: <K without os_>` selects. An existing domain of another data node type is refused.
 """
 from __future__ import annotations
 
@@ -42,9 +34,8 @@ def gen_name(env: dict, suffix: str = SUFFIX) -> str:
 
 
 def create_args(env: dict, src: dict, name: str, use_case: str = USE_CASE, instance_type: str | None = None) -> list:
-    """The create-domain arguments of the OS-GEN domain: everything as the stack's domain `src` (its describe-domain
-    DomainStatus) except the name, the engine mode, the tags and, given `instance_type`, the data nodes' type
-    (D-452)."""
+    """The create-domain arguments of the OS-GEN domain: as the stack's domain `src` (describe-domain DomainStatus)
+    but for the name, engine mode, tags and, given `instance_type`, the data node type (D-452)."""
     cc = src["ClusterConfig"]
     c = {"InstanceType": instance_type or cc["InstanceType"], "InstanceCount": cc["InstanceCount"],
          "ZoneAwarenessEnabled": False,

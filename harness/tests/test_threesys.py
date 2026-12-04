@@ -6,13 +6,23 @@ found), every load error shown in both views, and the CSS-only view selector."""
 from __future__ import annotations
 
 import copy
+import hashlib
+import html as H
 import json
+import os
 import re
+import shutil
+import time
+import types
 
+import numpy as np
 import pytest
 
+from obench import stats
+from obench.campaign import campreport
 from obench.cli import main as cli_main
-from obench.report import threesys, threesys_page, threesyscheck
+from obench.mc import publish as MCP
+from obench.report import summary, threesys, threesys_detail, threesys_page, threesyscheck
 from obench.report.combined import three
 
 from test_combined_three import built  # noqa: F401  (the D-418 page built on the same synthetic data)
@@ -48,8 +58,6 @@ RERUN = {"round": 1, "unit": "r1-TC-ING-01-os", "test": "TC-ING-01", "system": "
 
 
 def _sha(rel):
-    import hashlib
-    import os
     return hashlib.sha256(open(os.path.join(threesys.schema_root(), rel), "rb").read()).hexdigest()
 
 
@@ -133,6 +141,48 @@ def _M(t):
     return json.loads((t["out"] / "report-3sys.json").read_text())
 
 
+def _pages(t):
+    return {"concise": (t["out"] / "concise.html").read_text(), "full": (t["out"] / "index.html").read_text()}
+
+
+def page_text(t: str) -> str:
+    """A page's text: tags removed, entities and no-break spaces resolved."""
+    return H.unescape(re.sub(r"<[^>]+>", "", t)).replace("\xa0", " ")
+
+
+def check3(pages, a, b):
+    return threesyscheck.check(pages, str(a / "campaign-report.json"), str(b / "campaign-report.json"))
+
+
+def _check(t, pages):
+    return check3(pages, t["dirs"]["XS"], t["dirs"]["XS-GEN"])
+
+
+def rebuild(three_sys, tmp_path, edit=None):
+    """The fixture's two merged reports copied, `edit(doc, is_job_2)` applied to each (job 1 first) and the
+    three-system report built again: (job 1 dir, job 2 dir, out dir, model, pages)."""
+    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
+    shutil.copytree(three_sys["dirs"]["XS"], a)
+    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
+    for d in (a, b) if edit else ():
+        f = d / "campaign-report.json"
+        doc = json.loads(f.read_text())
+        edit(doc, d is b)
+        f.write_text(json.dumps(doc))
+    out = tmp_path / "out"
+    assert threesys.write(str(a), str(b), str(out), log=lambda s: None) == 0
+    return a, b, out, json.loads((out / "report-3sys.json").read_text()), _pages({"out": out})
+
+
+def _d418_xs(t):
+    return {x["label"]: x for x in json.loads((t["built"]["out"] / "model.json").read_text())["blocks"]}["XS"]
+
+
+def _touch(p):
+    t = time.time() + 5
+    os.utime(p, (t, t))
+
+
 def test_both_views_are_built_and_checked_with_no_difference(three_sys):
     assert three_sys["rc"] == 0, three_sys["logs"]
     chk = json.loads((three_sys["out"] / "check.json").read_text())
@@ -146,8 +196,7 @@ def test_both_views_are_built_and_checked_with_no_difference(three_sys):
 
 
 def test_query_sets_match_the_d418_page(three_sys):
-    M = _M(three_sys)
-    B = {x["label"]: x for x in json.loads((three_sys["built"]["out"] / "model.json").read_text())["blocks"]}["XS"]
+    M, B = _M(three_sys), _d418_xs(three_sys)
     for s in ("ch", "opt", "gen"):
         assert M["scored"][s] == B["scored"][s], s
     assert M["three"] == B["three"] == ["Q1", "Q3", "Q6"]
@@ -157,8 +206,7 @@ def test_query_sets_match_the_d418_page(three_sys):
 
 
 def test_os_gen_vs_os_opt_equals_the_d418_page(three_sys):
-    M = _M(three_sys)
-    B = {x["label"]: x for x in json.loads((three_sys["built"]["out"] / "model.json").read_text())["blocks"]}["XS"]
+    M, B = _M(three_sys), _d418_xs(three_sys)
     for q in M["pairs"]["gen_opt"]["queries"]:
         a, b = M["queries"][q]["cmp"]["gen_opt"], B["queries"][q]["cmp"]["gen_opt"]
         assert (a["lo"], a["hi"], a["seed"], a["faster"], a["thr"]) == (b["lo"], b["hi"], b["seed"], b["faster"], b["thr"])
@@ -185,11 +233,8 @@ def test_each_jobs_own_pair_equals_its_two_system_report(three_sys):
 
 
 def test_the_check_finds_planted_errors(three_sys):
-    pages = {"concise": (three_sys["out"] / "concise.html").read_text(),
-             "full": (three_sys["out"] / "index.html").read_text()}
-    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
-    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
-    assert threesyscheck.check(pages, f1, f2)["differences"] == 0
+    pages = _pages(three_sys)
+    assert _check(three_sys, pages)["differences"] == 0
     bad = dict(pages)
     k1 = 'data-k="c|mx|gen|opt|geo" data-v="'
     i = bad["concise"].index(k1) + len(k1)
@@ -197,8 +242,7 @@ def test_the_check_finds_planted_errors(three_sys):
     bad["concise"] = bad["concise"][:i] + repr(float(bad["concise"][i:j]) * 1.01) + bad["concise"][j:]
     bad["full"] = re.sub(r'(data-k="f\|q\|Q3\|p95\|gen" data-v="[^"]*">)[^<]*', r"\g<1>1.0", bad["full"], count=1)
     bad["full"] += '<span class="n" data-k="f|nonsense" data-v="1">1</span>'
-    res = threesyscheck.check(bad, f1, f2)
-    assert {d["key"] for d in res["diffs"]} == {"c|mx|gen|opt|geo", "f|q|Q3|p95|gen", "f|nonsense"}
+    assert {d["key"] for d in _check(three_sys, bad)["diffs"]} == {"c|mx|gen|opt|geo", "f|q|Q3|p95|gen", "f|nonsense"}
 
 
 def test_every_load_error_is_in_both_views(three_sys):
@@ -226,14 +270,11 @@ def test_every_unit_rerun_is_in_both_views(three_sys):
 
 
 def test_the_check_fails_when_a_load_error_is_left_out(three_sys):
-    pages = {"concise": (three_sys["out"] / "concise.html").read_text(),
-             "full": (three_sys["out"] / "index.html").read_text()}
-    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
-    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
+    pages = _pages(three_sys)
     cut = re.sub(r'<span class="n" data-k="c\|lee\|gen\|1\|1\|logs\|r0\|cnt"[^>]*>[^<]*</span>', "x",
                  pages["concise"])
     assert cut != pages["concise"]
-    res = threesyscheck.check(dict(pages, concise=cut), f1, f2)
+    res = _check(three_sys, dict(pages, concise=cut))
     assert [d["key"] for d in res["diffs"]] == ["c|lee|gen|1|1|logs|r0|cnt"] and "missing" in res["diffs"][0]
 
 
@@ -308,7 +349,6 @@ def test_axis_labels_stay_inside_the_plot():
 
 class _Eng:
     def __init__(self, home):
-        import types
         self.home = home
         self.spec = types.SimpleNamespace(name="camp", jobs=[])
         self.state, self.events, self.logs, self.saved = {}, [], [], 0
@@ -324,8 +364,6 @@ class _Eng:
 
 
 def _engine(tmp_path, three_sys, monkeypatch, gs, ready=None):
-    import shutil
-    from obench.campaign import campreport
     eng = _Eng(tmp_path / "home")
     www = eng.home / "www" / "reports"
     www.mkdir(parents=True)
@@ -355,10 +393,7 @@ def test_engine_builds_the_three_system_report_once_both_groups_are_ready(tmp_pa
     assert not (eng2.home / "campaign-report" / "camp-XS-3SYS").exists()
     # built again only when an input is newer than the installed report
     assert cr.build_threesys(eng2) == [] and len(eng2.events) == 1
-    import os
-    import time
-    t = time.time() + 5
-    os.utime(www / "camp-XS-GEN" / "campaign-report.json", (t, t))
+    _touch(www / "camp-XS-GEN" / "campaign-report.json")
     assert [r["state"] for r in cr.build_threesys(eng2)] == ["ready"] and len(eng2.events) == 2
 
 
@@ -384,11 +419,9 @@ def test_engine_logs_an_unpaired_group_once_and_writes_nothing(tmp_path, three_s
 def test_engine_failure_is_isolated_and_not_retried_on_the_same_inputs(tmp_path, three_sys, monkeypatch):
     eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN", "S", "S-GEN"])
     # S and S-GEN hold the pair the wrong way round: the build refuses it; XS is still built
-    import shutil
-    for a, b in (("camp-S", "camp-S-GEN"),):
-        shutil.move(str(www / a), str(www / "tmp"))
-        shutil.move(str(www / b), str(www / a))
-        shutil.move(str(www / "tmp"), str(www / b))
+    shutil.move(str(www / "camp-S"), str(www / "tmp"))
+    shutil.move(str(www / "camp-S-GEN"), str(www / "camp-S"))
+    shutil.move(str(www / "tmp"), str(www / "camp-S-GEN"))
     recs = {r["dir"]: r for r in cr.build_threesys(eng)}
     assert recs["camp-XS-3SYS"]["state"] == "ready" and recs["camp-S-3SYS"]["state"] == "failed"
     assert "not OPTIMIZED" in recs["camp-S-3SYS"]["error"] and not (www / "camp-S-3SYS").exists()
@@ -397,17 +430,13 @@ def test_engine_failure_is_isolated_and_not_retried_on_the_same_inputs(tmp_path,
     assert cr.build_threesys(eng) == []                                     # same inputs: not tried again
     # an error inside the build is recorded too, and nothing is raised
     monkeypatch.setattr(threesys, "write", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
-    import os
-    import time
-    t = time.time() + 5
-    os.utime(www / "camp-XS" / "campaign-report.json", (t, t))
+    _touch(www / "camp-XS" / "campaign-report.json")
     recs = cr.build_threesys(eng)
     assert [r["state"] for r in recs] == ["failed"] and "disk full" in recs[0]["error"]
     assert (www / "camp-XS-3SYS" / "concise.html").is_file()                 # the installed report is kept
 
 
 def test_report_step_builds_the_three_system_report_before_the_summary(monkeypatch, tmp_path):
-    from obench.campaign import campreport
     calls = []
     monkeypatch.setattr(campreport, "build_threesys", lambda e: calls.append("3sys"))
     monkeypatch.setattr(campreport, "build_summary", lambda e: calls.append("summary"))
@@ -420,13 +449,11 @@ def test_report_step_builds_the_three_system_report_before_the_summary(monkeypat
 
 
 def test_the_publisher_publishes_a_three_system_report_beside_the_merged_reports(tmp_path, three_sys):
-    import shutil
-    from obench.mc import publish as P
     from test_reports import home
     b, h = home(tmp_path)
     st = json.loads((h / "state" / "campaign-state.json").read_text())
     shutil.copytree(three_sys["out"], h / "www" / "reports" / "c1-XS-3SYS")
-    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    pub = MCP.Publisher(str(b), None, str(tmp_path / "out"))
     camp = {"campaign": "c1", "jobs": []}
     assert pub.publish_merged_reports(camp, st) == []
     out = tmp_path / "out" / "reports"
@@ -435,11 +462,10 @@ def test_the_publisher_publishes_a_three_system_report_beside_the_merged_reports
     assert 'href="merged-c1-XS-3SYS.html' in (out / "merged-c1-XS-3SYS--concise.html").read_text()
     ent = camp["merged_reports"][0]
     assert ent["dir"] == "c1-XS-3SYS" and ent["concise"].endswith("merged-c1-XS-3SYS--concise.html")
-    assert P.Publisher.report_rank("c1", "c1-XS-3SYS", ["XS", "XS-GEN"]) == 0     # never the primary report
+    assert MCP.Publisher.report_rank("c1", "c1-XS-3SYS", ["XS", "XS-GEN"]) == 0     # never the primary report
 
 
 def test_d430_a_partial_report_of_either_group_builds_nothing(tmp_path, three_sys, monkeypatch):
-    import shutil
     eng, www, cr = _engine(tmp_path, three_sys, monkeypatch, ["XS", "XS-GEN"])
     shutil.copytree(www / "camp-XS-GEN", www / "camp-XS-GEN-partial")
     monkeypatch.setattr(cr, "get_rp", lambda e, g=None: {"state": "ready",
@@ -448,7 +474,6 @@ def test_d430_a_partial_report_of_either_group_builds_nothing(tmp_path, three_sy
 
 
 def test_d430_the_summary_leaves_out_an_input_without_a_scored_query(tmp_path):
-    from obench.report import summary
     import test_publishing
     r = tmp_path / "in"
     a = test_publishing.make_report(r, "camp", "XS", "XS", "W1", "xs-r", 1.0, 1)
@@ -471,10 +496,6 @@ def test_d430_the_summary_leaves_out_an_input_without_a_scored_query(tmp_path):
 
 # ------------------------------------------------------------------ round 3: D-431 to D-434
 
-def _pages(t):
-    return {"concise": (t["out"] / "concise.html").read_text(), "full": (t["out"] / "index.html").read_text()}
-
-
 def test_every_query_opens_a_detail_view_without_script(three_sys):
     M = _M(three_sys)
     for name, page in _pages(three_sys).items():
@@ -488,11 +509,8 @@ def test_every_query_opens_a_detail_view_without_script(three_sys):
 
 
 def test_detail_view_holds_statistics_answers_and_raw_links(three_sys):
-    import numpy as np
-    from obench.report import threesys_detail as D
-    M = _M(three_sys)
-    xs = M["queries"]["Q3"]["ms"]["gen"]
-    st = D.qstats(xs)
+    xs = _M(three_sys)["queries"]["Q3"]["ms"]["gen"]
+    st = threesys_detail.qstats(xs)
     for p in (10, 50, 90, 95, 99):
         assert st["p%d" % p] == pytest.approx(float(np.percentile(xs, p)), rel=1e-12)
     assert st["sd"] == pytest.approx(float(np.std(xs)), rel=1e-12)
@@ -514,14 +532,11 @@ def test_lanes_have_tooltips_the_check_reads_back(three_sys):
     assert any(k.startswith("c|mk|Q1|") for k, _ in tips) and any(k.startswith("c|dp|Q1|gen|") for k, _ in tips)
     k, text = [x for x in tips if x[0] == "c|mk|Q1|opt"][0]
     assert text.startswith("OS-OPT: p10 ") and text.endswith(", n 12")
-    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
-    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
     bad = dict(pages, concise=pages["concise"].replace("<title>%s</title>" % text, "<title>%s</title>" % text.replace(
         "p10 ", "p10 9")))
-    res = threesyscheck.check(bad, f1, f2)
-    assert [d["key"] for d in res["diffs"]] == ["c|mk|Q1|opt"]
+    assert [d["key"] for d in _check(three_sys, bad)["diffs"]] == ["c|mk|Q1|opt"]
     bad = dict(pages, full=re.sub(r'(data-k="f\|d\|Q3\|st\|gen\|p95" data-v=")[^"]*', r"\g<1>1.0", pages["full"]))
-    assert [d["key"] for d in threesyscheck.check(bad, f1, f2)["diffs"]] == ["f|d|Q3|st|gen|p95"]
+    assert [d["key"] for d in _check(three_sys, bad)["diffs"]] == ["f|d|Q3|st|gen|p95"]
 
 
 def test_appendix_shows_schema_files_by_their_hash_and_withholds_secrets(three_sys):
@@ -558,11 +573,10 @@ def test_d450_a_poll_with_nothing_due_rebuilds_on_a_builder_change(tmp_path, thr
 
 
 def test_the_publisher_relinks_job_raw_pages_of_three_system_reports_only():
-    from obench.mc.publish import Publisher as P
     txt = '<a href="../p1-os39-gen1-XS/raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>'
-    assert P.sibling_relink(txt, "p1-os39-gen1-XS-3SYS") == (
+    assert MCP.Publisher.sibling_relink(txt, "p1-os39-gen1-XS-3SYS") == (
         '<a href="merged-p1-os39-gen1-XS--raw-Q38.html">x</a> <a href="raw-Q1.html">y</a>')
-    assert P.sibling_relink(txt, "p1-os39-gen1-XS") == txt
+    assert MCP.Publisher.sibling_relink(txt, "p1-os39-gen1-XS") == txt
 
 
 # ------------------------------------------------------------------ round 4: D-435, D-436
@@ -587,11 +601,9 @@ def test_failed_executions_are_drawn_at_the_timeout(three_sys):
         tips = dict(threesyscheck.TIP.findall(page))
         assert tips["%s|fl|Q4|gen" % pfx] == want and tips["%s|fz|Q4|gen" % pfx] == want
         assert "2 timeouts (60 s)" in page and 'class="cz cz-gen"' in page
-    f1 = str(three_sys["dirs"]["XS"] / "campaign-report.json")
-    f2 = str(three_sys["dirs"]["XS-GEN"] / "campaign-report.json")
     cut = re.sub(r'<g class="ln" data-t="c\|fl\|Q4\|gen">.*?</g>', "", pages["concise"], flags=re.S)
     assert cut != pages["concise"]
-    assert [d["key"] for d in threesyscheck.check(dict(pages, concise=cut), f1, f2)["diffs"]] == ["c|fl|Q4|gen"]
+    assert [d["key"] for d in _check(three_sys, dict(pages, concise=cut))["diffs"]] == ["c|fl|Q4|gen"]
 
 
 def test_the_detail_view_has_an_ecdf_panel(three_sys):
@@ -603,19 +615,17 @@ def test_the_detail_view_has_an_ecdf_panel(three_sys):
     assert 'class="ec tk-ch ec-ch2"' in sec and "OS-GEN has failed executions" in sec
 
 
+def _gen_load_texts(three_sys, tmp_path, rnd, sto=None):
+    """The pages' text after job 2's round 1 OpenSearch load record is updated with `rnd` (TC-STO-01 with `sto`)."""
+    def edit(doc, gen):
+        if gen:
+            doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"].update(rnd)
+            doc["tests"]["per_test"]["TC-STO-01"].update(sto or {})
+    return {n: page_text(p) for n, p in rebuild(three_sys, tmp_path, edit)[4].items()}
+
+
 def test_d437_a_reruns_load_setting_override_is_named_in_both_views(three_sys, tmp_path):
-    import shutil
-    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
-    shutil.copytree(three_sys["dirs"]["XS"], a)
-    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
-    f = b / "campaign-report.json"
-    doc = json.loads(f.read_text())
-    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override"] = {"os_bulk_resend_cap": 1000}
-    f.write_text(json.dumps(doc))
-    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
-    for name in ("concise.html", "index.html"):
-        import html as H
-        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+    for name, t in _gen_load_texts(three_sys, tmp_path, {"loader_override": {"os_bulk_resend_cap": 1000}}).items():
         assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk re-send cap per " \
                "client 1000" in t, name
 
@@ -623,8 +633,6 @@ def test_d437_a_reruns_load_setting_override_is_named_in_both_views(three_sys, t
 # ------------------------------------------------------------------ round 5: P95 shown, medians decide (D-441)
 
 def test_stats_p95_and_its_bootstrap_follow_the_median_rules():
-    import numpy as np
-    from obench import stats
     xs = [12.13, 11.69, 11.19, 11.68, 12.04, 11.92, 12.06, 12.57, 12.16, 11.89, 11.8, 11.15, 11.04, 11.67, 10.76, 11.52,
           11.99, 11.81, 11.95, 12.62]
     assert stats.p95(xs) == pytest.approx(float(np.percentile(xs, 95)), rel=1e-12)
@@ -639,8 +647,6 @@ def test_stats_p95_and_its_bootstrap_follow_the_median_rules():
 
 
 def test_shown_numbers_are_p95_and_verdicts_stay_on_medians(three_sys):
-    import numpy as np
-    from obench import stats
     M = _M(three_sys)
     pages = _pages(three_sys)
     for page in pages.values():
@@ -668,21 +674,10 @@ def test_shown_numbers_are_p95_and_verdicts_stay_on_medians(three_sys):
 
 
 def test_d446_bulk_size_index_settings_and_append_only_in_both_views(three_sys, tmp_path):
-    import shutil
-    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
-    shutil.copytree(three_sys["dirs"]["XS"], a)
-    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
-    f = b / "campaign-report.json"
-    doc = json.loads(f.read_text())
-    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override"] = {
-        "os_bulk_mb": 16, "os_index_settings": {"index.append_only.enabled": "true",
-                                                "index.translog.batch_append.max_size": "16mb"}}
-    doc["tests"]["per_test"].setdefault("TC-STO-01", {})["append_only"] = [["os", 1]]
-    f.write_text(json.dumps(doc))
-    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
-    import html as H
-    for name in ("concise.html", "index.html"):
-        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+    ov = {"os_bulk_mb": 16, "os_index_settings": {"index.append_only.enabled": "true",
+                                                  "index.translog.batch_append.max_size": "16mb"}}
+    texts = _gen_load_texts(three_sys, tmp_path, {"loader_override": ov}, {"append_only": [["os", 1]]})
+    for name, t in texts.items():
         assert "Load settings changed for a rerun (D-437): \u25b2 OS-GEN, round 1: OpenSearch bulk size 16 MB " \
                "(instead of the job's); index settings added to every index the load created: " \
                "index.append_only.enabled = true, index.translog.batch_append.max_size = 16mb" in t, name
@@ -690,21 +685,10 @@ def test_d446_bulk_size_index_settings_and_append_only_in_both_views(three_sys, 
 
 
 def test_d448_a_request_the_load_did_not_receive_is_named_as_not_applied(three_sys, tmp_path):
-    import shutil
-    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
-    shutil.copytree(three_sys["dirs"]["XS"], a)
-    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
-    f = b / "campaign-report.json"
-    doc = json.loads(f.read_text())
-    doc["tests"]["per_test"]["TC-ING-01"]["os"]["rounds"]["1"]["loader_override_not_applied"] = {
-        "requested": {"os_bulk_resend_cap": 1000}, "applied": {}, "not_applied": {"os_bulk_resend_cap": 1000},
-        "reason": "not_passed", "clients": {"cli-a": {"requests": 185166, "resent": 0, "d176_cap": 50},
-                                            "cli-b": {"requests": 184900, "resent": 3, "d176_cap": 50}}}
-    f.write_text(json.dumps(doc))
-    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
-    import html as H
-    for name in ("concise.html", "index.html"):
-        t = H.unescape(re.sub(r"<[^>]+>", "", (tmp_path / "out" / name).read_text())).replace("\xa0", " ")
+    na = {"requested": {"os_bulk_resend_cap": 1000}, "applied": {}, "not_applied": {"os_bulk_resend_cap": 1000},
+          "reason": "not_passed", "clients": {"cli-a": {"requests": 185166, "resent": 0, "d176_cap": 50},
+                                              "cli-b": {"requests": 184900, "resent": 3, "d176_cap": 50}}}
+    for name, t in _gen_load_texts(three_sys, tmp_path, {"loader_override_not_applied": na}).items():
         assert "Load settings requested for a rerun but not applied (D-448): \u25b2 OS-GEN, round 1: OpenSearch " \
                "bulk re-send cap per client 1000 (instead of D-176's min(50, max(10, bulks sent / 100))) was " \
                "requested and not applied: the loader code of that attempt did not pass it to the clients (D-447). " \
@@ -717,7 +701,6 @@ def test_d448_a_request_the_load_did_not_receive_is_named_as_not_applied(three_s
 # ------------------------------------------------------------------ D-442: the two-system pages show P95
 
 def test_d442_two_system_concise_shows_p95_and_the_check_reproduces_it(three_sys):
-    import numpy as np
     from obench.report import concise, p95two, twosyscheck
     rng = np.random.default_rng(7)
     ex = {q: {s: [float(round(x, 3)) for x in rng.lognormal(np.log(m), 0.3, n)] for s, m in (("os", a), ("ch", b))}

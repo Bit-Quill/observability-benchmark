@@ -1,26 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-459: where the P95 ratio favours the system the medians do not, every page that shows a median-decided side
-with a P95 ratio says both plainly, shows the P95 ratio of the system lower at P95 (at least 1), and the independent
-checks recompute the statements; where the two agree the pages are as before (D-441, D-442, D-443)."""
+"""D-459, D-460: where the P95 ratio favours the system the medians do not (D-459), or the medians call no side while
+the whole P95 interval lies on one side of 1 (D-460, N-system pages), the pages say so plainly with the P95 ratio of
+the system lower at P95 (at least 1), and the independent checks recompute the statements; otherwise the pages are
+as before (D-441, D-442, D-443)."""
 from __future__ import annotations
 
-import html as H
 import json
 import re
-import shutil
 
 import numpy as np
 
 import test_combined_three as TC
 import test_publishing as TP
 import test_reports as TR
-from obench.report import concise, p95two, summary, summarycheck, threesys, threesyscheck, twosyscheck
+from obench.report import concise, p95two, summary, summarycheck, twosyscheck
+from obench.report.combined.fmt import fx2
 from test_combined_three import built  # noqa: F401  (the synthetic data the three-system fixture builds on)
-from test_threesys import three_sys  # noqa: F401
+from test_threesys import check3, page_text as _text, rebuild, three_sys  # noqa: F401
 
 
-def _text(t: str) -> str:
-    return H.unescape(re.sub(r"<[^>]+>", "", t)).replace("\xa0", " ")
+def _fx(v):
+    return _text(fx2(v))
 
 
 def _spike(ms, k, f):
@@ -182,66 +182,132 @@ def test_d459_summary_is_unchanged_when_p95_agrees(tmp_path):
 
 # ------------------------------------------------------------------ the N-system page
 
-def _nsys(three_sys, tmp_path, spike):  # noqa: F811
+def _opt_spiked(doc, gen):
     """Job 1's OS-OPT with its two slowest of 12 executions at 4x: OS-OPT stays lower than OS-GEN on medians (OS-GEN
     is OS-OPT x 1.3), OS-GEN is lower at P95."""
-    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
-    shutil.copytree(three_sys["dirs"]["XS"], a)
-    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
-    if spike:
-        f = a / "campaign-report.json"
-        doc = json.loads(f.read_text())
+    if not gen:
+        for v in doc["tests"]["per_test"]["TC-SER-01"].values():
+            v["os"]["rounds"]["1"]["ms"] = _spike(v["os"]["rounds"]["1"]["ms"], 2, 4.0)
+
+
+def _gen_as_opt(spike):
+    """D-460: OS-GEN (job 2) given OS-OPT's (job 1) medians and timed executions, so the median rule calls no side
+    between them; `spike`: OS-GEN's two slowest of 12 executions times that factor, so OS-OPT is lower at P95."""
+    d1 = {}
+
+    def edit(doc, gen):
+        if not gen:
+            d1.update(doc)
+            return
+        for q, m in doc["merged"]["queries"].items():
+            o = d1["merged"]["queries"].get(q) or {}
+            if o.get("os_ms") is not None and m.get("os_ms") is not None:
+                m["os_ms"] = o["os_ms"]
         for q, v in doc["tests"]["per_test"]["TC-SER-01"].items():
-            r = v["os"]["rounds"]["1"]
-            r["ms"] = _spike(r["ms"], 2, 4.0)
-        f.write_text(json.dumps(doc))
-    out = tmp_path / "out"
-    assert threesys.write(str(a), str(b), str(out), log=lambda s: None) == 0
-    return a, b, out, json.loads((out / "report-3sys.json").read_text())
+            src = ((d1["tests"]["per_test"]["TC-SER-01"].get(q) or {}).get("os") or {}).get("rounds", {}).get("1", {})
+            r = ((v.get("os") or {}).get("rounds") or {}).get("1")
+            if r and src.get("ms"):
+                r["ms"] = _spike(list(src["ms"]), 2, spike) if spike else list(src["ms"])
+    return edit
+
+
+def _keys(res):
+    return {d["key"] for d in res["diffs"]}
 
 
 def test_d459_n_system_matrix_and_pair_line_name_both_sides(three_sys, tmp_path):  # noqa: F811
-    a, b, out, M = _nsys(three_sys, tmp_path, True)
+    a, b, _, M, pages = rebuild(three_sys, tmp_path, _opt_spiked)
     P = M["pairs"]["gen_opt"]
     assert P["geo"] > 1 and P["lo"] > 1 and P["p95"]["geo"] < 1   # OS-OPT lower on medians, OS-GEN at P95
-    pages = {n: (out / f).read_text() for n, f in (("concise", "concise.html"), ("full", "index.html"))}
-    v = 1 / P["p95"]["geo"]
     for name, page in pages.items():
         t = _text(page)
         # the matrix, both cells of the pair: the P95 ratio of OS-GEN, the P95-lower system, at least 1
-        assert ("on medians lower on OS-OPT; at P95 lower on OS-GEN: %s" % threesys_page_fx(v)) in t, name
-        assert ("by the median rule lower on OS-OPT; at P95 lower on OS-GEN.") in t, name
+        assert ("on medians lower on OS-OPT; at P95 lower on OS-GEN: %s" % _fx(1 / P["p95"]["geo"])) in t, name
+        assert "by the median rule lower on OS-OPT; at P95 lower on OS-GEN." in t, name
         assert not re.search(r"\b0\.\d\d× lower on", t), name
-    res = threesyscheck.check(pages, str(a / "campaign-report.json"), str(b / "campaign-report.json"))
+    res = check3(pages, a, b)
     assert res["differences"] == 0, res["diffs"][:5]
     # planted: the side swapped; the statement removed (the old cell form)
     bad = {n: p.replace('|mx|gen|opt|side95" data-v="gen"', '|mx|gen|opt|side95" data-v="opt"') for n, p in
            pages.items()}
-    ks = {d["key"] for d in threesyscheck.check(bad, str(a / "campaign-report.json"),
-                                                str(b / "campaign-report.json"))["diffs"]}
-    assert ks == {"c|mx|gen|opt|side95", "f|mx|gen|opt|side95"}, ks
+    assert _keys(check3(bad, a, b)) == {"c|mx|gen|opt|side95", "f|mx|gen|opt|side95"}
     bad = {n: re.sub(r'<span class="n" data-k="[cf]\|po\|gen_opt\|side95"[^>]*>[^<]*</span>', "OS-GEN", p)
            for n, p in pages.items()}
-    ks = {d["key"] for d in threesyscheck.check(bad, str(a / "campaign-report.json"),
-                                                str(b / "campaign-report.json"))["diffs"]}
-    assert ks == {"c|po|gen_opt|side95", "f|po|gen_opt|side95"}, ks
-
-
-def threesys_page_fx(v):
-    from obench.report.combined.fmt import fx2
-    return H.unescape(fx2(v))
+    assert _keys(check3(bad, a, b)) == {"c|po|gen_opt|side95", "f|po|gen_opt|side95"}
 
 
 def test_d459_n_system_page_is_unchanged_when_p95_agrees(three_sys, tmp_path):  # noqa: F811
-    a, b, out, M = _nsys(three_sys, tmp_path, False)
+    _, _, _, M, pages = rebuild(three_sys, tmp_path)
     P = M["pairs"]["gen_opt"]
     assert P["geo"] > 1 and P["p95"]["geo"] > 1
-    v = P["p95"]["geo"]
-    for f in ("concise.html", "index.html"):
-        p = (out / f).read_text()
-        assert "side95" not in p and "side50" not in p, f
-        assert ("%s lower on" % threesys_page_fx(v)) in _text(p), f
-        assert "at P95 lower on" not in _text(p), f
+    for name, p in pages.items():
+        assert "side95" not in p and "side50" not in p, name
+        assert ("%s lower on" % _fx(P["p95"]["geo"])) in _text(p), name
+        assert "at P95 lower on" not in _text(p), name
+
+
+def test_d460_no_difference_on_medians_names_the_p95_side(three_sys, tmp_path):  # noqa: F811
+    a, b, _, M, pages = rebuild(three_sys, tmp_path, _gen_as_opt(4.0))
+    P = M["pairs"]["gen_opt"]
+    assert P["lo"] <= 1 <= P["hi"]                                   # no side on medians
+    assert P["p95"]["lo"] > 1                                        # OS-OPT lower at P95, the whole interval
+    for name, page in pages.items():
+        t = _text(page)
+        # both cells of the pair (OS-GEN / OS-OPT and OS-OPT / OS-GEN) read the same
+        assert t.count("no measurable difference on medians, which decide; at P95 lower on OS-OPT: %s"
+                       % _fx(P["p95"]["geo"])) == 2, name
+        assert "by the median rule no measurable difference; at P95 lower on OS-OPT." in t, name
+        assert "side50" not in page, name
+    res = check3(pages, a, b)
+    assert res["differences"] == 0, res["diffs"][:5]
+    # planted: the side swapped
+    bad = {n: p.replace('|mx|gen|opt|side95" data-v="opt"', '|mx|gen|opt|side95" data-v="gen"') for n, p in
+           pages.items()}
+    assert _keys(check3(bad, a, b)) == {"c|mx|gen|opt|side95", "f|mx|gen|opt|side95"}
+    # planted: the pair line's statement left out
+    bad = {n: re.sub(r'; at P95 lower on <span class="n" data-k="[cf]\|po\|gen_opt\|side95"[^>]*>[^<]*</span>', "", p)
+           for n, p in pages.items()}
+    assert _keys(check3(bad, a, b)) == {"c|po|gen_opt|side95", "f|po|gen_opt|side95"}
+    # planted: the matrix cell back to the plain "no measurable difference"
+    bad = {n: re.sub(r'<span class="small">no measurable difference on medians, which decide; at P95 lower on '
+                     r'<span class="n" data-k="[cf]\|mx\|opt\|gen\|side95"[^>]*>[^<]*</span>:</span> '
+                     r'<span class="n" data-k="[cf]\|mx\|opt\|gen\|x"[^>]*>[^<]*</span>',
+                     '<span class="small">no measurable difference</span>', p) for n, p in pages.items()}
+    assert _keys(check3(bad, a, b)) == {"%s|mx|opt|gen|%s" % (p, w) for p in "cf" for w in ("side95", "x")}
+
+
+def test_d460_no_difference_with_p95_interval_across_1_is_unchanged(three_sys, tmp_path):  # noqa: F811
+    a, b, _, M, pages = rebuild(three_sys, tmp_path, _gen_as_opt(None))
+    P = M["pairs"]["gen_opt"]
+    assert P["lo"] <= 1 <= P["hi"] and P["p95"]["lo"] <= 1 <= P["p95"]["hi"]
+    for name, page in pages.items():
+        t = _text(page)
+        assert "side95" not in page and "side50" not in page, name
+        assert "on medians, which decide" not in t and "at P95 lower on" not in t, name
+        assert "by the median rule no measurable difference." in t, name
+    assert check3(pages, a, b)["differences"] == 0
+    # planted: a P95 side where no rule calls for one
+    bad = {n: p.replace("by the median rule no measurable difference.", "by the median rule no measurable "
+                        'difference; at P95 lower on <span class="n" data-k="%s|po|gen_opt|side95" data-v="opt">'
+                        "OS-OPT</span>." % ("c" if n == "concise" else "f")) for n, p in pages.items()}
+    assert _keys(check3(bad, a, b)) == {"c|po|gen_opt|side95", "f|po|gen_opt|side95"}
+
+
+def test_d460_matrix_names_ch_by_its_row_or_column(three_sys, tmp_path):  # noqa: F811
+    """OS-GEN vs CH (job 2's own scoring, its ClickHouse): the overall median interval of job 2's document widened
+    across 1, so the median rule calls no side, while every P95 ratio stays far above 1: the cells name CH, as the
+    matrix names its rows and columns, and the check reads them back."""
+    def edit(doc, gen):
+        if gen:
+            doc["runs"][0]["overall"].update(lo=0.5, hi=5.0)
+    a, b, _, M, pages = rebuild(three_sys, tmp_path, edit)
+    P = M["pairs"]["gen_ch"]
+    assert P["lo"] < 1 < P["hi"] and P["p95"]["lo"] > 1
+    for name, page in pages.items():
+        assert _text(page).count("no measurable difference on medians, which decide; at P95 lower on CH: %s"
+                                 % _fx(P["p95"]["geo"])) == 2, name
+        assert re.search(r'data-k="[cf]\|mx\|gen\|ch\|side95" data-v="ch"', page), name
+    assert check3(pages, a, b)["differences"] == 0
 
 
 # ------------------------------------------------------------------ the combined page
@@ -250,35 +316,22 @@ def test_d459_combined_page_shows_signed_figures_and_no_side_beside_a_p95_ratio(
     """The combined page names no system beside a P95 ratio: a pair's figure is the signed percent of the first
     system over the second (+ slower), its median figure beside it, so a P95 figure that points the other way reads
     as such. Built on the D-418 synthetic records with OS-OPT's two slowest of 12 executions at 4x."""
-    orig = TC._run
-
-    def run(raw, stack, run_, hot, *a, **k):
-        if run_.endswith("-r1"):
-            hot = {"os": {q: _spike(v, 2, 4.0) for q, v in hot["os"].items()}, "ch": hot["ch"]}
-        return orig(raw, stack, run_, hot, *a, **k)
-    orig_rep = TC._report
-
-    def rep(path, run_, stack, tier, hot, *a, **k):
-        if run_.endswith("-r1"):
-            hot = {"os": {q: _spike(v, 2, 4.0) for q, v in hot["os"].items()}, "ch": hot["ch"]}
-        return orig_rep(path, run_, stack, tier, hot, *a, **k)
-    monkeypatch.setattr(TC, "_run", run)
-    monkeypatch.setattr(TC, "_report", rep)
-    tmp = tmp_path
-    raw = tmp / "raw"
-    data = {"XS": TC._stack(tmp, raw, "st1", "XS", "XS", 1, True)}
-    state = {"campaign_reports": {}, "jobs": {}}
-    for g, (run_, p) in data["XS"]["reps"].items():
-        state["campaign_reports"][g] = {"state": "ready", "dir": p.parent.name, "built_from": {"j-" + g: {"run": run_}}}
-        state["jobs"]["j-" + g] = {"run": "st1"}
-    (tmp / "home" / "state").mkdir(parents=True)
-    (tmp / "home" / "state" / "campaign-state.json").write_text(json.dumps(state))
-    from obench.report.combined import three
-    assert three.write3(["camp-a"], {"camp-a": str(tmp / "home")}, str(tmp / "out"), raw_dir=str(raw), fetch=False,
-                        bucket="b", log=lambda s: None) == 0          # the independent check found no difference
-    M = json.loads((tmp / "out" / "model.json").read_text())
+    def spike_r1(fn, i_run, i_hot):        # job 1's (run -r1) OpenSearch executions, in _run and in _report
+        def call(*a, **k):
+            a = list(a)
+            if a[i_run].endswith("-r1"):
+                a[i_hot] = {"os": {q: _spike(v, 2, 4.0) for q, v in a[i_hot]["os"].items()}, "ch": a[i_hot]["ch"]}
+            return fn(*a, **k)
+        return call
+    monkeypatch.setattr(TC, "_run", spike_r1(TC._run, 2, 3))
+    monkeypatch.setattr(TC, "_report", spike_r1(TC._report, 1, 4))
+    raw = tmp_path / "raw"
+    data = {"XS": TC._stack(tmp_path, raw, "st1", "XS", "XS", 1, True)}
+    # the independent check found no difference
+    assert TC.write3(tmp_path, raw, {"XS": data["XS"]["reps"]}, log=lambda s: None) == 0
+    M = json.loads((tmp_path / "out" / "model.json").read_text())
     P = M["blocks"][0]["pairs"]["gen_opt"]
     assert P["geo"] > 1 > P["p95"]["geo"]                             # medians: OS-OPT lower; P95: OS-GEN lower
-    kv = {x["k"]: x for x in json.loads((tmp / "out" / "page-numbers.json").read_text())}
+    kv = {x["k"]: x for x in json.loads((tmp_path / "out" / "page-numbers.json").read_text())}
     assert kv["W1|XS|pair|gen_opt|p95|geo"]["text"].startswith("\u2212")       # OS-GEN takes less time at P95
     assert kv["W1|XS|pair|gen_opt|geo"]["text"].startswith("+")                # and more on medians

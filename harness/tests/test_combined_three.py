@@ -45,6 +45,11 @@ def _unit(rdir, unit, result, rows=None):
         _parquet(d / "requests.parquet", rows)
 
 
+def _row(q, purpose, ms, status="ok", http=200, error=None):
+    return {"qid": q, "purpose": purpose, "status": status, "latency_ms": ms, "http_status": http, "new_conn": False,
+            "error": error}
+
+
 def _times(rng, lo):
     return [float(round(x, 3)) for x in rng.uniform(lo, lo * 1.15, N_HOT)]
 
@@ -55,23 +60,15 @@ def _run(raw, stack, run, hot, fails, first, aa, sto, ing, mode, ch_units=True):
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "env.redacted.json").write_text(json.dumps({"os": {"engine_mode": mode, "domain": "obench-" + run}}))
     for s, sfx in (("os", "os"), ("ch", "cs")):
-        rows, i = [], 0
+        rows = []
         for q in QS:
-            rows.append({"qid": q, "purpose": "warmup", "status": "ok", "latency_ms": 1.0, "http_status": 200,
-                         "new_conn": False, "error": None, "t_start_ns": i})
-            i += 1
-            for v in hot[s][q]:
-                rows.append({"qid": q, "purpose": "hot", "status": "ok", "latency_ms": v, "http_status": 200,
-                             "new_conn": False, "error": None, "t_start_ns": i})
-                i += 1
-            for v in fails[s].get(q, []):
-                rows.append({"qid": q, "purpose": "hot", "status": "timeout", "latency_ms": v, "http_status": None,
-                             "new_conn": False, "error": "read timeout=60", "t_start_ns": i})
-                i += 1
+            rows += [_row(q, "warmup", 1.0)] + [_row(q, "hot", v) for v in hot[s][q]] + [
+                _row(q, "hot", v, "timeout", None, "read timeout=60") for v in fails[s].get(q, [])]
+        for i, x in enumerate(rows):
+            x["t_start_ns"] = i
         _unit(rdir, "r1-TC-SER-01-" + sfx, {"queries": {q: {"hot": hot[s][q], "errors": len(fails[s].get(q, []))}
                                                          for q in QS}}, rows)
-        rows2 = [{"qid": q, "purpose": "first_run", "status": "ok", "latency_ms": first[s][q], "http_status": 200,
-                  "new_conn": False, "error": None, "t_start_ns": k} for k, q in enumerate(QS)]
+        rows2 = [dict(_row(q, "first_run", first[s][q]), t_start_ns=k) for k, q in enumerate(QS)]
         _unit(rdir, "r1-TC-SER-02-" + sfx, {"queries": {q: {"status": "ok", "ms": first[s][q]} for q in QS}}, rows2)
         _unit(rdir, "r1-TC-AA-01-" + sfx, {"drift_p90": aa[s], "drift": {}, "passes": [{}, {}]})
         if s == "os" or ch_units:
@@ -150,23 +147,34 @@ def _stack(tmp, raw, stack, label, tier, seed, ch_units):
     first = lambda h: {q: float(round(max(h[q]) * 1.5, 3)) for q in QS}  # noqa: E731
     no = {"os": {}, "ch": {}}
     gen_fail = {"os": {"Q4": [60000.0, 60000.0]}, "ch": {}}           # OS-GEN: two timeouts on Q4
-    sto1 = {"os": (3000, 2000), "ch": (1000, 900)}
-    sto2 = {"os": (4000, 2500), "ch": (1000, 900)}
     runs = {"opt": "%s-r1" % stack, "gen": "%s-r2" % stack}
-    _run(raw, stack, runs["opt"], {"os": opt, "ch": ch}, no, {"os": first(opt), "ch": first(ch)},
-         {"os": 0.03, "ch": 0.04}, sto1, {"os": 100.0, "ch": 900.0}, "OPTIMIZED")
-    _run(raw, stack, runs["gen"], {"os": gen, "ch": ch2}, gen_fail, {"os": first(gen), "ch": first(ch2)},
-         {"os": 0.06, "ch": 0.04}, sto2, {"os": 80.0, "ch": 900.0}, "GENERAL", ch_units=ch_units)
     reps = {}
-    for g, run, h, f, a, s, i, m, ans in (
-            (label, runs["opt"], {"os": opt, "ch": ch}, no, {"os": 0.03, "ch": 0.04}, sto1, {"os": 100.0, "ch": 900.0},
-             "OPTIMIZED", ["Q2"]),
-            (label + "-GEN", runs["gen"], {"os": gen, "ch": ch2}, gen_fail, {"os": 0.06, "ch": 0.04}, sto2,
-             {"os": 80.0, "ch": 900.0}, "GENERAL", ["Q5"])):
+    for g, run, h, f, a, s, i, m, ans, cu in (
+            (label, runs["opt"], {"os": opt, "ch": ch}, no, {"os": 0.03, "ch": 0.04}, {"os": (3000, 2000),
+             "ch": (1000, 900)}, {"os": 100.0, "ch": 900.0}, "OPTIMIZED", ["Q2"], True),
+            (label + "-GEN", runs["gen"], {"os": gen, "ch": ch2}, gen_fail, {"os": 0.06, "ch": 0.04},
+             {"os": (4000, 2500), "ch": (1000, 900)}, {"os": 80.0, "ch": 900.0}, "GENERAL", ["Q5"], ch_units)):
+        fr = {"os": first(h["os"]), "ch": first(h["ch"])}
+        _run(raw, stack, run, h, f, fr, a, s, i, m, ch_units=cu)
         p = tmp / "home" / "www" / "reports" / ("camp-" + g.lower()) / "campaign-report.json"
-        _report(p, run, stack, tier, h, f, {"os": first(h["os"]), "ch": first(h["ch"])}, a, s, i, m, ans)
+        _report(p, run, stack, tier, h, f, fr, a, s, i, m, ans)
         reps[g] = (run, p)
     return {"opt": opt, "ch": ch, "gen": gen, "ch2": ch2, "runs": runs, "reps": reps}
+
+
+def write3(tmp, raw, reps, log):
+    """The campaign state of the merged reports `reps` ({stack label: {group: (run, path)}}; XS on stack st1, any
+    other on st2) and the three-way page built into tmp/out from it; returns write3's code."""
+    state = {"campaign_reports": {}, "jobs": {}}
+    for label, rs in reps.items():
+        for g, (run, p) in rs.items():
+            jid = "job-" + g.lower()
+            state["campaign_reports"][g] = {"state": "ready", "dir": p.parent.name, "built_from": {jid: {"run": run}}}
+            state["jobs"][jid] = {"run": "st1" if label == "XS" else "st2"}
+    (tmp / "home" / "state").mkdir(parents=True)
+    (tmp / "home" / "state" / "campaign-state.json").write_text(json.dumps(state))
+    return three.write3(["camp-a"], {"camp-a": str(tmp / "home")}, str(tmp / "out"), raw_dir=str(raw), fetch=False,
+                        bucket="b", log=log)
 
 
 @pytest.fixture(scope="module")
@@ -175,19 +183,9 @@ def built(tmp_path_factory):
     raw = tmp / "raw"
     data = {"XS": _stack(tmp, raw, "st1", "XS", "XS", 1, True),
             "S-A": _stack(tmp, raw, "st2", "S-A", "S", 2, False)}
-    state = {"campaign_reports": {}, "jobs": {}}
-    for label, d in data.items():
-        for g, (run, p) in d["reps"].items():
-            jid = "job-" + g.lower()
-            state["campaign_reports"][g] = {"state": "ready", "dir": p.parent.name, "built_from": {jid: {"run": run}}}
-            state["jobs"][jid] = {"run": "st1" if label == "XS" else "st2"}
-    (tmp / "home" / "state").mkdir(parents=True)
-    (tmp / "home" / "state" / "campaign-state.json").write_text(json.dumps(state))
-    out = tmp / "out"
     logs = []
-    rc = three.write3(["camp-a"], {"camp-a": str(tmp / "home")}, str(out), raw_dir=str(raw), fetch=False,
-                      bucket="b", log=logs.append)
-    return {"tmp": tmp, "raw": raw, "out": out, "rc": rc, "data": data, "logs": logs}
+    rc = write3(tmp, raw, {k: d["reps"] for k, d in data.items()}, logs.append)
+    return {"tmp": tmp, "raw": raw, "out": tmp / "out", "rc": rc, "data": data, "logs": logs}
 
 
 def _blocks(b):

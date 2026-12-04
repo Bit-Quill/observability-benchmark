@@ -514,9 +514,8 @@ def reruns_of(us) -> list:
 
 
 def earlier_load_errors_of(us) -> dict:
-    """D-427: {(system, round): [load errors of each earlier attempt of the load unit]}: a load unit rerun in place
-    (a new attempt folder) keeps the earlier attempts' records, and every load error of every attempt is reported.
-    Each entry: the attempt number, its status, failed gates, start and end, and the loaderrors summary."""
+    """D-427: {(system, round): [the load errors of each earlier attempt of a load unit rerun in place]}, each
+    with the attempt number, status, failed gates, start, end and loaderrors summary."""
     out = {}
     for u in us:
         if not u.get("dir") or len(u.get("attempts") or []) < 2:
@@ -578,10 +577,9 @@ _STATE = {}
 
 
 def override_state(u) -> dict | None:
-    """D-448: {requested, applied, not_applied, reason, clients} of a load unit's current attempt: what its rerun
-    asked for, checked against the attempt's own load records (obench.loadapplied); None without a request.
-    D-458: an OpenSearch load unit only (every override key is an OpenSearch loader setting), and `source` "job"
-    added for a job's own override (D-455; obench.loadapplied.source), so a rerun's state is as before."""
+    """D-448: {requested, applied, not_applied, reason, clients} of a load unit's current attempt, from its own
+    load records (obench.loadapplied); None without a request. D-458: OpenSearch load units only, with `source`
+    "job" for a job's own override (D-455)."""
     from .. import loadapplied
     att = next((a for a in u.get("attempts") or [] if a.get("attempt") == u.get("current")), {}) or {}
     req = loadapplied.requested_for(u.get("system"), u.get("result"), att)
@@ -1021,10 +1019,12 @@ def _timing(v: dict, key: str, note_key: str) -> str:
 
 
 def sec_storage(us, rounds, data, mf=None):
+    from ..loaders.sizes import os_counted
     per = {}
     for u in us:
         for t, v in ((u["result"] or {}).get("targets") or {}).items():
-            per.setdefault((u["system"], t), {})[u["round"]] = v or {}
+            # D-467: an OS-OPT size is its live segments (the record's own `bytes` is the store)
+            per.setdefault((u["system"], t), {})[u["round"]] = os_counted(v) if u["system"] == "os" else (v or {})
     rows, js = [], {}
     for (s, t), d in sorted(per.items()):
         ok = _scored_rounds(us, s)
