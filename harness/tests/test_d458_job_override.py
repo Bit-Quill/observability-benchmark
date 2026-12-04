@@ -9,14 +9,13 @@ from __future__ import annotations
 import html as H
 import json
 import re
-import shutil
 
 import test_reports as TR
 from obench import loadapplied
-from obench.report import campaign as rcampaign, threesys
-from obench.report.campaign_tests import override_text
+from obench.report import campaign as rcampaign, model
+from obench.report.campaign_tests import append_only_html, override_text
 from test_combined_three import built  # noqa: F401  (the synthetic data the three-system fixture builds on)
-from test_threesys import three_sys  # noqa: F401
+from test_threesys import page_text, rebuild, three_sys  # noqa: F401
 
 IS = {"index.append_only.enabled": "true", "index.routing.allocation.total_primary_shards_per_node": "1"}
 JOB = {"os_bulk_mb": 16, "os_index_settings": IS}
@@ -27,7 +26,7 @@ JOB_TEXT = "OpenSearch bulk size 16 MB (instead of the frozen loader setting's);
 
 
 def _text(p) -> str:
-    return H.unescape(re.sub(r"<[^>]+>", "", p.read_text())).replace("\xa0", " ")
+    return page_text(p.read_text())
 
 
 def _build(tmp_path, monkeypatch, job=JOB, rerun=None, applied=True):
@@ -36,8 +35,8 @@ def _build(tmp_path, monkeypatch, job=JOB, rerun=None, applied=True):
     the OpenSearch load unit's attempt record (a rerun on top). `applied`: the OpenSearch clients' and the created
     indices' own records show the override."""
     orig = TR.make_unit
-    from obench.report import model
     orig_scored = model.RunModel.scored_result
+
     def unit(run, name, res, status="done", typ="serial"):
         if name in ("r2-TC-ING-01-os", "r2-TC-ING-01-ch"):
             res = dict(res, loader_setting=dict(LS, **(job or {}), **(rerun or {})))
@@ -61,7 +60,6 @@ def _build(tmp_path, monkeypatch, job=JOB, rerun=None, applied=True):
                             write_override=applied, bulks={"cli-a": (300, 0), "cli-b": (1500, 2)})
     monkeypatch.setattr(TR, "make_unit", unit)
     # the synthetic runs record no gate verdicts, so the run summary would score no load: it reads every load here
-    from obench.report import model
     monkeypatch.setattr(model.RunModel, "scored_result",
                         lambda self, t, s, r: (self.unit(t, s, r) or {}).get("result") if t == "TC-ING-01" else
                         orig_scored(self, t, s, r))
@@ -69,12 +67,6 @@ def _build(tmp_path, monkeypatch, job=JOB, rerun=None, applied=True):
     doc = json.loads((out / "campaign-report.json").read_text())
     run = next(r for r in doc["runs"] if r["run_id"] == "rs-b1")
     return out, doc, run
-
-
-def _stack_cell(run) -> str:
-    row = rcampaign._stack_rows([dict(run, overall={}, record={"loader_setting": LS}, stack="s1", ingest={},
-                                      service_software=None, invalid_units=[])])[0]
-    return H.unescape(next(c for c in row if isinstance(c, str) and "os_procs" in c))
 
 
 def test_d458_a_jobs_own_override_is_named_as_the_jobs_and_only_for_opensearch(tmp_path, monkeypatch):
@@ -103,7 +95,7 @@ def test_d458_a_jobs_own_override_is_named_as_the_jobs_and_only_for_opensearch(t
            "index.append_only.enabled true" in _text(out / "index.html")
     assert "OS-OPT round 2: OpenSearch bulk size 16 MB (instead of the frozen loader setting's)" in _text(
         out / "index.html")
-    cell = _stack_cell(run)
+    cell = TR._stack_cell(run)
     assert cell.startswith("bulk_mb 10; os_procs 96; set for the job's loads (D-455): OS-OPT round 2: " + JOB_TEXT), \
         cell
     assert "rerun" not in cell and "CH round" not in cell
@@ -135,7 +127,7 @@ def test_d458_a_jobs_own_override_not_applied_is_named_as_the_jobs(tmp_path, mon
         assert "Load settings changed for a rerun" not in t and "for a rerun but not applied" not in t, f
         assert "Load settings set for the job (D-455)" not in t, f
         assert "round 2, CH" not in t, f
-    cell = _stack_cell(run)
+    cell = TR._stack_cell(run)
     assert "; set for the job's loads, not applied, the load ran with the setting above (D-448): OS-OPT round 2: " \
            "OpenSearch bulk size 16 MB (instead of the frozen loader setting's)" in cell, cell
     assert "rerun" not in cell and "CH round" not in cell
@@ -153,7 +145,7 @@ def test_d458_a_reruns_override_keeps_the_rerun_wording(tmp_path, monkeypatch):
         t = _text(out / f)
         assert note in t, f
         assert "Load settings set for the job" not in t, f
-    assert _stack_cell(run).startswith("bulk_mb 10; os_procs 96; applied to a rerun's load (D-437, D-446): OS-OPT "
+    assert TR._stack_cell(run).startswith("bulk_mb 10; os_procs 96; applied to a rerun's load (D-437, D-446): OS-OPT "
                                        "round 2: OpenSearch bulk size 16 MB (instead of the job's)")
 
 
@@ -181,7 +173,6 @@ def test_d458_the_source_and_the_system_rules():
     assert override_text({"os_bulk_mb": 16}) == "OpenSearch bulk size 16 MB (instead of the job's)"
     assert override_text({"os_bulk_mb": 16}, "job") == "OpenSearch bulk size 16 MB (instead of the frozen loader " \
                                                        "setting's)"
-    from obench.report.campaign_tests import append_only_html
     t = H.unescape(re.sub(r"<[^>]+>", "", append_only_html([("os", 1), ("os", 2)], job=[("os", 1)])))
     assert t.startswith("Append-only indices (D-446): round 1, OS-OPT (the job's own load settings, D-455); round 2, "
                         "OS-OPT (a rerun's load-setting override) ran with index.append_only.enabled true:"), t
@@ -190,17 +181,8 @@ def test_d458_the_source_and_the_system_rules():
 
 
 def _nsys(three_sys, tmp_path, edit):  # noqa: F811
-    a, b = tmp_path / "camp-xs", tmp_path / "camp-xs-gen"
-    shutil.copytree(three_sys["dirs"]["XS"], a)
-    shutil.copytree(three_sys["dirs"]["XS-GEN"], b)
-    for d in (a, b):
-        f = d / "campaign-report.json"
-        doc = json.loads(f.read_text())
-        edit(doc, d is b)
-        f.write_text(json.dumps(doc))
-    assert threesys.write(str(a), str(b), str(tmp_path / "out"), log=lambda s: None) == 0
-    return (json.loads((tmp_path / "out" / "report-3sys.json").read_text()),
-            {n: _text(tmp_path / "out" / n) for n in ("concise.html", "index.html")})
+    _, _, _, M, pages = rebuild(three_sys, tmp_path, edit)
+    return M, {n: page_text(p) for n, p in pages.items()}
 
 
 def test_d458_n_system_page_names_a_jobs_own_override_and_nothing_for_clickhouse(three_sys, tmp_path):  # noqa: F811

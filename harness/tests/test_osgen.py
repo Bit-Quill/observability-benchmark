@@ -3,7 +3,11 @@
 stack's own (obench.osgen), the job switch to it (campaign engine `job_env`, `params.os_domain: gen`), the OS-GEN
 index layouts (obench.genlayout), the OpenSearch-only load plans and the two three-system campaign specs."""
 import copy
+import datetime as dt
 import json
+import random
+import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -134,6 +138,11 @@ def test_os_record_of_the_gen_domain():
 class _Job:
     def __init__(self, params):
         self.id, self.params = "j", params
+
+
+def _on(dom):
+    """A job on the stack domain `dom` (`params.os_domain`; None: none named)."""
+    return _Job({"os_domain": dom} if dom else {})
 
 
 def test_job_env_names_the_jobs_domain():
@@ -336,8 +345,6 @@ class _GenOs:
         self.rows, self.sent, self.partial_over = rows, [], partial_over
 
     def execute(self, text, timeout_s=None, query_id=None):
-        import datetime as dt
-        import re
         self.sent.append(text)
         rows = self.rows
         w = re.search(r"where timestamp >= '([^']+)' and timestamp < '([^']+)'", text)
@@ -361,20 +368,14 @@ class _GenOs:
         if "eval d = duration_ns" in text:
             if not w:
                 return _R(False, http_status=429, error="HTTP 429: the background task failed or interrupted")
-
-            def ts(ms):
-                return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-            return _R(True, [[len(rows), ts(min(r[1] for r in rows)) if rows else None,
-                              ts(max(r[1] for r in rows)) if rows else None,
+            return _R(True, [[len(rows), _ts(min(r[1] for r in rows)) if rows else None,
+                              _ts(max(r[1] for r in rows)) if rows else None,
                               sum(r[3] % 1000003 for r in rows), 0]],
                       ["rows", "tmin", "tmax", "duration_mod_p", "http_route"])
         if "stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax" in text:
-            def ts(ms):
-                return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-            return _R(True, [[len(rows), ts(min(r[1] for r in rows)), ts(max(r[1] for r in rows))]],
+            return _R(True, [[len(rows), _ts(min(r[1] for r in rows)), _ts(max(r[1] for r in rows))]],
                       ["rows", "tmin", "tmax"])
         if "by span(timestamp, 1d)" in text:
-            from collections import Counter
             c = Counter((dt.datetime.fromtimestamp(r[1] / 1000, dt.timezone.utc).strftime("%Y-%m-%d"), r[2])
                         for r in rows)
             return _R(True, [[n, d + " 00:00:00", "svc", s] for (d, s), n in c.items()],
@@ -382,8 +383,11 @@ class _GenOs:
         raise AssertionError("unexpected statement: " + text)
 
 
+def _ts(ms):
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+
+
 def _gen_rows(k=5000, seed=5):
-    import random
     rnd = random.Random(seed)
     t0 = 1767225600000
     ids = ["%032x" % rnd.getrandbits(128) for _ in range(k // 3)]
@@ -468,7 +472,7 @@ def test_d452_a_gen_domain_of_another_data_node_type():
         [x for x in b if x != b[b.index("--cluster-config") + 1]]
 
 
-def test_d452_create_refuses_a_bad_key_and_an_existing_domain_of_another_type(tmp_path):
+def test_d452_create_refuses_a_bad_key_and_an_existing_domain_of_another_type(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="os_gen followed by"):
         osgen.create(str(tmp_path / "env.json"), None, key="os_other")
     p = tmp_path / "env.json"
@@ -490,20 +494,13 @@ def test_d452_create_refuses_a_bad_key_and_an_existing_domain_of_another_type(tm
 
         def __call__(self, *a):
             raise AssertionError("no call may be made")
-    import obench.osgen as og
-    old = og.Aws
-    og.Aws = Fake
-    try:
-        with pytest.raises(SystemExit, match="data nodes or2.4xlarge.search, not r8g.4xlarge.search"):
-            og.create(str(p), Fake(), suffix="g8", instance_type="r8g.4xlarge.search", key="os_gen8")
-    finally:
-        og.Aws = old
+    monkeypatch.setattr(osgen, "Aws", Fake)
+    with pytest.raises(SystemExit, match="data nodes or2.4xlarge.search, not r8g.4xlarge.search"):
+        osgen.create(str(p), Fake(), suffix="g8", instance_type="r8g.4xlarge.search", key="os_gen8")
 
 
 def test_d452_job_env_and_type_pin_of_a_second_gen_domain():
-    class J:
-        def __init__(self, dom):
-            self.id, self.params = "j", ({"os_domain": dom} if dom else {})
+    J = _on
     e = _stack_env()
     e["os_gen"] = {"domain": "obench-p1xg", "endpoint": "https://g", "instance_type": "or2.4xlarge.search"}
     e["os_gen8"] = {"domain": "obench-p1xg8", "endpoint": "https://g8", "instance_type": "r8g.4xlarge.search"}
@@ -560,9 +557,7 @@ def test_d452_each_stack_runs_the_three_system_jobs_then_its_r8g_job(new, old):
 
 # ------------------------------------------------------------------ a job's own load override (D-455)
 def test_d455_a_job_override_is_checked_at_spec_load_and_lands_in_its_loader(tmp_path):
-    class J:
-        def __init__(self, p):
-            self.id, self.params = "j", p
+    J = _Job
     base = {"os_procs": 96, "ch_procs": 12, "bulk_mb": 10.0}
     assert eng_mod.job_loader(J({}), base) is base
     ov = {"os_bulk_mb": 16, "os_index_settings": {"index.translog.batch_append.max_size": "16mb",
