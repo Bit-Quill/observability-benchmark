@@ -15,14 +15,14 @@
 # and some tests look up the home directory), which matters in a container started with `-u <uid>`.
 # Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests; they run in parallel with
 # pytest-xdist, one worker per CPU), generator tests,
-# tools/regen tests, tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check,
+# tools/regen tests, tools/figures tests (they need tools/figures/requirements.txt), tools/workloads_appendix.py --check, tools/clickstack_overlay.py --check,
 # tools/check_identifiers.py (no environment identifiers in the tracked files), the Mission Control
 # app (npm ci, typecheck, build, test), cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/,
 # tools/ and mission-control/ scripts.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PY:-python3}; CFN_LINT=${CFN_LINT:-cfn-lint}; SHELLCHECK=${SHELLCHECK:-shellcheck}; NPM=${NPM:-npm}
-CHECKS=(harness generator regen appendix overlay identifiers app cfn-lint shellcheck)
+CHECKS=(harness generator regen figures appendix overlay identifiers app cfn-lint shellcheck)
 SKIP_APP=0; ONLY=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -57,6 +57,7 @@ cd "$ROOT" || exit 2
 want harness   && run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider -n auto tests"
 want generator && run generator bash -c "cd generator && $PY -m pytest -q -p no:cacheprovider tests"
 want regen     && run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider ."
+want figures   && run figures   bash -c "cd tools/figures && $PY -m pytest -q -p no:cacheprovider ."
 want appendix  && run appendix  "$PY" tools/workloads_appendix.py --check
 want overlay   && run overlay   "$PY" tools/clickstack_overlay.py --check
 want identifiers && run identifiers "$PY" tools/check_identifiers.py

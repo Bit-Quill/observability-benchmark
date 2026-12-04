@@ -48,6 +48,7 @@ PY=venv/bin/python tools/check_all.sh > check.log 2>&1; echo rc=$?
 | harness | `cd harness && python -m pytest -q -p no:cacheprovider -n auto tests` (in parallel, one worker per CPU) |
 | generator | `cd generator && python -m pytest -q -p no:cacheprovider tests` |
 | data regeneration tools | `cd tools/regen && python -m pytest -q -p no:cacheprovider .` |
+| figures | `cd tools/figures && python -m pytest -q -p no:cacheprovider .` (needs `tools/figures/requirements.txt`) |
 | workloads appendix | `python3 tools/workloads_appendix.py --check` |
 | ClickStack texts | `python tools/clickstack_overlay.py --check` (the harness suite checks it too) |
 | environment identifiers | `python3 tools/check_identifiers.py` ([No environment identifiers](#no-environment-identifiers)) |
