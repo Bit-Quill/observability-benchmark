@@ -34,7 +34,15 @@ def _any(loader, suffix, node):
 CfnLoader.add_multi_constructor("!", _any)
 
 
-T = yaml.load(TPL.read_text(), Loader=CfnLoader)
+def _load_template(text):
+    loader = CfnLoader(text)   # a SafeLoader that also reads CloudFormation tags
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
+T = _load_template(TPL.read_text())
 
 
 def load_fn(name, fake_boto3):
