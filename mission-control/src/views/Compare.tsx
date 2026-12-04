@@ -19,6 +19,7 @@ import { Doc, useDoc, utc, van } from "../data";
 import { useControls } from "./Controls";
 import { compare, compareFromHash, hashWithCompare, pageHtml, tierOf, uniqueNames, workloadsOf } from "../compare";
 import { attachCompare, renderCompare } from "../compare-view.js";
+import { safeHtml } from "../safe-html";
 import viewJs from "../compare-view.js?raw";
 import "../compare.css";
 import css from "../compare.css?raw";
@@ -111,7 +112,7 @@ export function CompareView({ index, ctl }: { index: Doc | null; ctl?: ReturnTyp
     const row = rows.find((r) => r.id === g.id);
     return String((g.doc!.runs || [])[0]?.record?.name || row?.campaign || g.id);
   }), ready.map((g) => tierOf(g.doc!)))) : null), [ready.map((g) => g.id).join(","), rows.length, mixed]);
-  const html = useMemo(() => (model ? renderCompare(model) : ""), [model]);
+  const html = useMemo(() => (model ? safeHtml(renderCompare(model)) : ""), [model]);
   const root = useRef<HTMLElement | null>(null);
   // the view's behaviour (linked hover, table switch, sorting, detail panel): listeners from the bundled module, no
   // inline script or handler attribute
@@ -146,7 +147,8 @@ export function CompareView({ index, ctl }: { index: Doc | null; ctl?: ReturnTyp
       </div>
       {ctl && <CombinedBuild index={index} sel={sel} ctl={ctl} />}
       {!sel.length && <div className="k">Tick two or more campaigns; their published merged reports are compared per dataset tier.</div>}
-      {/* the HTML compare-view.js renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
+      {/* the HTML compare-view.js renders: every value escaped, no script and no inline style (the dashboard's CSP),
+          then cleaned by DOMPurify (safe-html.ts) */}
       {mixed && <p className="note">These campaigns ran different workloads (W1 and W2); their headlines are never
         compared on one page. Select campaigns of one workload.</p>}
       {model && <main className="cmpd" ref={root} dangerouslySetInnerHTML={{ __html: html }} />}

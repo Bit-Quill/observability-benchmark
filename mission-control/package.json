@@ -12,6 +12,7 @@
   "dependencies": {
     "@cloudscape-design/components": "3.0.1410",
     "@cloudscape-design/global-styles": "1.0.72",
+    "dompurify": "3.5.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -19,6 +20,7 @@
     "@types/react": "18.3.12",
     "@types/react-dom": "18.3.1",
     "@vitejs/plugin-react": "4.3.4",
+    "jsdom": "26.1.0",
     "typescript": "5.6.3",
     "vite": "5.4.11"
   }
