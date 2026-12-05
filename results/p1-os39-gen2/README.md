@@ -79,3 +79,19 @@ obench report --combined p1-os39-gen2 p1-os39-gen2-w2 --multi --bindings /opt/ob
 
 Then make the repository copy with `--public-copy`, as above. A rebuild gives the same numbers; only the build time
 changes.
+
+## The blog post's figures
+
+[blog-figures.yaml](blog-figures.yaml) holds the figures of the blog post about this run: the stack (M-A), the 20
+questions and their short labels, the names the post gives the systems, and the text of each figure.
+`tools/figures/figures.py` draws them from this page, so every number comes from the page (decision D-468):
+
+```
+python -m pip install -r tools/figures/requirements.txt
+python tools/figures/figures.py OUT
+```
+
+With no option it uses this page and this config, so it writes the figures the post shows. The post's images were
+drawn with Arial; on a host without it the figures use DejaVu Sans, so the text runs a little wider. `--plain` draws
+the data figures with this repository's labels (OS-OPT, OS-GEN (or2.4xlarge), ClickHouse) and the catalog titles
+instead, in files named `*-plain.png`: they are not the post's figures.

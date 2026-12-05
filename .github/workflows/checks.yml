@@ -65,8 +65,10 @@ jobs:
           cache-dependency-path: harness/pyproject.toml
       - name: install the harness and its test requirements (they cover the generator and tools tests)
         run: python -m pip install -e "harness[test]"
+      - name: install the figure tool's requirements (Matplotlib)
+        run: python -m pip install -r tools/figures/requirements.txt
       - name: checks
-        run: tools/check_all.sh --only generator,regen,appendix,overlay
+        run: tools/check_all.sh --only generator,regen,figures,appendix,overlay
 
   app:
     runs-on: ubuntu-24.04-arm

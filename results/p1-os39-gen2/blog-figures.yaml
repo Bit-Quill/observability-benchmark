@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# The figures of the blog post about this run, drawn by tools/figures/figures.py from
+# rr-p1-os39-gen2-gen2-w2-combined-summary.html:
+#
+#   python tools/figures/figures.py results/p1-os39-gen2/rr-p1-os39-gen2-gen2-w2-combined-summary.html <out> \
+#       --config results/p1-os39-gen2/blog-figures.yaml
+#
+# The numbers come from the page. This file holds what the post chose and worded: the stack, the 20 questions and
+# their short labels, the names the post uses for the systems, and the text of every figure. The text panel of
+# Figure 1 and Figures 5 and 6 describe the services, not measurements; their wording is the post's.
+
+stack: M-A                # 1 billion logs and 1 billion spans, first copy
+timeout_s: 60
+
+# A line break marks where a long name splits in narrow places (bar labels); legends and sentences use one line.
+names:
+  opt: "OpenSearch Service\noptimized engine"
+  gen: "OpenSearch Service\nLucene engine"
+  ch: ClickHouse
+
+# Figure order. The label is the post's short wording of the catalog title.
+questions:
+  - {id: Q7, label: "Errors by service, last hour"}
+  - {id: Q13, label: "Apdex per service, last hour"}
+  - {id: Q19, label: "Latency percentiles by service, last hour"}
+  - {id: Q21, label: "Requests, errors, duration, 6 hours"}
+  - {id: Q14, label: "Error rate by service version, 24 hours"}
+  - {id: Q2, label: "Live tail: newest warnings"}
+  - {id: Q6, label: "Newest 1,000 logs, all fields"}
+  - {id: Q11, label: "Error timeline, 1-minute buckets"}
+  - {id: Q26, label: "How often the error text appears"}
+  - {id: Q29, label: "Term trend, 24 hours"}
+  - {id: Q28, label: "Phrase search"}
+  - {id: Q32, label: "Case-insensitive substring, 7 days"}
+  - {id: Q4, label: "Every log line of one trace"}
+  - {id: Q1, label: "Checkout spans, last 10 minutes"}
+  - {id: Q5, label: "Slowest 100 requests"}
+  - {id: Q16, label: "Daily requests and duration, 7 days"}
+  - {id: Q24, label: "Hourly p99 of the endpoint, 7 days"}
+  - {id: Q8, label: "Top 20 pods by errors, 7 days"}
+  - {id: Q12, label: "Log volume by service, 7 days"}
+  - {id: Q17, label: "Total and error log counts, 7 days"}
+
+figure1:
+  title: Amazon OpenSearch Service optimized for log analytics at 1 billion logs and 1 billion spans
+  speed_subtitle: all 20 on-call questions, median time
+  storage_footer: "62% less than the\nOpenSearch Service Lucene engine"
+  panel:
+    title: Setup and operations
+    subtitle: who runs each job (per product documentation)
+    columns: ["OpenSearch\nService", "Self-managed\nClickHouse"]
+    marks: [AWS, Your team]
+    rows:
+      - Recover a failed node
+      - Protect against data loss
+      - Upgrades and patching
+      - Encrypt node traffic
+      - Backups
+      - Collect metrics
+      - Tier older data
+    footer: Stack created in a few console steps
+
+figure2:
+  title: A day on call at 1 billion logs and 1 billion spans
+  subtitle: "The OpenSearch Service optimized engine keeps every question near or under 1 second;\nthe OpenSearch Service Lucene engine leaves that range on six."
+
+figure3:
+  title: "How far the OpenSearch Service optimized engine trails ClickHouse,\nquestion by question"
+  subtitle: 1 billion logs and 1 billion spans. Fourteen of 20 gaps sit under 0.1 second.
+
+figure4:
+  title: Disk used at 1 billion logs and 1 billion spans
+  subtitle: "Primary data and search indexes, no replicas. The OpenSearch Service optimized engine used\n62% less than the OpenSearch Service Lucene engine."
+
+# What an observability stack creates. Coordinates are on a 20.86 x 7.7 canvas; a box is [x, y, width, height].
+figure5:
+  title: What an observability stack creates in your account
+  frame: {box: [6.35, 0.4, 10.65, 6.1]}
+  notes:
+    - {at: [6.65, 6.15], text: "Observability stack, created in a few console steps", size: 9.5, bold: true, colour: ink}
+    - {at: [16.6, 6.7], text: publish older indexes, colour: accent, ha: right}
+    - {at: [5.9, 4.55], text: OTLP, va: baseline}
+    - {at: [5.9, 3.05], text: OTLP, va: baseline}
+    - {at: [16.25, 0.6], text: "agents read logs, traces, and metrics through the MCP server", ha: right}
+    - {at: [6.7, 0.0], text: "Take the whole stack or only the parts you need; each part works the same way as when you set it up yourself.", size: 9}
+  boxes:
+    - {box: [2.9, 3.85, 2.85, 1.35], title: Applications, sub: and services, style: outside}
+    - {box: [2.9, 1.45, 2.85, 1.35], title: Agents, sub: model and tool calls, style: outside}
+    - {box: [6.75, 2.45, 3.15, 1.5], title: OpenSearch Ingestion, sub: one OTLP endpoint}
+    - {box: [10.5, 3.6, 3.15, 1.35], title: "OpenSearch Service\noptimized engine", sub: logs and traces, style: highlight, size: 9, title_y: 0.66, sub_y: 0.2}
+    - {box: [10.5, 1.55, 3.15, 1.35], title: Managed Prometheus, sub: metrics}
+    - {box: [14.27, 3.6, 2.45, 1.35], title: OpenSearch UI, sub: "people: dashboards"}
+    - {box: [14.27, 1.55, 2.45, 1.35], title: MCP server, sub: agents query}
+    - {box: [17.55, 3.6, 3.0, 1.35], title: Amazon S3 Tables, sub: "Iceberg, older data", style: outside}
+    - {box: [17.55, 1.55, 3.0, 1.35], title: "Athena, Redshift,", sub: "EMR, DuckDB", style: outside, bold: false}
+  arrows:
+    - {from: [5.8, 4.45], to: [6.7, 3.65]}
+    - {from: [5.8, 2.2], to: [6.7, 2.95]}
+    - {from: [9.95, 3.6], to: [10.45, 4.1]}
+    - {from: [9.95, 2.85], to: [10.45, 2.3]}
+    - {from: [13.7, 4.25], to: [14.22, 4.25]}
+    - {from: [13.7, 2.2], to: [14.22, 2.2]}
+    - {from: [13.7, 2.7], to: [14.22, 3.65]}
+    - {from: [13.7, 3.65], to: [14.22, 2.7]}
+    - {from: [13.7, 4.95], to: [17.5, 4.95], colour: accent, rad: -0.18}
+    - {from: [19.05, 3.55], to: [19.05, 2.95]}
+    - {from: [15.5, 1.5], to: [4.45, 1.4], rad: -0.09}
+
+figure6:
+  title: Who does the operating work
+  subtitle: "Blue: the managed control plane does it. Gray: the team builds, runs, and staffs it."
+  columns:
+    - title: Amazon OpenSearch Service
+      who: the service
+      rows: &jobs
+        - Replication across zones
+        - Node and zone recovery
+        - Upgrades and patching
+        - Scaling and rebalancing
+        - Encryption and access
+        - Monitoring
+        - Backups
+        - Tiering older data
+    - title: Self-managed ClickHouse
+      who: your team
+      rows: [Replication across zones, Node and zone recovery, Upgrades and patching, Scaling and rebalancing,
+             Encryption and access, Monitoring, Backups, Tiering older data, Keeper quorum (3 nodes)]

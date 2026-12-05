@@ -31,6 +31,7 @@ PyYAML.
 | requests | 2.32.3 | Apache-2.0 | HTTP |
 | boto3, botocore | 1.35.99 | Apache-2.0 | AWS API, SigV4 signing |
 | pytest | 8.3.4 | MIT | tests |
+| Matplotlib, with its bundled DejaVu fonts | 3.10.7 | Matplotlib License (BSD-style); DejaVu: Bitstream Vera licence | `tools/figures`: the blog post's figures (D-468) |
 | pytest-xdist, execnet | 3.8.0, 2.1.2 | MIT | parallel test runs |
 | AWS CLI | v2 | Apache-2.0 | provisioning and deploy scripts |
 | React, React DOM | 18.3.1 | MIT | Mission Control web app (bundled into the built app, not into the repository) |
