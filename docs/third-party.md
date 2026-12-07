@@ -36,6 +36,8 @@ PyYAML.
 | AWS CLI | v2 | Apache-2.0 | provisioning and deploy scripts |
 | React, React DOM | 18.3.1 | MIT | Mission Control web app (bundled into the built app, not into the repository) |
 | Cloudscape Design components and global styles | 3.0.1410, 1.0.72 | Apache-2.0 | Mission Control web app (the same) |
+| DOMPurify | 3.5.1 | MPL-2.0 OR Apache-2.0 | Mission Control web app (the same): cleans the Compare view's HTML before it goes in the page |
+| jsdom | 26.1.0 | MIT | Mission Control tests only: the browser DOM DOMPurify needs under Node |
 | TypeScript, Vite, `@vitejs/plugin-react` | 5.6.3, 5.4.11, 4.3.4 | Apache-2.0, MIT, MIT | building the Mission Control app |
 | Ubuntu Server 24.04 LTS AMI | latest arm64 | various (Canonical) | host OS of the ClickHouse hosts, clients, controller and builders |
 | Mermaid (rendered by GitHub) | n/a | MIT | diagrams in the documents |

@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compare, takeaway } from "./compare.ts";
 import { queryPanel, renderCompare } from "./compare-view.js";
+import { JSDOM } from "jsdom";
+import type { WindowLike } from "dompurify";
+import { safeHtml } from "./safe-html.ts";
 
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
@@ -83,4 +86,15 @@ test("the renderer can be inlined in a page: no closing script tag and no HTML c
   const src = readFileSync(new URL("./compare-view.js", import.meta.url), "utf-8");
   assert.ok(!/<\/script/i.test(src) && !src.includes("<!--"));
   assert.ok(!/^\s*import\s/m.test(src));
+});
+
+test("safeHtml drops script code but keeps every element of the view", () => {
+  const win = new JSDOM("").window as unknown as WindowLike;
+  const bad = safeHtml('<img src=x onerror=alert(1)><a href="javascript:alert(1)">y</a><script>alert(1)</script>', win);
+  assert.ok(!/onerror|javascript:|<script/i.test(bad), bad);
+  const h = renderCompare(compare(docs, NAMES));
+  // elements plus their attributes: a dropped data-* or SVG attribute would break the view
+  const count = (x: string) => [...new JSDOM(`<main>${x}</main>`).window.document.querySelectorAll("main *")]
+    .reduce((n, e) => n + 1 + e.attributes.length, 0);
+  assert.equal(count(safeHtml(h, win)), count(h));
 });
