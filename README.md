@@ -1,6 +1,6 @@
 # OpenSearch Service and ClickHouse observability benchmark
 
-This repository contains the benchmark machinery behind the [Beyond the Stopwatch: OpenSearch's Columnar Engine vs ClickHouse on a Billion Logs and Traces](https://www.improving.com/thoughts/blog/opensearch-columnar-engine-vs-clickhouse/) blog post. The benchmark compares Amazon OpenSearch Service's columnar engine against open source ClickHouse using logs and traces. Amazon Web Services (AWS) commissioned the study, and it was performed by Improving.
+This repository contains the benchmark machinery behind the [Amazon OpenSearch Service vs ClickHouse for Agentic Workloads](https://www.improving.com/thoughts/blog/amazon-opensearch-service-vs-clickhouse-for-agentic-workloads/) blog post. The benchmark compares Amazon OpenSearch Service's columnar engine against open source ClickHouse using logs and traces. Amazon Web Services (AWS) commissioned the study, and it was performed by Improving.
 
 The blog post reports the findings, and summarizes some of the benchmarking process. This README is intended to augment the post, and provide full detail on the benchmark.
 
