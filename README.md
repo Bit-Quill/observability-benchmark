@@ -1,8 +1,8 @@
 # OpenSearch Service and ClickHouse observability benchmark
 
-This repository contains the benchmark machinery behind the [Amazon OpenSearch Service vs ClickHouse for Agentic Workloads](https://www.improving.com/thoughts/blog/amazon-opensearch-service-vs-clickhouse-for-agentic-workloads/) blog post. The benchmark compares Amazon OpenSearch Service's columnar engine against open source ClickHouse using logs and traces. Amazon Web Services (AWS) commissioned the study, and it was performed by Improving.
+This repository contains the benchmark machinery behind the [Amazon OpenSearch Service vs ClickHouse for Agentic Workloads](https://www.improving.com/thoughts/blog/amazon-opensearch-service-vs-clickhouse-for-agentic-workloads/) blog post. The benchmark compares Amazon OpenSearch Service, with its optimized and general-purpose engines, against open-source ClickHouse using logs and traces. Amazon Web Services (AWS) commissioned the study, and it was performed by Improving.
 
-The blog post reports the findings, and summarizes some of the benchmarking process. This README is intended to augment the post, and provide full detail on the benchmark.
+The blog post reports the findings, and summarizes some of the benchmarking process. This README is intended to augment the post, and provide full detail on the benchmark. The post's numbers and figures come from the run in [`results/p1-os39-gen2/`](results/p1-os39-gen2/).
 
 ## Names used in this repository
 
@@ -10,9 +10,11 @@ The blog post uses full names for some things that are abbreviated in the reposi
 
 | In the blog post | In this repository |
 |---|---|
-| Amazon OpenSearch Service with the columnar engine | `OS-OPT` |
-| Open source ClickHouse | `CH` |
+| OpenSearch Service optimized engine (Amazon OpenSearch Service optimized for log analytics) | `OS-OPT` |
+| OpenSearch Service Lucene engine (the service's general-purpose engine) | `OS-GEN (or2.4xlarge)` |
+| Open-source ClickHouse | `CH` |
 | The OpenTelemetry workload | `W1`, queries `Q1` to `Q44` |
+| The 20 interactive queries | 20 of the `W1` queries, listed in [`blog-figures.yaml`](results/p1-os39-gen2/blog-figures.yaml) |
 | The container-log workload | `W2`, queries `W1` to `W19` |
 | 10 million, 100 million, and 1 billion logs, plus the same number of spans | tiers `XS`, `S`, and `M` of `W1` |
 | 1 million, 100 million, and 1 billion container-log rows | tiers `XS`, `S`, and `M` of `W2` |
