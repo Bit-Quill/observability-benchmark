@@ -33,3 +33,4 @@ samples/appendix/* | 102\.72\.224\.2 | synthetic client address in a generated s
 harness/tests/* | vpc-(?:x|obench-sample1-example|obench-x-abcdefghijklmnop)\.us-west-2\.es\.amazonaws\.com | made-up VPC domain endpoints in tests
 harness/tests/* | ip-10-0-0-\d{1,2}\.(?:x|us-west-2)\.compute\.internal|ip-10-1-2-[34]\.us-west-2\.compute\.internal|host-a\.compute\.internal | made-up EC2 private DNS names in tests
 generator/tests/* | h\.us-west-2\.compute\.internal | made-up EC2 private DNS name in the scrub tests
+COMMIT_MSG | support@github\.com | the public address in the sign-off line of every Dependabot commit

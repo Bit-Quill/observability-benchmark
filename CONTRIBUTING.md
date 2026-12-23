@@ -33,6 +33,20 @@ These packages also cover the generator tests. To run the conductor on fake back
 python -m obench.cli run --plan ../plans/quick.yaml --tier XS --round-index 1 --env fake --runs <dir>
 ```
 
+### Secret scanning
+
+Install the hooks once per clone, before your first commit. They need gitleaks (`brew install gitleaks`, or the
+[release binary](https://github.com/gitleaks/gitleaks/releases)), [pre-commit](https://pre-commit.com/) and Python 3.12
+as `python3`:
+
+```
+pre-commit install
+```
+
+Each commit is then scanned for secrets with gitleaks, and each push for environment identifiers. GitHub push
+protection and the `scan` workflow repeat the checks. If a finding is a verified fake value, add a narrow entry to
+`.gitleaks.toml` with the reason. If it is real, revoke or rotate it first, then remove it; do not bypass the check.
+
 ## Checks
 
 `tools/check_all.sh [--skip-app]` runs the checks below and exits 0 only when all pass. `--only <check>[,<check>...]`
