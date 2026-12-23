@@ -40,7 +40,15 @@ Install the hooks once per clone, before your first commit. They need gitleaks (
 as `python3`:
 
 ```
-pre-commit install
+tools/install_hooks.sh
+```
+
+`tools/check_all.sh`, and `npm ci` or `npm install` in `mission-control/`, run the same script, so a forgotten step is
+caught there. To get the hooks in every new clone of any repository, set them up once per machine instead:
+
+```
+git config --global init.templateDir ~/.git-template
+pre-commit init-templatedir -t pre-commit -t pre-push ~/.git-template
 ```
 
 Each commit is then scanned for secrets with gitleaks, and each push for environment identifiers. GitHub push

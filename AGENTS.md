@@ -43,3 +43,6 @@ one.
    index or table.
 7. **A quick-mode report is a functional check.** Its numbers are not results, and its report says "QUICK MODE:
    functional check, not for comparison".
+8. **Install the secret hooks before your first commit in a clone:** run `tools/install_hooks.sh` and act on any
+   warning it prints. Never bypass them with `--no-verify`, and never allowlist a value that you have not verified as
+   fake ([Secret scanning](CONTRIBUTING.md#secret-scanning)).

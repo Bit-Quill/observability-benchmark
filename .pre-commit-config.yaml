@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Local guardrails. Install once per clone: pre-commit install (CONTRIBUTING.md).
+# Local guardrails. Install once per clone: tools/install_hooks.sh (CONTRIBUTING.md).
 # gitleaks runs from PATH: the upstream hook compiles it from source and needs proxy.golang.org. A missing binary
 # fails the commit. CI repeats the scan with a pinned release, because a local hook can be skipped.
 default_install_hook_types: [pre-commit, pre-push]
