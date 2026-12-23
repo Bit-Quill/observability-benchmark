@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Weekly updates of the pinned GitHub Actions, at least 7 days after a release. Version updates of the harness, the
+# generator and Mission Control are left out: their versions are part of the tested setup.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

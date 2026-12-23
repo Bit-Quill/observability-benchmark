@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Local guardrails. Install once per clone: pre-commit install (CONTRIBUTING.md).
+# gitleaks runs from PATH: the upstream hook compiles it from source and needs proxy.golang.org. A missing binary
+# fails the commit. CI repeats the scan with a pinned release, because a local hook can be skipped.
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: secrets in the staged changes (gitleaks)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: environment-identifiers
+        name: environment identifiers in the files and the new commits
+        entry: python3 tools/check_identifiers.py --commits origin/main..HEAD
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
