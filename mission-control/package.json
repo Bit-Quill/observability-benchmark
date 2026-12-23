@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "prepare": "test ! -f ../tools/install_hooks.sh || bash ../tools/install_hooks.sh",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "node --experimental-strip-types --test src/campaigns.test.ts src/compare.test.ts src/compare-view.test.ts"

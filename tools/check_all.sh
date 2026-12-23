@@ -54,6 +54,7 @@ run() {   # name command...
   else echo "FAIL $name (rc $rc): $last"; printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fails=$((fails + 1)); fi
 }
 cd "$ROOT" || exit 2
+tools/install_hooks.sh   # the secret hooks of this clone, when they are missing; does nothing in CI
 want harness   && run harness   bash -c "cd harness && $PY -m pytest -q -p no:cacheprovider -n auto tests"
 want generator && run generator bash -c "cd generator && $PY -m pytest -q -p no:cacheprovider tests"
 want regen     && run regen     bash -c "cd tools/regen && $PY -m pytest -q -p no:cacheprovider ."
